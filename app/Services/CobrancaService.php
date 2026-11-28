@@ -92,11 +92,13 @@ class CobrancaService
     }
 
     /** Estado financeiro; inclui linhas excluídas para manter o histórico de consumo e detectar cards antigos. */
-    public function estadoFinanceiro(Cobranca $cobranca): array
+    public function estadoFinanceiro(Cobranca $cobranca, bool $travar = false): array
     {
+        $itens = $cobranca->itens()->orderBy('id');
+
         return ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
             ...$this->descontoDoEstado($cobranca),
-            'itens' => $cobranca->itens()->orderBy('id')->get()->map(fn ($l) => $l->only([
+            'itens' => ($travar ? $itens->lockForUpdate() : $itens)->get()->map(fn ($l) => $l->only([
                 'id', 'catalogo_item_id', 'prontuario_item_id', 'quantidade', 'preco_unitario_centavos',
                 'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente',
             ]))->all()];
@@ -407,9 +409,19 @@ class CobrancaService
         });
     }
 
-    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId): Cobranca
+    /** Versão do estado apresentado; não usa updated_at (duas edições podem ocorrer no mesmo segundo). */
+    public function versaoParaRecebimento(int $id, int $tenantId): string
     {
-        return DB::transaction(function () use ($id, $formaPagamento, $tenantId) {
+        return DB::transaction(function () use ($id, $tenantId) {
+            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+
+            return hash('sha256', json_encode($this->estadoFinanceiro($cobranca, travar: true)));
+        });
+    }
+
+    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, string $versao = ''): Cobranca
+    {
+        return DB::transaction(function () use ($id, $formaPagamento, $tenantId, $versao) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
 
             if ($cobranca->status !== 'fechada') {
@@ -417,6 +429,12 @@ class CobrancaService
             }
             if (! in_array($formaPagamento, Cobranca::FORMAS_PAGAMENTO, true)) {
                 throw new RegraDeNegocioException('A forma de pagamento deve ser dinheiro, pix ou cartao.');
+            }
+
+            // Leitura atual sob as mesmas travas da edição, inclusive no REPEATABLE READ do MySQL.
+            $atual = hash('sha256', json_encode($this->estadoFinanceiro($cobranca, travar: true)));
+            if (! hash_equals($atual, $versao)) {
+                throw new RegraDeNegocioException('A cobrança foi alterada. Abra uma nova proposta de recebimento e revise os valores antes de confirmar.');
             }
 
             $cobranca->update(['status' => 'paga', 'forma_pagamento' => $formaPagamento, 'pago_em' => now()]);

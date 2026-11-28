@@ -183,7 +183,7 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
     {
         $cobrancas = app(CobrancaService::class);
         $aberta = $cobrancas->cobrarAtendimento($this->atendimentoRealizado(null)->id, self::T);
-        $paga = $cobrancas->registrarPagamento($cobrancas->cobrarAtendimento($this->atendimentoRealizado(null, 'Mel')->id, self::T)->id, 'pix', self::T);
+        $paga = $this->receberCobrancaAtual($cobrancas, $cobrancas->cobrarAtendimento($this->atendimentoRealizado(null, 'Mel')->id, self::T)->id, 'pix', self::T);
 
         $this->comando('cancelar_cobranca', ['id' => $aberta->id])->assertOk()->assertJsonPath('risco', 'exclusao');
         $this->confirmar($this->propor(['id' => $aberta->id], 'cancelar_cobranca'))->assertOk();
@@ -197,7 +197,7 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
     {
         $cobrancas = app(CobrancaService::class);
         $aReceber = $cobrancas->cobrarAtendimento($this->atendimentoRealizado(null)->id, self::T);
-        $cobrancas->registrarPagamento($cobrancas->cobrarAtendimento($this->atendimentoRealizado(null, 'Mel')->id, self::T)->id, 'pix', self::T);
+        $this->receberCobrancaAtual($cobrancas, $cobrancas->cobrarAtendimento($this->atendimentoRealizado(null, 'Mel')->id, self::T)->id, 'pix', self::T);
 
         $linhas = collect($this->comando('consultar_cobrancas')->assertOk()->json('resultado'))->keyBy('id');
 

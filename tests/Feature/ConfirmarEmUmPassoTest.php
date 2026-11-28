@@ -309,7 +309,7 @@ class ConfirmarEmUmPassoTest extends TestCase
         $cobrancas->adicionarItem($cobranca->id, $vermifugo->id, 2, self::T);
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function comSupervisor(): User

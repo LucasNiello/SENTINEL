@@ -53,7 +53,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $cobrancas->adicionarItem($cobranca->id, $vermifugo->id, 2, self::T);
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function linhaDoVermifugo(Cobranca $cobranca): int
@@ -196,7 +196,7 @@ class EstornoPorItensNoCardTest extends TestCase
             $cobrancas->adicionarItem($cobranca->id, $this->item(['categoria' => 'exame', 'nome_comercial' => "Exame {$i}", 'preco_centavos' => 100])->id, 1, self::T);
         }
         $cobrancas->fechar($cobranca->id, self::T);
-        $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
 
         $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Erro.', 'modo' => 'tudo'], 'estornar_cobranca');
         $this->travel(2)->seconds();

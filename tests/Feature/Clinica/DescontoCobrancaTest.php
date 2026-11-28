@@ -108,7 +108,7 @@ class DescontoCobrancaTest extends TestCase
         $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '10'))->assertOk();
         $this->assertSame(369, $c->fresh()->total_centavos);
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $linha = $c->itens()->where('catalogo_item_id', $produto->id)->sole();
         $this->mostrarTravas();
@@ -159,7 +159,7 @@ class DescontoCobrancaTest extends TestCase
         $this->postJson('/agente/confirmar', $this->card($c))->assertOk();
         $service = app(CobrancaService::class);
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $r = app(ResultadosClinica::class)->resumo(self::T, CarbonImmutable::now()->startOfDay(), CarbonImmutable::now()->endOfDay());
         $this->assertSame(14000, $r['faturamento']);
         $this->assertSame(14000, $r['liquido']);
@@ -209,7 +209,7 @@ class DescontoCobrancaTest extends TestCase
         $service = app(CobrancaService::class);
         $this->postJson('/agente/confirmar', $this->card($c))->assertOk();
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $e = Estorno::create(['cobranca_id' => $c->id, 'solicitado_por' => $dono->id, 'autorizado_por' => $dono->id, 'motivo' => 'Histórico inconsistente de teste', 'valor_centavos' => 1, 'tenant_id' => self::T]);
         EstornoItem::create(['estorno_id' => $e->id, 'item_id' => $c->itens()->sole()->id, 'quantidade' => 0, 'valor_centavos' => 1, 'devolveu_estoque' => false]);
@@ -238,7 +238,7 @@ class DescontoCobrancaTest extends TestCase
         $c = $service->cobrarAtendimento($agenda->id, self::T);
         $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '10'))->assertOk();
         $this->assertSame(51300, $c->fresh()->total_centavos);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $linha = $c->itens()->whereNotNull('prontuario_item_id')->sole();
         $escolha = [['item_id' => $linha->id, 'quantidade' => 1]];

@@ -88,7 +88,7 @@ class EstornoPorItensTest extends TestCase
         $this->cobrancas->adicionarItem($cobranca->id, $this->vermifugo()->id, 2, self::T);
         $this->cobrancas->fechar($cobranca->id, self::T);
 
-        return $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function linha(Cobranca $cobranca, string $descricao): CobrancaItem

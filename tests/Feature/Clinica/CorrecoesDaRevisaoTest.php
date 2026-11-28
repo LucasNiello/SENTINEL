@@ -271,7 +271,7 @@ class CorrecoesDaRevisaoTest extends TestCase
         $cobrancas->adicionarItem($cobranca->id, $hemograma->id, 1, self::T);
         $esperado = 15000 + 2 * 6500 + 9900;
         $this->assertSame($esperado, $cobrancas->fechar($cobranca->id, self::T)->fresh()->total_centavos);
-        $this->assertSame($esperado, $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T)->fresh()->total_centavos);
+        $this->assertSame($esperado, $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T)->fresh()->total_centavos);
         $this->assertSame([[15000, 1, 15000], [6500, 2, 13000], [9900, 1, 9900]],
             $cobranca->itens()->orderBy('id')->get()->map(fn ($l) => [$l->preco_unitario_centavos, $l->quantidade, $l->subtotal_centavos])->all());
 
@@ -359,7 +359,7 @@ class CorrecoesDaRevisaoTest extends TestCase
         $cobranca = $cobrancas->abrir($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item())->id, self::T);
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function supervisor(string $papel, string $setor = 'clinica'): User

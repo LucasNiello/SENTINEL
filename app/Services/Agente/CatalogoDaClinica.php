@@ -762,7 +762,7 @@ trait CatalogoDaClinica
                 propriedades: ['forma_pagamento' => ['type' => 'string', 'enum' => Cobranca::FORMAS_PAGAMENTO]],
                 obrigatorios: ['forma_pagamento'],
                 formRequest: ReceberCobrancaRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->registrarPagamento($d['id'], $d['forma_pagamento'], $tenantId),
+                executar: fn (array $d, int $tenantId) => $cobrancas->registrarPagamento($d['id'], $d['forma_pagamento'], $tenantId, $d['versao']),
                 mensagemErro: 'Não consegui registrar o pagamento. Nada foi gravado.',
                 titulo: 'Receber a cobrança',
                 sucesso: 'Pagamento registrado',
@@ -773,7 +773,16 @@ trait CatalogoDaClinica
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Receber',
                 campos: ['forma_pagamento'],
-                resumir: fn (array $v, int $tenantId) => $this->resumoDaCobranca((int) ($v['id'] ?? 0), $tenantId),
+                preparar: function (array $a, array $propostos, int $tenantId) use ($cobrancas): array {
+                    // Versão e resumo da mesma leitura protegida. Revisar/confirmar não renovam esta versão.
+                    return \Illuminate\Support\Facades\DB::transaction(function () use ($a, $tenantId, $cobrancas) {
+                        $versao = $cobrancas->versaoParaRecebimento((int) $a['id'], $tenantId);
+
+                        return [...$a, 'versao' => $versao,
+                            'resumo_recebimento' => $this->resumoDaCobranca((int) $a['id'], $tenantId)];
+                    });
+                },
+                resumir: fn (array $v, int $tenantId) => $v['resumo_recebimento'] ?? [],
             ),
             $this->definirAcao(
                 nome: 'cancelar_cobranca',

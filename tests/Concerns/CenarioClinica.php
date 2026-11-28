@@ -21,6 +21,12 @@ trait CenarioClinica
 
     private int $sequenciaCrmv = 0;
 
+    /** Fixture de pagamento com a versão atual; cenários de card antigo devem guardar sua própria versão. */
+    protected function receberCobrancaAtual(\App\Services\CobrancaService $service, int $id, string $forma, int $tenant): \App\Models\Cobranca
+    {
+        return $service->registrarPagamento($id, $forma, $tenant, $service->versaoParaRecebimento($id, $tenant));
+    }
+
     protected function usuarioClinica(string $papel, int $tenant = self::T, bool $comCrmv = true): User
     {
         $crmv = $comCrmv && in_array($papel, ['veterinario', 'dono'], true) ? 'CRMV-SP '.(10000 + ++$this->sequenciaCrmv) : null;

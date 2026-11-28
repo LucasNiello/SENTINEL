@@ -292,7 +292,7 @@ class ClinicaSeeder extends Seeder
             }
             $cobrancas->fechar($cobranca->id, self::TENANT);
             if ($pagamento !== 'a_receber') {
-                $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT);
+                $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT, $cobrancas->versaoParaRecebimento($cobranca->id, self::TENANT));
             }
         });
     }
@@ -325,7 +325,7 @@ class ClinicaSeeder extends Seeder
                 }
                 $cobrancas->fechar($cobranca->id, self::TENANT);
                 if ($pagamento !== 'a_receber') {
-                    $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT);
+                    $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT, $cobrancas->versaoParaRecebimento($cobranca->id, self::TENANT));
                 }
             });
         }

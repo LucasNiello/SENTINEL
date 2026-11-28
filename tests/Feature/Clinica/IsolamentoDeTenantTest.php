@@ -64,7 +64,7 @@ class IsolamentoDeTenantTest extends TestCase
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
-            'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
+            'CobrancaService::versaoParaRecebimento', 'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
             'CobrancaService::atendimentosParaCobrar', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
             'VendaService::registrar', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
@@ -339,10 +339,12 @@ class IsolamentoDeTenantTest extends TestCase
                 $this->inexistente(fn () => $cobrancas->fechar($cobranca->id, self::B));
                 $this->assertSame('aberta', $cobranca->fresh()->status);
             },
+            'CobrancaService::versaoParaRecebimento' => fn () => $this->inexistente(fn () => $cobrancas->versaoParaRecebimento($this->cobrancaAberta()->id, self::B)),
             'CobrancaService::registrarPagamento' => function () use ($cobrancas) {
                 $cobranca = $this->cobrancaAberta();
                 $cobrancas->fechar($cobranca->id, self::T);
-                $this->inexistente(fn () => $cobrancas->registrarPagamento($cobranca->id, 'pix', self::B));
+                $versao = $cobrancas->versaoParaRecebimento($cobranca->id, self::T);
+                $this->inexistente(fn () => $cobrancas->registrarPagamento($cobranca->id, 'pix', self::B, $versao));
                 $this->assertSame('fechada', $cobranca->fresh()->status);
             },
             'CobrancaService::cancelar' => function () use ($cobrancas) {
@@ -353,7 +355,7 @@ class IsolamentoDeTenantTest extends TestCase
             'CobrancaService::estornar' => function () use ($cobrancas) {
                 $cobranca = $this->cobrancaAberta();
                 $cobrancas->fechar($cobranca->id, self::T);
-                $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+                $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
                 $dono = $this->usuarioClinica('dono', self::B);
                 $this->inexistente(fn () => $cobrancas->estornar($cobranca->id, 'Duplicidade.', $dono->id, $dono->id, self::B, true));
                 $this->assertSame('paga', $cobranca->fresh()->status);
@@ -362,14 +364,14 @@ class IsolamentoDeTenantTest extends TestCase
             'CobrancaService::planoDoEstorno' => function () use ($cobrancas) {
                 $cobranca = $this->cobrancaAberta();
                 $cobrancas->fechar($cobranca->id, self::T);
-                $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+                $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
                 $this->assertGreaterThan(0, $cobrancas->planoDoEstorno($cobranca->id, 'tudo', [], self::T)['valor_centavos'], 'no tenant dono, o plano sai');
                 $this->inexistente(fn () => $cobrancas->planoDoEstorno($cobranca->id, 'tudo', [], self::B));
             },
             'CobrancaService::linhasParaEstornar' => function () use ($cobrancas) {
                 $cobranca = $this->cobrancaAberta();
                 $cobrancas->fechar($cobranca->id, self::T);
-                $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+                $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
                 $this->assertNotEmpty($cobrancas->linhasParaEstornar($cobranca->id, self::T));
                 $this->inexistente(fn () => $cobrancas->linhasParaEstornar($cobranca->id, self::B));
             },

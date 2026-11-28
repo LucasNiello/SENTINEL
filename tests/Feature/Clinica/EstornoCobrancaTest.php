@@ -60,7 +60,7 @@ class EstornoCobrancaTest extends TestCase
 
         $this->cobrancas->fechar($cobranca->id, self::T);
 
-        return $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function supervisor(string $papel, ?string $setor, bool $comPin = true, int $tenant = self::T): User
