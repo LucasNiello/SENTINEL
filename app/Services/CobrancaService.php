@@ -473,10 +473,11 @@ class CobrancaService
      * (false), o estorno é recusado. Linha do prontuário estorna só o valor: o estoque nunca volta (resposta D).
      *
      * @param  array<int, array{item_id: mixed, quantidade: mixed}>  $itens
+     * @param  ?array  $planoRevisado  fotografia calculada e apresentada pelo servidor; ausência recusa o estorno
      */
-    public function estornar(int $cobrancaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = []): Cobranca
+    public function estornar(int $cobrancaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = [], ?array $planoRevisado = null): Cobranca
     {
-        return DB::transaction(function () use ($cobrancaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens) {
+        return DB::transaction(function () use ($cobrancaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens, $planoRevisado) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($cobrancaId);
 
             // Falha fechada (padrão do restaurarDaLixeira): sem a conferência do autorizador no card, nada muda.
@@ -490,6 +491,7 @@ class CobrancaService
 
             [$motivo, $solicitante, $autorizador] = $this->conferirQuemEstorna($cobranca->setor, $motivo, $solicitanteId, $autorizadorId, $tenantId, 'cobrança');
             $plano = $this->planoDaCobranca($cobranca, $modo, $itens, travar: true);
+            \App\Support\PlanoEstorno::conferir($plano, $planoRevisado);
 
             $estorno = $this->gravarEstorno('cobranca_id', $cobranca->id, $plano, $motivo, $solicitante->id, $autorizador->id, $tenantId);
             if ($plano['esgota']) {
@@ -514,12 +516,14 @@ class CobrancaService
      */
     public function planoDoEstorno(int $cobrancaId, string $modo, array $itens, int $tenantId): array
     {
-        $cobranca = Cobranca::where('tenant_id', $tenantId)->findOrFail($cobrancaId);
-        if ($cobranca->status !== 'paga') {
-            throw new RegraDeNegocioException('Só uma cobrança paga é estornada (esta está '.$cobranca->status.').');
-        }
+        return DB::transaction(function () use ($cobrancaId, $modo, $itens, $tenantId) {
+            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($cobrancaId);
+            if ($cobranca->status !== 'paga') {
+                throw new RegraDeNegocioException('Só uma cobrança paga é estornada (esta está '.$cobranca->status.').');
+            }
 
-        return $this->planoDaCobranca($cobranca, $modo, $itens, travar: false);
+            return $this->planoDaCobranca($cobranca, $modo, $itens, travar: true);
+        });
     }
 
     /** As linhas da cobrança paga com o que já foi estornado e o que resta (para o editor do card). */

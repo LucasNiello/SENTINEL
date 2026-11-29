@@ -153,7 +153,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->assertSame('itens', collect($revisao->json('formulario.campos'))->firstWhere('nome', 'modo')['valor'], 'o plano ficou congelado em linhas');
 
         // Em outra aba, um parcial de 1 vermífugo entra antes do Confirmar.
-        app(CobrancaService::class)->estornar($cobranca->id, 'Outro.', auth()->id(), $this->supervisor->id, self::T, true, 'itens',
+        $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'Outro.', auth()->id(), $this->supervisor->id, self::T, true, 'itens',
             [['item_id' => $this->linhaDoVermifugo($cobranca), 'quantidade' => 1]]);
 
         $this->travel(2)->seconds();
@@ -173,12 +173,14 @@ class EstornoPorItensNoCardTest extends TestCase
         // Revisar recusado (3 > 2): o rascunho guardado e a auditoria da revisão também não levam a chave a mais.
         $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '3', 'preco_unitario_centavos' => 1]]]])->assertStatus(422);
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session()->all()));
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(AuditLog::all()->toArray()));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session("confirmacoes.{$proposta}.argumentos.linhas")));
+        $this->assertSame(3500, session("confirmacoes.{$proposta}.argumentos.plano_estorno.linhas.1.preco_unitario_centavos"));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(AuditLog::all()->map(fn ($log) => $log->parametros['linhas'] ?? [])->all()));
 
         $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1', 'valor_centavos' => 1, 'preco_unitario_centavos' => 1]]]])->assertOk()->json('token');
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session()->all()));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session("confirmacoes.{$proposta}.argumentos.linhas")));
+        $this->assertSame(3500, session("confirmacoes.{$proposta}.argumentos.plano_estorno.linhas.1.preco_unitario_centavos"));
         $this->travel(2)->seconds();
         $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN])->assertOk();
 
@@ -208,7 +210,7 @@ class EstornoPorItensNoCardTest extends TestCase
     public function test_consulta_de_cobrancas_mostra_total_estornado_e_liquido(): void
     {
         $cobranca = $this->paga();
-        app(CobrancaService::class)->estornar($cobranca->id, 'M.', auth()->id(), $this->supervisor->id, self::T, true, 'itens',
+        $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'M.', auth()->id(), $this->supervisor->id, self::T, true, 'itens',
             [['item_id' => $this->linhaDoVermifugo($cobranca), 'quantidade' => 1]]);
 
         $resposta = $this->postJson('/agente/consultar', ['tool' => 'consultar_cobrancas'])->assertOk();

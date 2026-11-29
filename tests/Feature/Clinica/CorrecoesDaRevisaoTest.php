@@ -276,7 +276,7 @@ class CorrecoesDaRevisaoTest extends TestCase
             $cobranca->itens()->orderBy('id')->get()->map(fn ($l) => [$l->preco_unitario_centavos, $l->quantidade, $l->subtotal_centavos])->all());
 
         $dono = $this->comPin($this->usuarioClinica('dono'));
-        $estornada = $cobrancas->estornar($cobranca->id, 'Duplicidade.', $dono->id, $dono->id, self::T, true);
+        $estornada = $this->estornarCobrancaAtual($cobrancas, $cobranca->id, 'Duplicidade.', $dono->id, $dono->id, self::T, true);
         $this->assertSame([$esperado, $esperado], [$estornada->fresh()->total_centavos, $estornada->fresh()->estorno_valor_centavos]);
     }
 
@@ -379,7 +379,7 @@ class CorrecoesDaRevisaoTest extends TestCase
 
         config(['sentinel.papeis' => array_values(array_diff((array) config('sentinel.papeis'), ['veterinario']))]);
 
-        $this->recusa(fn () => app(CobrancaService::class)->estornar($cobranca->id, 'Duplicidade.', $recepcao->id, $supervisor->id, self::T, true), 'perfil válido');
+        $this->recusa(fn () => $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'Duplicidade.', $recepcao->id, $supervisor->id, self::T, true), 'perfil válido');
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
 
@@ -394,7 +394,7 @@ class CorrecoesDaRevisaoTest extends TestCase
 
         $depois = $supervisor->fresh();
         $this->assertSame([null, null], [$depois->supervisor_setor, $depois->pin_autorizacao]);
-        $this->recusa(fn () => app(CobrancaService::class)->estornar($cobranca->id, 'Duplicidade.', $recepcao->id, $depois->id, self::T, true), 'Só o dono ou um supervisor');
+        $this->recusa(fn () => $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'Duplicidade.', $recepcao->id, $depois->id, self::T, true), 'Só o dono ou um supervisor');
     }
 
     /** Item B (12/11): trocar o tenant zera a supervisão e o PIN, como trocar o papel. */
@@ -412,7 +412,7 @@ class CorrecoesDaRevisaoTest extends TestCase
         $supervisor->fresh()->update(['tenant_id' => self::T]);
         $depois = $supervisor->fresh();
         $this->assertSame([null, null], [$depois->supervisor_setor, $depois->pin_autorizacao]);
-        $this->recusa(fn () => app(CobrancaService::class)->estornar($cobranca->id, 'Duplicidade.', $recepcao->id, $depois->id, self::T, true), 'Só o dono ou um supervisor');
+        $this->recusa(fn () => $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'Duplicidade.', $recepcao->id, $depois->id, self::T, true), 'Só o dono ou um supervisor');
     }
 
     public function test_na_troca_de_tenant_nem_a_marcacao_gravada_junto_fica(): void

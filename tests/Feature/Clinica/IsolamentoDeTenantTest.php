@@ -357,7 +357,7 @@ class IsolamentoDeTenantTest extends TestCase
                 $cobrancas->fechar($cobranca->id, self::T);
                 $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
                 $dono = $this->usuarioClinica('dono', self::B);
-                $this->inexistente(fn () => $cobrancas->estornar($cobranca->id, 'Duplicidade.', $dono->id, $dono->id, self::B, true));
+                $this->inexistente(fn () => $this->estornarCobrancaAtual($cobrancas, $cobranca->id, 'Duplicidade.', $dono->id, $dono->id, self::B, true));
                 $this->assertSame('paga', $cobranca->fresh()->status);
             },
             // T2: o plano e as linhas do estorno por itens.

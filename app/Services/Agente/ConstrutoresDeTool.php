@@ -186,12 +186,17 @@ trait ConstrutoresDeTool
             papeis: $papeis,
             propriedades: $propriedades,
             obrigatorios: $obrigatorios,
-            executar: function (array $a) use ($regras, $mensagens, $executar, $comVersao) {
+            executar: function (array $a) use ($nome, $regras, $mensagens, $executar, $comVersao) {
                 $dados = $this->inteiros($this->validar($a, $regras, $mensagens), $regras);
                 // A versão vem do rascunho (o servidor a pôs ao localizar; o navegador não a altera). Sem ela, '' nunca
                 // bate com o updated_at: a gravação é recusada (falha fechada).
                 if ($comVersao) {
                     $dados['versao'] = is_string($a['versao'] ?? null) ? $a['versao'] : '';
+                }
+
+                if ($nome === 'estornar_cobranca') {
+                    // Metadado da proposta no servidor; não é campo editável nem argumento da IA.
+                    $dados['plano_estorno'] = $a['plano_estorno'] ?? null;
                 }
 
                 return $executar($dados, (int) $a['tenant_id'], $this->contexto->usuario());
