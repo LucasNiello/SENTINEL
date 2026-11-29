@@ -100,7 +100,7 @@ class FormularioAgenteTest extends TestCase
         // LGPD: o front só vê a máscara; a sessão guarda o valor cru para a confirmação.
         $this->assertSame('123.***.**9-01', $resposta->json('argumentos.documento'));
         $this->assertStringNotContainsString('123.456.789', $resposta->getContent());
-        $this->assertSame('123.456.789-01', session('confirmacoes.'.$resposta->json('proposta').'.argumentos.documento'));
+        $this->assertSame('123.456.789-01', data_get($this->rascunhoGuardado($resposta->json('proposta')), 'argumentos.documento'));
         $this->assertNull($resposta->json('token'), 'o token de segurar só sai no Revisar');
     }
 
@@ -246,7 +246,7 @@ class FormularioAgenteTest extends TestCase
         $this->revisar($proposta, ['nome' => 'Loja'])
             ->assertStatus(403)
             ->assertJsonPath('tipo', 'negado');
-        $this->assertNull(session("confirmacoes.{$proposta}"), 'proposta negada sai da sessão');
+        $this->assertNull($this->rascunhoGuardado($proposta), 'proposta negada sai da sessão');
 
         // Papel rebaixado entre revisar e confirmar: a confirmação nega de novo.
         $this->logarComo('operador', 1);
@@ -282,7 +282,7 @@ class FormularioAgenteTest extends TestCase
         $campos = $this->campos($resposta);
         $this->assertSame('Informe o nome.', $campos['nome']['erro']);
         $this->assertSame('nao-e-email', $campos['email']['valor'], 'o formulário volta com o que o humano digitou');
-        $this->assertSame('rascunho', session("confirmacoes.{$proposta}.estado"), 'a proposta segue em rascunho');
+        $this->assertSame('rascunho', data_get($this->rascunhoGuardado($proposta), 'estado'), 'a proposta segue em rascunho');
 
         $this->revisarEConfirmar($proposta, ['nome' => 'Loja Certa', 'email' => 'loja@exemplo.com'])->assertOk();
 
@@ -309,7 +309,7 @@ class FormularioAgenteTest extends TestCase
         $this->assertSame('revisada', session("confirmacoes.{$token}.estado"));
         $this->assertSame('Loja Revisada', session("confirmacoes.{$token}.argumentos.nome"));
         $this->assertSame(['nome' => 'Loja'], session("confirmacoes.{$token}.propostos"));
-        $this->assertSame('rascunho', session("confirmacoes.{$proposta}.estado"), 'o rascunho continua para o "Editar"');
+        $this->assertSame('rascunho', data_get($this->rascunhoGuardado($proposta), 'estado'), 'o rascunho continua para o "Editar"');
         $this->assertSame(0, AuditLog::count(), 'revisar sem erro não grava nem audita');
     }
 
@@ -337,7 +337,7 @@ class FormularioAgenteTest extends TestCase
 
         $this->assertSame(0, Cliente::count());
         $this->assertSame(0, AuditLog::count());
-        $this->assertSame('rascunho', session("confirmacoes.{$proposta}.estado"), 'o rascunho continua');
+        $this->assertSame('rascunho', data_get($this->rascunhoGuardado($proposta), 'estado'), 'o rascunho continua');
         $this->revisarEConfirmar($proposta, [])->assertOk();
     }
 
@@ -393,7 +393,7 @@ class FormularioAgenteTest extends TestCase
         $this->travel(ConfirmacoesPendentes::PRAZO_RASCUNHO_S + 60)->seconds();
         $this->get('/agente')->assertOk();
 
-        $this->assertNotNull(session("confirmacoes.{$proposta}"), 'o rascunho continua valendo');
+        $this->assertNotNull($this->rascunhoGuardado($proposta), 'o rascunho continua valendo');
         $this->assertSame(0, AuditLog::count());
         $this->revisarEConfirmar($proposta, ['nome' => 'Esquecida'])->assertOk();
         $this->assertSame('Esquecida', Cliente::query()->sole()->nome);
@@ -467,7 +467,9 @@ class FormularioAgenteTest extends TestCase
         $this->travel(600)->seconds();
         $this->post('/logout')->assertRedirect('/login');
 
-        $this->assertSame(['cancelado', 'cancelado'], AuditLog::query()->orderBy('id')->pluck('resultado')->all());
+        // 29/11: cancelar encerra; sair NÃO encerra a proposta (fica no banco, aberta).
+        $this->assertSame(['cancelado'], AuditLog::query()->orderBy('id')->pluck('resultado')->all());
+        $this->assertSame(1, \App\Models\PropostaAberta::count());
     }
 
     public function test_editar_ou_revisar_muito_depois_continua_funcionando(): void
@@ -554,11 +556,11 @@ class FormularioAgenteTest extends TestCase
         $this->travel(\App\Services\ConfirmacoesPendentes::PRAZO_RASCUNHO_S + 1)->seconds();
         $this->post('/logout')->assertRedirect('/login');
 
+        // 29/11: sair não encerra a proposta; só o cancelamento do usuário tem desfecho.
         $desfechos = AuditLog::query()->whereIn('resultado', ['cancelado', 'expirado'])->orderBy('id')->get();
-        $this->assertSame(['cancelado', 'cancelado'], $desfechos->pluck('resultado')->all());
+        $this->assertSame(['cancelado'], $desfechos->pluck('resultado')->all());
         $this->assertSame(['nome' => 'Loja'], $desfechos[0]->parametros_propostos);
-        $this->assertSame(['nome' => 'Outra'], $desfechos[1]->parametros_propostos);
-        $this->assertEmpty(session('confirmacoes', []));
+        $this->assertSame(1, \App\Models\PropostaAberta::count());
     }
 
     public function test_vinculo_proposto_entra_na_lista_mesmo_fora_dos_50_mais_recentes(): void

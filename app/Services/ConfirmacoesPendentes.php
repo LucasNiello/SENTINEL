@@ -2,14 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\PropostaAberta;
 use Closure;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
- * Propostas de escrita à espera da confirmação humana (RNF02), guardadas na
- * sessão. Cada proposta passa por dois estados (RF04, Bloco 2b):
+ * Propostas de escrita à espera da confirmação humana (RNF02). 29/11 (decisão do Lucas): o RASCUNHO mora no banco
+ * (tabela propostas_abertas, presa ao tenant e ao usuário, conteúdo criptografado), não expira por tempo e sai só por confirmar,
+ * cancelar ou apagar; só os tokens do contrato antigo ficam na sessão. Cada proposta passa por dois estados (RF04, Bloco 2b):
  *
  * - "rascunho": criado pelo /agente/comando com o que a IA propôs. É o
  *   formulário em edição, sem token de segurar. 25/11 (Lucas): sem prazo
@@ -42,9 +44,6 @@ class ConfirmacoesPendentes
      */
     public const PRAZO_RASCUNHO_S = 300;
 
-    /** Quantos cards de tela (sem prazo) o mesmo usuário mantém na sessão; ao passar, o mais antigo sai (a sessão não incha). */
-    private const LIMITE_RASCUNHOS_DE_TELA = 20;
-
     /**
      * Quanto tempo a marca de desfecho único (concluir) vale. 25/11: o card de TELA não vence, então a pendência pode ficar na
      * sessão (que se renova com o uso) por muito mais que antes; a marca não pode vencer antes dela, senão uma requisição
@@ -56,8 +55,8 @@ class ConfirmacoesPendentes
      * O prazo, em segundos, de uma proposta de origem $origem; null = sem prazo. O front só cria timer se vier número.
      * 25/11 (decisão do Lucas): nenhuma proposta vence mais, nem a da IA. Quem sai da mesa enquanto o agente pensa não pode
      * ter de pedir de novo. O Confirmar revalida tudo no servidor (vaga, versão, permissão, tenant) e o token continua de uso
-     * único; o que limita a sessão é LIMITE_RASCUNHOS_DE_TELA nos cards de tela (o mais antigo sai como "cancelado"), o
-     * descarte da pendente a cada pedido novo no chat e o fim da sessão de login.
+     * único. 29/11: não há teto de cards, nem descarte por pedido novo, logout ou "Nova conversa": a proposta fica no banco até ser
+     * confirmada, cancelada ou apagada.
      * PRAZO_RASCUNHO_S fica só como referência do prazo antigo.
      */
     public static function prazoS(string $origem): ?int
@@ -70,7 +69,7 @@ class ConfirmacoesPendentes
     {
         $proposta = (string) Str::uuid();
 
-        $sessao->put(self::CHAVE.".{$proposta}", [
+        $conteudo = [
             'estado' => 'rascunho',
             'tool' => $tool,
             'argumentos' => $argumentos,
@@ -86,48 +85,71 @@ class ConfirmacoesPendentes
             'dono_user_id' => (int) app(ContextoUsuario::class)->usuario()->getKey(),
             'dono_tenant_id' => app(ContextoUsuario::class)->tenantId(),
             'criado_em' => self::agora(),
+        ];
+
+        PropostaAberta::create([
+            'proposta' => $proposta,
+            'tenant_id' => $conteudo['dono_tenant_id'],
+            'user_id' => $conteudo['dono_user_id'],
+            'tool' => $tool,
+            'origem' => $origem,
+            'conteudo' => $conteudo,
         ]);
 
         return $proposta;
     }
 
     /**
-     * Sem prazo, o card de tela esquecido ficaria para sempre: o usuário mantém só os LIMITE_RASCUNHOS_DE_TELA mais novos. Os
-     * excedentes (os mais antigos) saem da sessão COM os tokens deles e voltam para o controller auditar o desfecho
-     * ("cancelado"): toda proposta termina com um desfecho (R3) e nenhum token de um card despejado continua valendo.
-     *
-     * @return array<int, array<string, mixed>>
+     * 29/11: a linha da tabela propostas_abertas desta proposta, só se for do usuário e do tenant logados (a chave, o uuid,
+     * não revela nada: outro usuário recebe o mesmo "não existe"). Não há teto nem despejo: a proposta sai por Confirmar, Cancelar ou apagar.
      */
-    public function retirarExcedentesDeTela(Session $sessao): array
+    private function linha(string $proposta): ?PropostaAberta
     {
-        // Só card de TELA: a proposta do chat não acumula (um pedido novo descarta a pendente; AgenteController::descartarPendencias).
-        $meus = array_filter((array) $sessao->get(self::CHAVE, []), fn ($p) => is_array($p) && ($p['estado'] ?? null) === 'rascunho'
-            && self::origem($p) === 'formulario' && $this->pertenceAoUsuario($p));
+        $contexto = app(ContextoUsuario::class);
 
-        if (count($meus) <= self::LIMITE_RASCUNHOS_DE_TELA) {
-            return [];
+        return PropostaAberta::where('proposta', $proposta)
+            ->where('tenant_id', $contexto->tenantId())
+            ->where('user_id', (int) $contexto->usuario()->getKey())
+            ->first();
+    }
+
+    /** Rascunhos abertos do usuário logado (mais antigos primeiro), para a tela reabri-los depois de recarregar ou voltar. @return list<array<string,mixed>> */
+    public function abertas(): array
+    {
+        $contexto = app(ContextoUsuario::class);
+
+        return PropostaAberta::where('tenant_id', $contexto->tenantId())
+            ->where('user_id', (int) $contexto->usuario()->getKey())
+            ->orderBy('id')->get()
+            ->map(fn (PropostaAberta $p) => $this->doRegistro($p))
+            ->filter(fn ($r) => $r !== null)->values()->all();
+    }
+
+    /** O rascunho guardado, só se o dono gravado dentro dele ainda bate com o usuário e o tenant (falha fechada). */
+    private function doRegistro(PropostaAberta $p): ?array
+    {
+        try {
+            $c = $p->conteudo;
+        } catch (\Throwable) {
+            return null; // não decifra (APP_KEY trocada): a proposta não volta, e a tela não cai
         }
 
-        uasort($meus, fn (array $a, array $b) => ($a['criado_em'] ?? 0) <=> ($b['criado_em'] ?? 0));
-        $retiradas = [];
-        foreach (array_slice(array_keys($meus), 0, count($meus) - self::LIMITE_RASCUNHOS_DE_TELA) as $chave) {
-            $proposta = (string) $chave;
-            // Mesma marca de desfecho único das demais saídas (confirmar, cancelar, expirar): só quem concluir audita.
-            if ($this->concluir($proposta)) {
-                $retiradas[] = [...$meus[$chave], 'proposta_id' => $proposta];
-            }
-            $this->encerrar($sessao, $proposta);
-        }
+        return is_array($c) && ($c['estado'] ?? null) === 'rascunho' && $this->pertenceAoUsuario($c)
+            ? [...$c, 'proposta_id' => $p->proposta, 'referencia' => $p->referencia] : null;
+    }
 
-        return $retiradas;
+    /** A referência de estado (preço, estoque, cobrança) vista na proposta; o Confirmar compara com a de agora. */
+    public function guardarReferencia(string $proposta, ?string $referencia): void
+    {
+        $this->linha($proposta)?->forceFill(['referencia' => $referencia])->save();
     }
 
     /** O rascunho ainda em edição; null se não existe, já teve desfecho ou a chave não é de rascunho. */
     public function rascunho(Session $sessao, string $proposta): ?array
     {
-        $pendente = $sessao->get(self::CHAVE.".{$proposta}");
+        $linha = $this->linha($proposta);
 
-        return is_array($pendente) && ($pendente['estado'] ?? null) === 'rascunho' && $this->pertenceAoUsuario($pendente) ? $pendente : null;
+        return $linha === null ? null : $this->doRegistro($linha);
     }
 
     /** R5: a pendência da chave (rascunho ou token) só se for do usuário e tenant logados; leitura, sem tirar da sessão. */
@@ -135,7 +157,11 @@ class ConfirmacoesPendentes
     {
         $pendente = $sessao->get(self::CHAVE.".{$chave}");
 
-        return is_array($pendente) && $this->pertenceAoUsuario($pendente) ? $pendente : null;
+        if (is_array($pendente)) {
+            return $this->pertenceAoUsuario($pendente) ? $pendente : null;
+        }
+
+        return $this->rascunho($sessao, $chave);
     }
 
     /**
@@ -200,11 +226,13 @@ class ConfirmacoesPendentes
      */
     public function atualizarRascunho(Session $sessao, string $proposta, array $rascunho, array $revisados): void
     {
-        $sessao->put(self::CHAVE.".{$proposta}", [
+        $linha = $this->linha($proposta);
+        unset($rascunho['proposta_id'], $rascunho['referencia']);
+        $linha?->forceFill(['conteudo' => [
             ...$rascunho,
             'argumentos' => $revisados,
             'propostos' => self::propostos($rascunho),
-        ]);
+        ]])->save();
     }
 
     /** A proposta tem um token de segurar já vencido? 25/11: nunca (sem prazo); fica para o caso de o prazo voltar. */
@@ -253,8 +281,13 @@ class ConfirmacoesPendentes
     {
         $atual = $sessao->get(self::CHAVE.".{$chave}");
 
+        if (! is_array($atual)) {
+            // Rascunho no banco: quem chama dá o desfecho e chama encerrar(), que apaga a linha.
+            return $this->rascunho($sessao, $chave);
+        }
+
         // R5: só o dono encerra a proposta; a conferência vem antes de tirar da sessão.
-        if (! is_array($atual) || ! $this->pertenceAoUsuario($atual)) {
+        if (! $this->pertenceAoUsuario($atual)) {
             return null;
         }
 
@@ -268,6 +301,7 @@ class ConfirmacoesPendentes
     {
         $sessao->forget(self::CHAVE.".{$proposta}");
         $this->retirarTokens($sessao, $proposta);
+        $this->linha($proposta)?->delete();
     }
 
     /** Id da proposta a que a pendência pertence: o token de segurar aponta para o rascunho dele. */
@@ -383,7 +417,11 @@ class ConfirmacoesPendentes
      */
     public function retirarTodas(Session $sessao): array
     {
-        return $this->retirarOnde($sessao, fn () => true);
+        // 29/11: o rascunho mora no banco e não termina por logout nem por pedido novo; sai só ao confirmar, cancelar ou apagar.
+        // Aqui morrem apenas os tokens de segurar da sessão (contrato antigo), sem desfecho: a proposta continua aberta.
+        $sessao->forget(self::CHAVE);
+
+        return [];
     }
 
     /**

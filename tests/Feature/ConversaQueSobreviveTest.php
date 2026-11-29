@@ -66,6 +66,7 @@ class ConversaQueSobreviveTest extends TestCase
         // Sem o rascunho (descartado), vira a tira "não finalizado": nunca um card sem proposta por trás.
         $dados = $sessao->all();
         unset($dados['confirmacoes']);
+        \App\Models\PropostaAberta::query()->delete(); // 29/11: o rascunho mora no banco
         $this->flushSession();
         $this->abrir($dados)->assertInertia(fn (Assert $p) => $p->where('historico.1.tira.desfecho', 'pendente')->missing('historico.1.proposta'));
     }

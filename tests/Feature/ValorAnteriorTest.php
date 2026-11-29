@@ -166,8 +166,8 @@ class ValorAnteriorTest extends TestCase
         $this->freezeTime();
         $proposta = (string) $this->comando('criar_cliente', ['nome' => 'Cliente X'])->assertOk()->json('proposta');
         // A tool some do catálogo com a proposta ainda na sessão (ex.: atualização do sistema).
-        $rascunho = session("confirmacoes.{$proposta}");
-        session(["confirmacoes.{$proposta}" => [...$rascunho, 'tool' => 'tool_removida', 'propostos' => ['cpf' => '123.456.789-01', 'obs' => 'x 98765432100']]]);
+        $rascunho = $this->rascunhoGuardado($proposta);
+        $this->substituirRascunho($proposta, [...$rascunho, 'tool' => 'tool_removida', 'propostos' => ['cpf' => '123.456.789-01', 'obs' => 'x 98765432100']]);
         // 25/11 (Lucas): nenhuma proposta vence mais por tempo; o desfecho sem execução vem do cancelar.
         $this->postJson('/agente/cancelar', ['proposta' => $proposta])->assertOk();
 

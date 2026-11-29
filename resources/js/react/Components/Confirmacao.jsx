@@ -16,6 +16,14 @@ const exibir = (valor) => valor == null || valor === '' ? 'Não informado' : typ
 // O Blade ignora o clique nos 400 ms depois de o Confirmar aparecer porque ali ele surge no lugar do Revisar. Aqui os dois
 // botões ficam em posições diferentes; o duplo envio já é barrado pela trava da requisição.
 const horaAgora = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+// "criado há X" (29/11): a proposta não expira; o card mostra há quanto tempo está aberta.
+const haQuanto = (iso) => {
+    const min = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (!Number.isFinite(min) || min < 1) return 'criado agora há pouco';
+    if (min < 60) return `criado há ${min} min`;
+    const h = Math.floor(min / 60);
+    return h < 24 ? `criado há ${h} h` : `criado há ${Math.floor(h / 24)} d`;
+};
 const SOLTOU_CEDO = 'Você soltou antes da hora, então não fiz nada. Se quiser, é só segurar de novo.';
 
 export default function Confirmacao({ proposta, adicionar, adicionarTabela, trava, ocupado, definirOcupado, abrirFormulario }) {
@@ -28,6 +36,25 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     const [pets, setPets] = useState(() => petsIniciais(proposta.formulario?.lista));
     const [edicaoPendente, setEdicaoPendente] = useState(false);
     const [pinExigido, setPinExigido] = useState(false); // 29/11: a edição da cobrança pede o PIN quando muda preço ou desconto geral
+    // 29/11: PIN recusado não encerra a proposta: o erro fica junto ao campo; no bloqueio (429), o tempo restante trava o Confirmar.
+    const [erroPin, setErroPin] = useState('');
+    const [erroPinSeq, setErroPinSeq] = useState(0);
+    const [esperaAte, setEsperaAte] = useState(0);
+    const [agora, setAgora] = useState(() => Date.now());
+    const restantePin = Math.max(0, Math.ceil((esperaAte - agora) / 1000));
+    useEffect(() => {
+        if (esperaAte <= Date.now()) return undefined;
+        const relogio = setInterval(() => setAgora(Date.now()), 1000);
+        return () => clearInterval(relogio);
+    }, [esperaAte]);
+    useEffect(() => { if (esperaAte && restantePin === 0) setErroPin(''); }, [esperaAte, restantePin]);
+    // "criado há X": atualiza a cada 30 s.
+    const [tique, setTique] = useState(0);
+    useEffect(() => {
+        if (!proposta.criado_em) return undefined;
+        const relogio = setInterval(() => setTique((n) => n + 1), 30000);
+        return () => clearInterval(relogio);
+    }, [proposta.criado_em]);
     const tokenEdicao = useRef(null);
     const form = useRef(null);
     const autorizacao = useRef(null);
@@ -62,6 +89,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             || (loteComErro && acao !== 'cancelar')
             || (acao === 'revisar' && (token || edicaoPendente))
             || (acao === 'editar' && !token && !tokenEdicao.current)) return false;
+        if (acao === 'confirmar' && restantePin > 0) return false;
         const atuais = alteracoes ? { ...valores, ...alteracoes } : valores;
         if (alteracoes) setValores(atuais);
         if ((acao === 'revisar' || (acao === 'confirmar' && passoUnico)) && !form.current?.reportValidity()) return false;
@@ -127,10 +155,28 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                         setEtapa('Peça de novo para montar outro plano, ou clique em Cancelar.');
                     }
                 }
-                // 29/11: PIN que a regra pediu depois do clique: a proposta continua ABERTA; o card mostra o campo do PIN e espera.
+                // 29/11: a proposta não é encerrada por PIN (errado, em falta, de outro setor ou bloqueado) nem por estado que mudou: o card segue aberto.
                 if (resultado?.proposta_aberta) {
-                    setPinExigido(true);
-                    setEtapa('Digite o PIN de um supervisor ou do dono e confirme de novo. Nada foi gravado.');
+                    // Contrato {token}: o token foi gasto e o servidor devolve outro (mesmos valores revisados); o Confirmar segue habilitado.
+                    if (typeof resultado.token === 'string' && resultado.token) setToken(resultado.token);
+                    if (resultado.erros?.senha_admin) {
+                        // O servidor diz qual campo travou a ação: o PIN. O erro aparece junto ao campo (não no topo); o campo foi limpo e leva o foco.
+                        setPinExigido(true);
+                        autorizacao.current?.limpar();
+                        setErroPin(resultado.erros.senha_admin);
+                        setErroPinSeq((n) => n + 1);
+                        if (resultado.segundos) { setAgora(Date.now()); setEsperaAte(Date.now() + resultado.segundos * 1000); }
+                        setEtapa(resultado.segundos ? 'Muitas tentativas. Aguarde para tentar de novo. Nada foi gravado.' : 'Corrija o PIN e confirme de novo. Nada foi gravado.');
+                        return false;
+                    }
+                    if (resultado.formulario) {
+                        // Estado que mudou (preço, estoque, cobrança): o card reabre com o de hoje; o que foi editado nas linhas precisa ser revisto.
+                        setEdicaoCobranca(edicaoInicial(resultado.formulario.edicao_cobranca));
+                        setAjustesVenda(ajustesIniciais(resultado.formulario.edicao_venda));
+                        setQuantidades(quantidadesIniciais(resultado.formulario.itens_estorno));
+                        setPinExigido(false);
+                        setErroPin('');
+                    }
                 }
                 if (!resultado?.proposta_aberta && (['AI_PROPOSAL_EXPIRED', 'AI_PROPOSAL_UNAVAILABLE', 'AI_CONFIRMATION_INVALID', 'AI_CONFIRMATION_USED',
                     'AI_REAUTH_REQUIRED', 'AI_REAUTH_FAILED', 'AI_REAUTH_RATE_LIMIT'].includes(resultado?.codigo) || resultado?.tipo === 'negado')) {
@@ -251,7 +297,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     }
     return <section ref={cartao} data-cartao-aberto="" className={`card-confirmacao card--risco-${risco}${aguardando ? ' card--aguardando' : ''}${encerrado ? ' card--encerrado' : ''}`}
         aria-label="Confirmação de ação" aria-busy={processando} style={{ overflowWrap: 'anywhere' }}>
-        <div className="card-overline"><span>AÇÃO PROPOSTA</span><span className="card-risco">{risco}</span></div>
+        <div className="card-overline"><span>AÇÃO PROPOSTA{dados.criado_em ? <span className="card-criado" data-tique={tique}> · {haQuanto(dados.criado_em)}</span> : null}</span><span className="card-risco">{risco}</span></div>
         <strong className="card-titulo">{formulario.titulo || 'Confirmar a ação'}</strong>
         {dados.mensagem && <p>{dados.mensagem}</p>}
         {mensagemErro && <div ref={avisoErro} tabIndex={-1} className="card-erro">{errosDeCampo > 0
@@ -272,9 +318,9 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         <form ref={form} className="card-form" onSubmit={(evento) => { evento.preventDefault(); executar('revisar'); }}>
             <CamposProposta campos={formulario.ficha ? campos.filter((c) => !['profissional_id', 'inicio'].includes(c.nome)) : campos} valores={valores} bloqueado={ocupado || !!token || edicaoPendente || encerrado}
                 alterar={alterarCampo} />
-            {formulario.edicao_cobranca && edicaoCobranca && <ItensCobranca proposta={proposta.proposta} editor={proposta.formulario.edicao_cobranca} valor={edicaoCobranca} alterar={setEdicaoCobranca} bloqueado={bloqueado}
+            {formulario.edicao_cobranca && edicaoCobranca && <ItensCobranca proposta={proposta.proposta} editor={formulario.edicao_cobranca} valor={edicaoCobranca} alterar={setEdicaoCobranca} bloqueado={bloqueado}
                 aoPrevia={(f) => setPinExigido(!!f?.reautenticar && f?.tipo_autorizacao === 'estorno')} />}
-            {formulario.edicao_venda && ajustesVenda && <AjustesDaVenda proposta={proposta.proposta} editor={proposta.formulario.edicao_venda} valor={ajustesVenda} alterar={setAjustesVenda} bloqueado={bloqueado}
+            {formulario.edicao_venda && ajustesVenda && <AjustesDaVenda proposta={proposta.proposta} editor={formulario.edicao_venda} valor={ajustesVenda} alterar={setAjustesVenda} bloqueado={bloqueado}
                 aoPrevia={(f) => setPinExigido(!!f?.reautenticar && f?.tipo_autorizacao === 'estorno')} />}
             {formulario.itens_estorno && <ItensEstorno itens={formulario.itens_estorno} quantidades={quantidades} bloqueado={bloqueado}
                 alterar={(id, quantidade) => { if (!bloqueado) { setQuantidades((anteriores) => ({ ...anteriores, [id]: quantidade })); setValores((anteriores) => ({ ...anteriores, modo: 'itens' })); } }} />}
@@ -282,12 +328,14 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                 selecionar={(selecao) => passoUnico ? alterarSelecao(selecao) : executar('revisar', selecao)} recarregar={erroSeq} erros={campos.filter((c) => ['inicio', 'profissional_id'].includes(c.nome)).map((c) => c.erro)} />}
         </form>
         {(formulario.reautenticar || pinExigido) && !encerrado && <Reautenticacao key={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : 'admin')}
-            ref={autorizacao} tipo={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : undefined)} bloqueado={ocupado || edicaoPendente} />}
+            ref={autorizacao} tipo={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : undefined)} bloqueado={ocupado || edicaoPendente}
+            erro={restantePin > 0 ? `${erroPin.replace(/ Aguarde.*$/, '')} Aguarde ${restantePin} s para tentar de novo.`.trim() : erroPin}
+            erroSeq={erroPinSeq} aoDigitar={() => { if (restantePin === 0) setErroPin(''); }} />}
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!passoUnico && !token && !edicaoPendente && !loteComErro && <Botao variante="primario" className="btn-revisar" disabled={ocupado} onClick={() => executar('revisar')}>Revisar</Botao>}
             {!passoUnico && (token || edicaoPendente) && !loteComErro && (!(formulario.itens?.length) || campos.length > 0 || formulario.reautenticar) && <Botao variante="secundario" className="btn-editar" disabled={ocupado} onClick={() => executar('editar')}>Editar</Botao>}
-            {!loteComErro && <Botao variante={(token || passoUnico) && precisaSegurar ? 'perigo' : (token || passoUnico) ? 'primario' : 'secundario'} className="btn-confirmar" disabled={ocupado || (!token && !passoUnico)}
+            {!loteComErro && <Botao variante={(token || passoUnico) && precisaSegurar ? 'perigo' : (token || passoUnico) ? 'primario' : 'secundario'} className="btn-confirmar" disabled={ocupado || restantePin > 0 || (!token && !passoUnico)}
                 segurar={(!!token || passoUnico) && precisaSegurar} aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}
                 onClick={() => executar('confirmar')}>Confirmar</Botao>}
             <Botao variante="fantasma" className="btn-cancelar" disabled={ocupado} onClick={() => executar('cancelar')}>Cancelar</Botao>

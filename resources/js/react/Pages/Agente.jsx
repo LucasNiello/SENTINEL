@@ -16,7 +16,7 @@ const errosHttp = {
     504: 'O serviço de IA demorou demais para responder. Tente novamente.',
 };
 
-export default function Agente({ historico = [] }) {
+export default function Agente({ historico = [], propostas = [] }) {
     // A conversa volta como estava (dentro do prazo do servidor): texto, tabela (com a frase antes dela), card pendente ou a tira do que já terminou.
     const [mensagens, setMensagens] = useState(() => historico.flatMap((m) => {
         if (m.consulta) return [...(typeof m.consulta.frase === 'string' && m.consulta.frase ? [{ texto: m.consulta.frase, classe: 'msg--agente' }] : []), { consulta: m.consulta }];
@@ -24,7 +24,10 @@ export default function Agente({ historico = [] }) {
         if (m.tira) return [{ tira: m.tira }];
         return ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'
             ? [{ texto: m.content, classe: m.role === 'user' ? 'msg--usuario' : 'msg--agente' }] : [];
-    }));
+    }).concat(
+        // 29/11: propostas abertas (não expiram): voltam como card, com Confirmar e Cancelar, ao recarregar ou voltar à tela.
+        propostas.filter((p) => typeof p?.proposta === 'string').map((p) => ({ proposta: p })),
+    ));
     const [confirmandoNova, setConfirmandoNova] = useState(false);
     const [texto, setTexto] = useState('');
     const [pensando, setPensando] = useState(false);
@@ -104,7 +107,7 @@ export default function Agente({ historico = [] }) {
         setTimeout(() => { const c = campo.current; if (c) c.setSelectionRange(c.value.length, c.value.length); }, 0);
     }
 
-    // "Nova conversa": o servidor descarta as propostas abertas e apaga o que a conversa guardou; aqui a tela volta ao início.
+    // "Nova conversa": o servidor apaga o que a conversa guardou (as propostas abertas NÃO são descartadas: ficam no banco e voltam ao recarregar); aqui a tela volta ao início.
     async function novaConversa() {
         if (requisicao.current) return;
         setConfirmandoNova(false);
@@ -236,7 +239,7 @@ export default function Agente({ historico = [] }) {
                         </form>
                         <p className="composer-note"><span aria-hidden="true">◇</span> Você revisa. Você decide. Nenhuma gravação sem confirmação.
                             {mensagens.length > 0 && (confirmandoNova
-                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Limpar a conversa e cancelar o que está aberto?
+                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Limpar a conversa? As propostas abertas continuam guardadas e voltam ao recarregar.
                                     <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={novaConversa}>Sim, limpar</button>
                                     <button type="button" className="nova-conversa__btn" onClick={() => setConfirmandoNova(false)}>Voltar</button></span>
                                 : <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={() => setConfirmandoNova(true)}>Nova conversa</button>)}

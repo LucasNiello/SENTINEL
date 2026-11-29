@@ -160,7 +160,7 @@ class EstornoPorItensNoCardTest extends TestCase
 
         $this->travel(2)->seconds();
         $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->dono->email, 'senha_admin' => self::PIN])
-            ->assertStatus(422)->assertJsonPath('mensagem', fn (string $m) => str_contains($m, 'restam 1'));
+            ->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED'); // 29/11: o estado mudou; o servidor recusa antes de tentar (a proposta segue aberta)
         $this->assertSame([3500], Estorno::pluck('valor_centavos')->all(), 'nada além do parcial da outra aba');
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
