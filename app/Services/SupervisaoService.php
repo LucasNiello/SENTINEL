@@ -81,11 +81,12 @@ class SupervisaoService
             throw new RegraDeNegocioException('Conta desativada: reative a conta antes de gerar o PIN.');
         }
 
-        // Diferente da senha de login: quem souber a senha não autoriza estorno com ela.
+        // 29/11: o PIN identifica quem autoriza, então é ÚNICO no tenant (os dos outros portadores). Diferente também da senha de login.
+        $outros = User::query()->where('tenant_id', $tenantId)->where('id', '!=', $alvo->id)->whereNotNull('pin_autorizacao')->pluck('pin_autorizacao');
         for ($tentativa = 0; $tentativa < 10; $tentativa++) {
             $codigo = str_pad((string) random_int(0, 10 ** self::PIN_DIGITOS - 1), self::PIN_DIGITOS, '0', STR_PAD_LEFT);
 
-            if (! Hash::check($codigo, (string) $alvo->password)) {
+            if (! Hash::check($codigo, (string) $alvo->password) && ! $outros->contains(fn ($hash) => Hash::check($codigo, (string) $hash))) {
                 $alvo->forceFill(['pin_autorizacao' => Hash::make($codigo)])->save();
 
                 return $codigo;

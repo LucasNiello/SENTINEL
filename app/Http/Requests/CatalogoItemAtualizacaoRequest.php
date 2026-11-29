@@ -22,6 +22,7 @@ class CatalogoItemAtualizacaoRequest extends FormRequest
             'categoria' => 'required|string|max:30',
             'nome_comercial' => 'required|string|max:255',
             'preco_centavos' => 'required|integer|min:0|max:100000000',
+            'permite_desconto' => 'nullable|boolean', // o registro traz true/false; o card e a IA mandam sim/nao ou booleano
             'tenant_id' => 'required|integer',
         ];
     }

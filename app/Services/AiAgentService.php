@@ -1061,7 +1061,7 @@ class AiAgentService
                 // Frase fixa do servidor, sem valores e sem chamar a IA de novo: o que gravou e o que ficou vazio.
                 'mensagem' => $tool === 'conciliar_lancamentos_em_lote'
                     ? $resultado['conciliados'].($resultado['conciliados'] === 1 ? ' lançamento conciliado.' : ' lançamentos conciliados.')
-                    : $this->fraseDeSucesso($definicao, $argumentos).$this->fraseDoProfissionalEscolhido($tool, $resultado, $argumentos),
+                    : $this->fraseDeSucesso($definicao, $argumentos).$this->fraseDoProfissionalEscolhido($tool, $resultado, $argumentos).$this->fraseDoMenorPreco($resultado),
                 // O registro gravado volta ao front com a mesma máscara LGPD da auditoria.
                 'resultado' => $resultado instanceof Model ? AuditoriaService::mascararCamposSensiveis($resultado->toArray()) : $resultado,
             ];
@@ -1146,6 +1146,14 @@ class AiAgentService
     public function exigeCrmv(string $tool, array $valores): bool
     {
         $regra = $this->catalogo()[$tool]['exige_crmv'] ?? null;
+
+        return $regra !== null && (bool) $regra($valores, $this->contexto->tenantId());
+    }
+
+    /** 29/11: o Confirmar desta proposta pede o PIN (supervisor ou dono)? Só nas tools com regra por valores (editar cobrança). */
+    public function exigePin(string $tool, array $valores): bool
+    {
+        $regra = $this->catalogo()[$tool]['exige_pin'] ?? null;
 
         return $regra !== null && (bool) $regra($valores, $this->contexto->tenantId());
     }
@@ -1734,6 +1742,10 @@ class AiAgentService
                     $formulario['itens_estorno'] = array_values($resumido['itens_estorno']);
                     $formulario['campos'] = array_values(array_filter($formulario['campos'], fn (array $c) => $c['nome'] !== 'linhas'));
                 }
+                if (isset($resumido['edicao_venda'])) {
+                    $formulario['edicao_venda'] = $resumido['edicao_venda'];
+                    $formulario['campos'] = array_values(array_filter($formulario['campos'], fn (array $c) => ! in_array($c['nome'], ['ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'], true)));
+                }
                 if (isset($resumido['edicao_cobranca'])) {
                     $formulario['edicao_cobranca'] = $resumido['edicao_cobranca'];
                     $formulario['campos'] = [];
@@ -1748,6 +1760,10 @@ class AiAgentService
             if ($definicao['reautenticar'] === 'estorno') {
                 $formulario['tipo_autorizacao'] = 'estorno'; // a tela troca o rótulo: supervisor (PIN) ou dono (senha)
             }
+        } elseif ($definicao['exige_pin'] !== null && $this->exigePin($tool, $valores)) {
+            // 29/11: o mesmo card do PIN do estorno (só o PIN), pedido só quando o que o card mudou exige (preço, desconto geral).
+            $formulario['reautenticar'] = true;
+            $formulario['tipo_autorizacao'] = 'estorno';
         } elseif ($definicao['exige_crmv'] !== null && filled($this->contexto->usuario()->crmv) && $this->exigeCrmv($tool, $valores)) {
             // 15/11: cirurgia e internação. O próprio usuário digita o CRMV e a senha (campos fora do formulário, como na lixeira).
             $formulario['reautenticar'] = true;
@@ -1978,6 +1994,17 @@ class AiAgentService
         }
 
         return null;
+    }
+
+    /** 29/11 (C): o aviso do menor preço aplicado ao receber (o front o mostra em toast e destaca as linhas). */
+    private function fraseDoMenorPreco(mixed $resultado): string
+    {
+        $linhas = $resultado instanceof \App\Models\Cobranca ? (array) $resultado->getAttribute('menor_preco') : [];
+        if ($linhas === []) {
+            return '';
+        }
+        // Sem valores: a frase entra no histórico da IA (contrato "sem valores"); os de→para vão em resultado.menor_preco, só para a tela.
+        return ' Menor preço aplicado em '.count($linhas).(count($linhas) === 1 ? ' item' : ' itens').': o valor pago é o menor entre a cobrança e o catálogo (veja o recibo).';
     }
 
     private function fraseDeSucesso(array $definicao, array $argumentos): string
@@ -3112,6 +3139,7 @@ class AiAgentService
         ?array $colunasLista = null,
         ?Closure $preparar = null,
         ?Closure $exigeCrmv = null,
+        ?Closure $exigePin = null,
     ): array {
         // "tipo" decide se há confirmação humana (RNF02); "risco" só pinta o card. Os dois precisam concordar:
         // leitura <-> risco leitura; escrita <-> risco escrita ou exclusao. Combinação incoerente quebra cedo.
@@ -3167,6 +3195,7 @@ class AiAgentService
             // 15/11 (cirurgia e internação): fn(array $valores, int $tenantId): bool. Se true, o card pede CRMV + senha do
             // próprio usuário e o /agente/confirmar confere antes de executar (a regra é conferida de novo no service).
             'exige_crmv' => $exigeCrmv,
+            'exige_pin' => $exigePin,
             'definicao' => [
                 'type' => 'function',
                 'function' => [

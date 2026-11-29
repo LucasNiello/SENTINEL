@@ -516,7 +516,22 @@ class AgenteController extends Controller
         // R1: com "plano_ref", o plano recalculado (com os valores recebidos) tem de ser o que a prévia mostrou. Sem ele, como antes.
         $mudou = $this->planoMudou($request, $proposta, $rascunho, $preparo['revisados']);
 
-        return $mudou ?? $this->executarPendente($request, $proposta, ConfirmacoesPendentes::montarRevisada($proposta, $rascunho, $preparo['revisados']));
+        if ($mudou !== null) {
+            return $mudou;
+        }
+        $revisada = ConfirmacoesPendentes::montarRevisada($proposta, $rascunho, $preparo['revisados']);
+
+        // 29/11: o PIN que a regra pede pelos VALORES (preço, desconto) pode ser exigido depois de o usuário já ter clicado em Confirmar
+        // (a prévia ainda calculava). Sem PIN digitado, a proposta NÃO é consumida: o card continua aberto, agora com o campo do PIN.
+        if ($this->aiAgentService->podeExecutar($rascunho['tool']) && $this->aiAgentService->exigePin($rascunho['tool'], $revisada['argumentos'])
+            && (! is_string($request->input('senha_admin')) || $request->input('senha_admin') === '')) {
+            return response()->json(['tipo' => 'erro', 'categoria' => 'authorization_error', 'codigo' => 'AI_REAUTH_REQUIRED', 'http_status' => 403,
+                'mensagem' => 'Esta alteração exige o PIN de um supervisor ou do dono. Digite o PIN e confirme de novo; nada foi gravado.',
+                'proposta_aberta' => true,
+                'formulario' => $this->aiAgentService->formulario($rascunho['tool'], $preparo['revisados'], [], ConfirmacoesPendentes::loteIds($rascunho))], 403);
+        }
+
+        return $this->executarPendente($request, $proposta, $revisada);
     }
 
     /**
@@ -628,11 +643,23 @@ class AgenteController extends Controller
             if (! isset($autorizacao['admin'])) {
                 $this->conversa->marcarProposta($request->session(), $proposta, 'falhou'); // a proposta já foi consumida: o card guardado sai da sessão
 
-                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], $estorno ? 'estorno' : 'admin');
+                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], $estorno ? 'estorno' : 'admin', (int) ($autorizacao['segundos'] ?? 0));
             }
 
             $autorizadoPor = $autorizacao['admin'];
             $conferencia = $estorno ? 'pin' : 'senha de admin';
+        } elseif ($this->aiAgentService->exigePin($pendente['tool'], $pendente['argumentos']) && $this->aiAgentService->podeExecutar($pendente['tool'])) {
+            // 29/11: editar cobrança que muda preço ou desconto geral: PIN de supervisor ou do dono (mesmos limites do estorno).
+            $autorizacao = $this->reautenticar($request, 'estorno');
+
+            if (! isset($autorizacao['admin'])) {
+                $this->conversa->marcarProposta($request->session(), $proposta, 'falhou');
+
+                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], 'estorno', (int) ($autorizacao['segundos'] ?? 0));
+            }
+
+            $autorizadoPor = $autorizacao['admin'];
+            $conferencia = 'pin';
         } elseif ($this->aiAgentService->exigeCrmv($pendente['tool'], $pendente['argumentos']) && $this->aiAgentService->podeExecutar($pendente['tool'])) {
             // 15/11: cirurgia e internação. O próprio usuário confirma com o CRMV do perfil e a senha (mesmos campos do
             // card: "email_admin" leva o CRMV e "senha_admin" a senha). A regra do CRMV é conferida de novo no service.
@@ -861,7 +888,8 @@ class AgenteController extends Controller
             // H, T1: no estorno, "senha_admin" leva o PIN do supervisor ou do dono (o card é o mesmo).
             // 15/11: no CRMV, "email_admin" leva o CRMV do próprio usuário e "senha_admin" a senha dele.
             return match ($tipo) {
-                'estorno' => $this->reautenticacao->autorizarEstorno($request->input('email_admin'), $request->input('senha_admin')),
+                // 29/11: só o PIN ("senha_admin"); "email_admin" é ignorado.
+                'estorno' => $this->reautenticacao->autorizarPorPin($request->input('senha_admin')),
                 'crmv' => $this->reautenticacao->autorizarComCrmv($request->input('email_admin'), $request->input('senha_admin')),
                 default => $this->reautenticacao->autorizar($request->input('email_admin'), $request->input('senha_admin')),
             };
@@ -884,7 +912,7 @@ class AgenteController extends Controller
      * gravar — o desfecho dela é "negado", com quem estava logado e sem o e-mail digitado (ele
      * poderia ser a senha digitada no campo errado). Para tentar de novo, abre-se outro card.
      */
-    private function reautenticacaoRecusada(array $pendente, string $falha, string $tipo = 'admin')
+    private function reautenticacaoRecusada(array $pendente, string $falha, string $tipo = 'admin', int $segundos = 0)
     {
         [$codigo, $status, $motivo, $mensagem] = $tipo === 'crmv' ? match ($falha) {
             'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de CRMV e senha atingido.',
@@ -894,12 +922,12 @@ class AgenteController extends Controller
             default => ['AI_REAUTH_FAILED', 403, 'CRMV e senha não conferiram.',
                 'CRMV ou senha inválidos. Nada foi gravado.'],
         } : ($tipo === 'estorno' ? match ($falha) {
-            'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de autorização do estorno atingido.',
-                'Muitas tentativas com o PIN errado. Aguarde alguns minutos. Nada foi gravado.'],
-            'faltando' => ['AI_REAUTH_REQUIRED', 403, 'Sem e-mail e PIN de quem autoriza o estorno.',
-                'Informe o e-mail e o PIN do supervisor do setor ou do dono. Nada foi gravado.'],
-            default => ['AI_REAUTH_FAILED', 403, 'Autorização do estorno não conferiu.',
-                'E-mail ou PIN de quem autoriza inválidos. Nada foi gravado.'],
+            'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de PIN atingido.',
+                'Muitas tentativas com o PIN errado. Aguarde '.($segundos >= 60 ? (int) ceil($segundos / 60).' min' : max($segundos, 1).' s').' para tentar de novo. Nada foi gravado.'],
+            'faltando' => ['AI_REAUTH_REQUIRED', 403, 'Sem PIN de quem autoriza.',
+                'Informe o PIN do supervisor do setor ou do dono. Nada foi gravado.'],
+            default => ['AI_REAUTH_FAILED', 403, 'PIN de autorização não conferiu.',
+                'PIN inválido. Nada foi gravado.'],
         } : match ($falha) {
             'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de senha de administrador atingido.',
                 'Muitas tentativas com a senha errada. Aguarde alguns minutos. Nada foi gravado.'],

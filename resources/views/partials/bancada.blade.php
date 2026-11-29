@@ -859,6 +859,7 @@
             // só no corpo do /agente/confirmar (e a senha é apagada daqui assim que sai).
             const autorizacao = card.querySelector('.card-autorizacao');
             const adminEmail = card.querySelector('.admin-email');
+            let soPin = false; // 29/11: o estorno é autorizado só com o PIN (sem e-mail)
             const adminSenha = card.querySelector('.admin-senha');
             const adminErro = card.querySelector('.admin-erro');
             adminEmail.id = prefixo + '-admin-email';
@@ -883,12 +884,12 @@
                 falta: 'Informe o seu CRMV e a sua senha.',
             } : formulario.tipo_autorizacao === 'estorno' ? {
                 titulo: 'Autorização do supervisor do setor ou do dono',
-                info: 'Supervisor do setor ou dono: e-mail e PIN de autorização. O PIN só vai junto com a confirmação e não fica guardado.',
+                info: 'Supervisor do setor ou dono: só o PIN de autorização. O PIN só vai junto com a confirmação e não fica guardado.',
                 email: 'E-mail de quem autoriza',
                 segredo: 'PIN de quem autoriza',
                 etapa: 'Confira os dados, chame o supervisor do setor ou o dono para digitar o PIN aqui e clique em Revisar.',
-                apagado: 'O PIN de quem autoriza foi apagado. Digite o e-mail e o PIN de novo antes de Revisar.',
-                falta: 'Informe o e-mail e o PIN do supervisor do setor ou do dono.',
+                apagado: 'O PIN de quem autoriza foi apagado. Digite o PIN de novo antes de Revisar.',
+                falta: 'Informe o PIN do supervisor do setor ou do dono.',
             } : {
                 titulo: 'Autorização de um administrador',
                 info: 'Um administrador digita o e-mail e a senha dele aqui. A senha só vai junto com a confirmação e não fica guardada.',
@@ -899,6 +900,8 @@
                 falta: 'Informe o e-mail e a senha de um administrador.',
             };
                 autorizacao.hidden = !formulario.reautenticar;
+                soPin = formulario.tipo_autorizacao === 'estorno';
+                adminEmail.closest('.campo').hidden = soPin;
                 adminEmail.type = crmv ? 'text' : 'email';
                 adminEmail.maxLength = crmv ? 40 : 255;
                 card.querySelector('.autorizacao-titulo').textContent = textosAutorizacao.titulo;
@@ -1214,10 +1217,10 @@
                 // A senha só é conferida na confirmação; aqui o card só não deixa seguir com ela em branco.
                 adminErro.hidden = true;
                 adminSenha.removeAttribute('aria-invalid');
-                if (formulario.reautenticar && (adminEmail.value.trim() === '' || adminSenha.value === '')) {
+                if (formulario.reautenticar && ((! soPin && adminEmail.value.trim() === '') || adminSenha.value === '')) {
                     adminErro.textContent = textosAutorizacao.falta;
                     adminErro.hidden = false;
-                    const vazio = adminEmail.value.trim() === '' ? adminEmail : adminSenha;
+                    const vazio = (! soPin && adminEmail.value.trim() === '') ? adminEmail : adminSenha;
                     vazio.setAttribute('aria-invalid', 'true');
                     vazio.setAttribute('aria-describedby', adminErro.id);
                     vazio.focus();
@@ -1313,10 +1316,10 @@
 
             async function confirmarAcao() {
                 // 15/11: CRMV + senha que passaram a ser pedidos no Revisar precisam estar preenchidos antes de sair.
-                if (formulario.reautenticar && (adminEmail.value.trim() === '' || adminSenha.value === '')) {
+                if (formulario.reautenticar && ((! soPin && adminEmail.value.trim() === '') || adminSenha.value === '')) {
                     adminErro.textContent = textosAutorizacao.falta;
                     adminErro.hidden = false;
-                    (adminEmail.value.trim() === '' ? adminEmail : adminSenha).focus();
+                    ((! soPin && adminEmail.value.trim() === '') ? adminEmail : adminSenha).focus();
                     return;
                 }
                 // A confirmação saiu: o prazo de 5 min não pode mais marcar o card como expirado enquanto ela vai e volta.
@@ -1330,7 +1333,7 @@
                     // excluir de vez levam também o e-mail e a senha do admin, e a senha sai do card na hora.
                     // 25/11, card da agenda em UM passo: sem token. Vai {proposta, valores}; o servidor revisa e grava na mesma
                     // requisição (vaga, horário, versão e CRMV conferidos na hora, dentro da transação).
-                    const credenciais = formulario.reautenticar ? { email_admin: adminEmail.value, senha_admin: adminSenha.value } : {};
+                    const credenciais = formulario.reautenticar ? { email_admin: soPin ? '' : adminEmail.value, senha_admin: adminSenha.value } : {};
                     const corpo = passoUnico
                         ? JSON.stringify({ proposta, valores: coletarValores(form, formulario.campos), ...credenciais })
                         : formulario.reautenticar

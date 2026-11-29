@@ -23,11 +23,14 @@ class DescontoCobrancaTest extends TestCase
 {
     use CenarioClinica, ProvaDeTravas, RefreshDatabase, SimulaAgente;
 
+    private const PIN_DONO = '735190';
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->prepararAgente();
-        $this->logarComo('dono', self::T);
+        // 29/11: o desconto geral exige o PIN; o dono logado tem o dele e se autoriza (decisão do Lucas).
+        $this->comPin($this->logarComo('dono', self::T), self::PIN_DONO);
         $this->assertSame('sqlite', DB::connection()->getDriverName());
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
     }
@@ -42,7 +45,7 @@ class DescontoCobrancaTest extends TestCase
         $r = $this->postJson('/agente/formulario', ['tool' => 'editar_cobranca', 'id' => $c->id])->assertOk()->assertJsonPath('passo_unico', true);
 
         return ['proposta' => $r->json('proposta'), 'valores' => ['versao' => $r->json('formulario.edicao_cobranca.versao'), 'linhas' => [], 'novos' => [],
-            'desconto_tipo' => $tipo, 'desconto_valor' => $valor, 'desconto_motivo' => $motivo]];
+            'desconto_tipo' => $tipo, 'desconto_valor' => $valor, 'desconto_motivo' => $motivo], 'senha_admin' => self::PIN_DONO];
     }
 
     public function test_reais_percentual_previa_sem_gravacao_e_auditoria(): void
@@ -55,7 +58,8 @@ class DescontoCobrancaTest extends TestCase
         $this->assertSame($logs, AuditLog::count());
         $this->postJson('/agente/confirmar', $body)->assertOk();
         $this->assertSame(1000, $c->fresh()->desconto_centavos);
-        $this->assertNull($c->fresh()->desconto_autorizado_por);
+        $this->assertSame(auth()->id(), $c->fresh()->desconto_autorizado_por, 'o PIN do dono grava quem autorizou');
+        $this->assertSame('reais', $c->fresh()->desconto_tipo);
         $log = AuditLog::where('tool', 'editar_cobranca')->where('resultado', 'sucesso')->sole();
         $this->assertSame(0, $log->valores_anteriores['desconto_centavos']);
         $this->assertSame(1000, $log->parametros['valores_novos']['desconto_centavos']);
@@ -70,13 +74,18 @@ class DescontoCobrancaTest extends TestCase
     public function test_invalidos_limite_e_motivo_nao_alteram_cobranca(): void
     {
         $c = $this->cobranca();
-        foreach ([['reais', '-1', 'Motivo'], ['reais', '15,01', 'Motivo'], ['reais', '151', 'Motivo'], ['percentual', '10,01', 'Motivo'],
+        foreach ([['reais', '-1', 'Motivo'], ['reais', '151', 'Motivo'],
             ['percentual', '101', 'Motivo'], ['percentual', 'abc', 'Motivo'], ['reais', '0.001', 'Motivo'], ['reais', '1', '   '], ['reais', '1', str_repeat('a', 201)], ['outro', '1', 'Motivo']] as [$tipo,$valor,$motivo]) {
             $this->postJson('/agente/confirmar', $this->card($c, $tipo, $valor, $motivo))->assertStatus(422);
             $this->assertSame(15000, $c->fresh()->total_centavos);
         }
-        $r = $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '11'));
-        $this->assertStringContainsString('supervisor', $r->getContent());
+        // 29/11: sem teto de 10% para o geral: com PIN, 11% passa (e sem o PIN, recusa).
+        $sem = $this->card($c, 'percentual', '11');
+        unset($sem['senha_admin']);
+        $this->postJson('/agente/confirmar', $sem)->assertStatus(403);
+        $this->assertSame(15000, $c->fresh()->total_centavos);
+        $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '11'))->assertOk();
+        $this->assertSame(13350, $c->fresh()->total_centavos);
         $this->postJson('/agente/confirmar', $this->card($c, 'reais', '0', ''))->assertOk();
         $this->assertNull($c->fresh()->desconto_motivo);
     }
@@ -88,7 +97,7 @@ class DescontoCobrancaTest extends TestCase
         $b['valores']['linhas'] = [['item_id' => $c->itens()->sole()->id, 'quantidade' => 2, 'remover' => false]];
         $this->postJson('/agente/confirmar', $b)->assertOk();
         $this->assertSame(27000, $c->fresh()->total_centavos);
-        $b = $this->card($c, 'reais', '30');
+        $b = $this->card($c, 'reais', '200');
         $b['valores']['linhas'] = [['item_id' => $c->itens()->sole()->id, 'quantidade' => 1, 'remover' => false]];
         $this->postJson('/agente/confirmar', $b)->assertStatus(422);
         $this->assertSame(2, $c->itens()->sole()->quantidade);

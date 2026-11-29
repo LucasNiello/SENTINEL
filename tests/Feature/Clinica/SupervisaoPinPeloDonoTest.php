@@ -173,16 +173,16 @@ class SupervisaoPinPeloDonoTest extends TestCase
         $dono = $this->dono();
         $reautenticacao = app(ReautenticacaoAdmin::class);
 
-        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarEstorno($dono->email, self::SENHA_DONO), 'sem PIN não autoriza');
+        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarPorPin(self::SENHA_DONO), 'sem PIN não autoriza');
 
         $pin = (string) $this->gerar($dono)->assertOk()->json('pin');
-        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarEstorno($dono->email, self::SENHA_DONO), 'a senha de login não autoriza');
-        $this->assertSame(['admin' => $dono->id], $reautenticacao->autorizarEstorno($dono->email, $pin));
+        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarPorPin(self::SENHA_DONO), 'a senha de login não autoriza');
+        $this->assertSame(['admin' => $dono->id], $reautenticacao->autorizarPorPin($pin));
 
         // Mesmo com setor marcado e um hash de PIN por dado antigo, o Administrador não autoriza nem ganha PIN novo.
         $admin = $this->comPin($this->usuarioClinica('admin'));
         $admin->forceFill(['supervisor_setor' => 'clinica'])->save();
-        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarEstorno($admin->email, '482915'), 'o Administrador nunca autoriza');
+        $this->assertSame(['falha' => 'invalido'], $reautenticacao->autorizarPorPin('482915'), 'o Administrador nunca autoriza');
         $this->gerar($admin)->assertStatus(422)->assertJsonMissingPath('pin');
     }
 

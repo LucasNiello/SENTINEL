@@ -163,6 +163,7 @@ trait ConstrutoresDeTool
         ?Closure $preparar = null, // 15/11: ajusta os argumentos da proposta no servidor, depois do localizar (ver definirTool)
         bool $comVersao = false, // 15/11: a execução recebe a "versao" da ficha (o updated_at de quando abriu) em $dados
         ?Closure $exigeCrmv = null, // 15/11: o Confirmar pede CRMV + senha do próprio usuário quando a closure diz (cirurgia)
+        ?Closure $exigePin = null, // 29/11: o Confirmar pede o PIN (supervisor ou dono) quando a closure diz (mudar preço, desconto geral)
     ): array {
         $regras = (new $formRequest)->rules();
         $regrasDoFormulario = $campos === null ? $regras : array_intersect_key($regras, array_flip($campos));
@@ -214,6 +215,7 @@ trait ConstrutoresDeTool
             colunasLista: $colunasLista,
             preparar: $preparar,
             exigeCrmv: $exigeCrmv,
+            exigePin: $exigePin,
         );
     }
 

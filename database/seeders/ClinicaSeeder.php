@@ -75,6 +75,7 @@ class ClinicaSeeder extends Seeder
         config(['sentinel.notificar_agendamento' => false]);
 
         $this->criarUsuarios(self::lerDemoSenha());
+        $this->empresas();
 
         if (Tutor::where('tenant_id', self::TENANT)->exists()) {
             $this->command?->info('Clínica de demonstração (tenant '.self::TENANT.') já tem dados: nada foi gravado de novo.');
@@ -149,6 +150,22 @@ class ClinicaSeeder extends Seeder
                 : "Usuário existente preservado (senha não trocada): {$usuario->email}.");
 
             $this->usuarios[$chave] = $usuario;
+        }
+    }
+
+    /** 29/11: as duas empresas do prédio, com dados FICTÍCIOS de demonstração (o dono edita no Painel). Não sobrescreve o que já existe. */
+    private function empresas(): void
+    {
+        $empresas = app(\App\Services\EmpresasDoTenant::class);
+        foreach ([
+            'clinica' => ['nome_fantasia' => 'Clínica Veterinária Vida Animal', 'razao_social' => 'Vida Animal Serviços Veterinários Ltda', 'cnpj' => '11.222.333/0001-81',
+                'endereco' => 'Rua das Palmeiras, 120, 2º andar, Centro', 'telefone' => '(19) 3441-2200'],
+            'petshop' => ['nome_fantasia' => 'Petshop Vida Animal', 'razao_social' => 'Vida Animal Comércio de Produtos para Animais Ltda', 'cnpj' => '45.723.174/0001-10',
+                'endereco' => 'Rua das Palmeiras, 120, térreo, Centro', 'telefone' => '(19) 3441-2201'],
+        ] as $setor => $dados) {
+            if (! \App\Models\EmpresaDoTenant::where('tenant_id', self::TENANT)->where('setor', $setor)->exists()) {
+                $empresas->salvar(self::TENANT, $setor, $dados);
+            }
         }
     }
 

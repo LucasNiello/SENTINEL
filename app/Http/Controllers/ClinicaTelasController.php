@@ -142,7 +142,7 @@ class ClinicaTelasController extends Controller
         if (! Front::react()) {
             return view('clinica.financeiro', $dados);
         }
-        $chaves = [...array_keys($dados['colunas']), 'id', 'status'];
+        $chaves = [...array_keys($dados['colunas']), 'id', 'status', 'sem_acao'];
         $dados['linhas'] = array_map(fn (array $l) => \Illuminate\Support\Arr::only($l, $chaves), $dados['linhas']);
 
         return Front::tela('clinica.financeiro', 'Financeiro', $dados);
@@ -163,7 +163,7 @@ class ClinicaTelasController extends Controller
             'intro' => 'Cobranças dos atendimentos, com o total, o que já foi estornado e o líquido. Receber, cancelar e estornar abrem o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
-            'colunas' => ['id' => 'Nº', 'pet' => 'Pet', 'servico' => 'Serviço', 'atendimento' => 'Atendimento', 'bruto' => 'Valor cheio', 'desconto' => 'Desconto', 'total' => 'Total líquido', 'estornado' => 'Estornado',
+            'colunas' => ['id' => 'Nº', 'pet' => 'Pet', 'servico' => 'Serviço', 'atendimento' => 'Atendimento', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
                 'liquido' => 'Líquido', 'status' => 'Situação', 'forma_pagamento' => 'Pagamento'],
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
@@ -200,7 +200,7 @@ class ClinicaTelasController extends Controller
             'intro' => 'Vendas avulsas da loja e da farmácia, com o total, o que já foi estornado e o líquido. O estorno abre o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
-            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Tutor', 'pet' => 'Pet', 'total' => 'Total', 'estornado' => 'Estornado',
+            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Tutor', 'pet' => 'Pet', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
                 'liquido' => 'Líquido', 'status' => 'Situação', 'forma_pagamento' => 'Pagamento'],
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',

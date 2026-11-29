@@ -41,13 +41,16 @@ class NotificacaoDeAgendamento
                 return;
             }
 
+            $empresa = app(EmpresasDoTenant::class)->doSetor($tenantId, (string) $agendamento->setor);
+
             Mail::to($email)->send(new AgendamentoMail(
                 evento: $evento,
                 tutor: $this->limpo($tutor->nome),
                 pet: $this->limpo($pet->nome),
                 servico: $this->limpo((string) $agendamento->servico?->nome_comercial),
                 quando: $agendamento->inicio->format('d/m/Y \à\s H:i'),
-                clinica: $this->limpo((string) config('mail.from.name')),
+                // 29/11: o nome da empresa do setor do atendimento (cadastrado pelo dono); sem cadastro, o remetente configurado.
+                clinica: $this->limpo($empresa['nome_fantasia']),
             ));
         } catch (Throwable $e) {
             Log::warning('NotificacaoDeAgendamento: falha ao enviar o e-mail', [

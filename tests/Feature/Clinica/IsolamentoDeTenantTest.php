@@ -60,14 +60,15 @@ class IsolamentoDeTenantTest extends TestCase
             'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
             'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
-            'AgendaService::candidatosParaCancelarEmLote',
+            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
             'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
             'CobrancaService::atendimentosParaCobrar', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
-            'VendaService::registrar', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
+            'CobrancaService::editor', 'CobrancaService::editarItens', 'CobrancaService::previaEdicao', 'CobrancaService::versaoFinanceira', 'CobrancaService::projecaoDoCard', 'CobrancaService::exigePinNaEdicao',
+            'VendaService::registrar', 'VendaService::exigePinNaVenda', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
             'VendaService::estornar', 'VendaService::planoDoEstorno', 'VendaService::linhasParaEstornar', 'VendaService::buscarPorFiltro', 'VendaService::localizar',
             'MensagemService::buscarPorFiltro', 'MensagemService::localizar', 'MensagemService::marcarTratada',
             'SupervisaoService::marcarSupervisor', 'SupervisaoService::gerarPin', 'SupervisaoService::revogarPin', 'SupervisaoService::definirAtivo',
@@ -230,6 +231,10 @@ class IsolamentoDeTenantTest extends TestCase
             'AgendaService::candidatosParaCancelarEmLote' => fn () => $this->soNoProprioTenant(
                 fn () => $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['inicio' => now()->addHour(), 'fim' => now()->addHours(2), 'status' => 'agendado']),
                 fn (int $t) => $agenda->candidatosParaCancelarEmLote(null, null, null, null, null, ['clinica', 'petshop'], $t)),
+            // 29/11: o plano de remarcar em lote só traz os agendamentos em aberto do PRÓPRIO tenant.
+            'AgendaService::planoParaRemarcarEmLote' => fn () => $this->soNoProprioTenant(
+                fn () => $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['inicio' => now()->addHour(), 'fim' => now()->addHours(2), 'status' => 'agendado']),
+                fn (int $t) => collect($agenda->planoParaRemarcarEmLote(null, null, null, null, null, null, 'mesmo_horario', null, null, ['clinica', 'petshop'], $t))),
             'AgendaService::localizarEmAberto' => function () use ($agenda) {
                 $agendamento = $this->agendado();
                 $this->assertCount(1, $agenda->localizarEmAberto($agendamento->id, null, self::T));
@@ -384,6 +389,48 @@ class IsolamentoDeTenantTest extends TestCase
                 $cobranca = $this->cobrancaAberta();
                 $this->assertCount(1, $cobrancas->localizar($cobranca->id, null, self::T, ['aberta']));
                 $this->vazio($cobrancas->localizar($cobranca->id, null, self::B, ['aberta']));
+            },
+            // 29/11: o editor, a edição, a prévia da edição e a versão do receber tratam a cobrança de outro tenant como inexistente.
+            'CobrancaService::editor' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $this->assertNotEmpty($cobrancas->editor($cobranca->id, self::T)['linhas'], 'no tenant dono, o editor abre');
+                $this->inexistente(fn () => $cobrancas->editor($cobranca->id, self::B), \App\Models\Cobranca::class, 'total_centavos');
+            },
+            'CobrancaService::editarItens' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $dados = ['versao' => $cobrancas->editor($cobranca->id, self::T)['versao'], 'linhas' => [], 'novos' => []];
+                $this->inexistente(fn () => $cobrancas->editarItens($cobranca->id, $dados, self::B), \App\Models\Cobranca::class, 'total_centavos');
+            },
+            'CobrancaService::previaEdicao' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $dados = ['versao' => $cobrancas->editor($cobranca->id, self::T)['versao'], 'linhas' => [], 'novos' => []];
+                $this->assertArrayHasKey('total_centavos', $cobrancas->previaEdicao($cobranca->id, $dados, self::T), 'no tenant dono, a prévia sai');
+                $this->inexistente(fn () => $cobrancas->previaEdicao($cobranca->id, $dados, self::B), \App\Models\Cobranca::class, 'total_centavos');
+            },
+            'CobrancaService::versaoFinanceira' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $this->assertSame(64, strlen($cobrancas->versaoFinanceira($cobranca->id, self::T)));
+                $this->assertSame('', $cobrancas->versaoFinanceira($cobranca->id, self::B), 'outro tenant: vazia, nunca a versão');
+            },
+            'VendaService::exigePinNaVenda' => function () {
+                $venda = app(\App\Services\VendaService::class);
+                $item = $this->produto();
+                $itens = [['catalogo_item_id' => $item->id, 'quantidade' => 1]];
+                $ajustes = [['catalogo_item_id' => $item->id, 'preco' => '1,00']];
+                $this->assertTrue($venda->exigePinNaVenda($itens, $ajustes, null, self::T));
+                $this->assertFalse($venda->exigePinNaVenda($itens, $ajustes, null, self::B), 'outro tenant: item inexistente, não pede');
+            },
+            'CobrancaService::exigePinNaEdicao' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $linha = $cobranca->itens()->sole();
+                $dados = ['linhas' => [['item_id' => $linha->id, 'quantidade' => 1, 'remover' => false, 'preco' => '1,00']], 'novos' => []];
+                $this->assertTrue($cobrancas->exigePinNaEdicao($cobranca->id, $dados, self::T));
+                $this->assertFalse($cobrancas->exigePinNaEdicao($cobranca->id, $dados, self::B), 'outro tenant: não existe, não pede');
+            },
+            'CobrancaService::projecaoDoCard' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $this->assertNotEmpty($cobrancas->projecaoDoCard($cobranca->id, self::T)['linhas']);
+                $this->assertSame(['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []], $cobrancas->projecaoDoCard($cobranca->id, self::B), 'outro tenant: vazia');
             },
             'CobrancaService::atendimentosParaCobrar' => function () use ($cobrancas) {
                 $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());

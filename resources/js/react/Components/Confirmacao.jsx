@@ -6,6 +6,7 @@ import ItensLote from './ItensLote';
 import ListaDePets, { coletarPets, petsIniciais } from './ui/ListaDePets';
 import ItensEstorno, { coletarLinhas, quantidadesIniciais } from './ItensEstorno';
 import ItensCobranca, { edicaoInicial } from './ItensCobranca';
+import AjustesDaVenda, { ajustesIniciais } from './AjustesDaVenda';
 import Aviso from './ui/Aviso';
 import Botao from './ui/Botao';
 import ResumoErros from './ui/ResumoErros';
@@ -23,8 +24,10 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     const [valores, setValores] = useState(() => valoresIniciais(proposta.formulario?.campos ?? []));
     const [quantidades, setQuantidades] = useState(() => quantidadesIniciais(proposta.formulario?.itens_estorno));
     const [edicaoCobranca, setEdicaoCobranca] = useState(() => edicaoInicial(proposta.formulario?.edicao_cobranca));
+    const [ajustesVenda, setAjustesVenda] = useState(() => ajustesIniciais(proposta.formulario?.edicao_venda));
     const [pets, setPets] = useState(() => petsIniciais(proposta.formulario?.lista));
     const [edicaoPendente, setEdicaoPendente] = useState(false);
+    const [pinExigido, setPinExigido] = useState(false); // 29/11: a edição da cobrança pede o PIN quando muda preço ou desconto geral
     const tokenEdicao = useRef(null);
     const form = useRef(null);
     const autorizacao = useRef(null);
@@ -67,7 +70,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             setErroSeq((n) => n + 1);
             return false;
         }
-        if (['revisar', 'confirmar'].includes(acao) && dados.formulario?.reautenticar
+        if (['revisar', 'confirmar'].includes(acao) && (dados.formulario?.reautenticar || pinExigido)
             && !autorizacao.current?.validar()) return false;
         const controller = new AbortController();
         trava.current = controller;
@@ -78,10 +81,11 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             : acao === 'confirmar' ? (passoUnico ? { proposta: proposta.proposta, valores: coletarValores(dados.formulario?.campos ?? [], atuais) } : { token }) : acao === 'editar' ? { token: token || tokenEdicao.current } : { proposta: proposta.proposta };
         if (['revisar', 'confirmar'].includes(acao) && corpo.valores && dados.formulario?.lista) corpo.valores.pets = coletarPets(pets);
         if (['revisar', 'confirmar'].includes(acao) && corpo.valores && edicaoCobranca) Object.assign(corpo.valores, edicaoCobranca);
+        if (['revisar', 'confirmar'].includes(acao) && corpo.valores && ajustesVenda) Object.assign(corpo.valores, ajustesVenda);
         if (acao === 'revisar' && dados.formulario?.itens_estorno) {
             corpo.valores.linhas = coletarLinhas(dados.formulario.itens_estorno, quantidades);
         }
-        if (acao === 'confirmar' && dados.formulario?.reautenticar) Object.assign(corpo, autorizacao.current.consumir());
+        if (acao === 'confirmar' && (dados.formulario?.reautenticar || pinExigido)) Object.assign(corpo, autorizacao.current.consumir());
         if (['editar', 'cancelar'].includes(acao)) autorizacao.current?.limpar();
         if (acao === 'editar') {
             tokenEdicao.current = corpo.token;
@@ -123,8 +127,13 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                         setEtapa('Peça de novo para montar outro plano, ou clique em Cancelar.');
                     }
                 }
-                if (['AI_PROPOSAL_EXPIRED', 'AI_PROPOSAL_UNAVAILABLE', 'AI_CONFIRMATION_INVALID', 'AI_CONFIRMATION_USED',
-                    'AI_REAUTH_REQUIRED', 'AI_REAUTH_FAILED', 'AI_REAUTH_RATE_LIMIT'].includes(resultado?.codigo) || resultado?.tipo === 'negado') {
+                // 29/11: PIN que a regra pediu depois do clique: a proposta continua ABERTA; o card mostra o campo do PIN e espera.
+                if (resultado?.proposta_aberta) {
+                    setPinExigido(true);
+                    setEtapa('Digite o PIN de um supervisor ou do dono e confirme de novo. Nada foi gravado.');
+                }
+                if (!resultado?.proposta_aberta && (['AI_PROPOSAL_EXPIRED', 'AI_PROPOSAL_UNAVAILABLE', 'AI_CONFIRMATION_INVALID', 'AI_CONFIRMATION_USED',
+                    'AI_REAUTH_REQUIRED', 'AI_REAUTH_FAILED', 'AI_REAUTH_RATE_LIMIT'].includes(resultado?.codigo) || resultado?.tipo === 'negado')) {
                     propostaEncerrada = true;
                     setEncerrado(true);
                     setFechamento({ tipo: 'erro', texto: 'Encerrado sem gravar', hora: horaAgora() });
@@ -263,14 +272,17 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         <form ref={form} className="card-form" onSubmit={(evento) => { evento.preventDefault(); executar('revisar'); }}>
             <CamposProposta campos={formulario.ficha ? campos.filter((c) => !['profissional_id', 'inicio'].includes(c.nome)) : campos} valores={valores} bloqueado={ocupado || !!token || edicaoPendente || encerrado}
                 alterar={alterarCampo} />
-            {formulario.edicao_cobranca && edicaoCobranca && <ItensCobranca proposta={proposta.proposta} editor={proposta.formulario.edicao_cobranca} valor={edicaoCobranca} alterar={setEdicaoCobranca} bloqueado={bloqueado} />}
+            {formulario.edicao_cobranca && edicaoCobranca && <ItensCobranca proposta={proposta.proposta} editor={proposta.formulario.edicao_cobranca} valor={edicaoCobranca} alterar={setEdicaoCobranca} bloqueado={bloqueado}
+                aoPrevia={(f) => setPinExigido(!!f?.reautenticar && f?.tipo_autorizacao === 'estorno')} />}
+            {formulario.edicao_venda && ajustesVenda && <AjustesDaVenda proposta={proposta.proposta} editor={proposta.formulario.edicao_venda} valor={ajustesVenda} alterar={setAjustesVenda} bloqueado={bloqueado}
+                aoPrevia={(f) => setPinExigido(!!f?.reautenticar && f?.tipo_autorizacao === 'estorno')} />}
             {formulario.itens_estorno && <ItensEstorno itens={formulario.itens_estorno} quantidades={quantidades} bloqueado={bloqueado}
                 alterar={(id, quantidade) => { if (!bloqueado) { setQuantidades((anteriores) => ({ ...anteriores, [id]: quantidade })); setValores((anteriores) => ({ ...anteriores, modo: 'itens' })); } }} />}
             {formulario.ficha && <CalendarioAgendamento ficha={formulario.ficha} valores={valores} bloqueado={ocupado || !!token || edicaoPendente || encerrado}
                 selecionar={(selecao) => passoUnico ? alterarSelecao(selecao) : executar('revisar', selecao)} recarregar={erroSeq} erros={campos.filter((c) => ['inicio', 'profissional_id'].includes(c.nome)).map((c) => c.erro)} />}
         </form>
-        {formulario.reautenticar && !encerrado && <Reautenticacao key={formulario.tipo_autorizacao || 'admin'}
-            ref={autorizacao} tipo={formulario.tipo_autorizacao} bloqueado={ocupado || edicaoPendente} />}
+        {(formulario.reautenticar || pinExigido) && !encerrado && <Reautenticacao key={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : 'admin')}
+            ref={autorizacao} tipo={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : undefined)} bloqueado={ocupado || edicaoPendente} />}
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!passoUnico && !token && !edicaoPendente && !loteComErro && <Botao variante="primario" className="btn-revisar" disabled={ocupado} onClick={() => executar('revisar')}>Revisar</Botao>}

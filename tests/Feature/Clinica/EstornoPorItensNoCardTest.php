@@ -28,6 +28,8 @@ class EstornoPorItensNoCardTest extends TestCase
 
     private const PIN = '482915';
 
+    private const PIN_SUP = '735190'; // 29/11: o PIN é único por tenant (identifica quem autoriza)
+
     private User $supervisor;
 
     private User $dono;
@@ -40,7 +42,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->dono = $this->comPin($this->usuarioClinica('dono'), self::PIN);
         $this->supervisor = $this->usuarioClinica('veterinario');
         app(SupervisaoService::class)->marcarSupervisor($this->supervisor->id, 'clinica', $this->dono->id, self::T);
-        $this->supervisor = $this->comPin($this->supervisor->fresh(), self::PIN);
+        $this->supervisor = $this->comPin($this->supervisor->fresh(), self::PIN_SUP);
         $this->logarComo('recepcao', self::T);
     }
 
@@ -86,7 +88,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->assertSame('R$ 35,00', $this->resumo($revisao)['Estornar 1 × Vermífugo']);
 
         $this->travel(2)->seconds();
-        $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN_SUP])->assertOk();
 
         $this->assertSame(['paga', 3500], [$cobranca->fresh()->status, Estorno::sole()->valor_centavos]);
         $this->assertSame(4, CatalogoItem::where('nome_comercial', 'Vermífugo')->value('estoque'));
@@ -180,7 +182,7 @@ class EstornoPorItensNoCardTest extends TestCase
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1', 'valor_centavos' => 1, 'preco_unitario_centavos' => 1]]]])->assertOk()->json('token');
         $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session()->all()));
         $this->travel(2)->seconds();
-        $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN_SUP])->assertOk();
 
         $log = AuditLog::query()->where('tool', 'estornar_cobranca')->where('resultado', 'sucesso')->sole();
         $this->assertSame([['item_id' => $vermifugo, 'quantidade' => 1]], $log->parametros['linhas']);

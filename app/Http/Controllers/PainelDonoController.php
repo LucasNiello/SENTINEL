@@ -13,6 +13,7 @@ use App\Support\Front;
 use App\Services\ConfiguracaoDaAgenda;
 use App\Services\ContextoUsuario;
 use App\Services\DetalhesAuditoria;
+use App\Services\EmpresasDoTenant;
 use App\Services\GradeDaAgenda;
 use App\Services\ResultadosClinica;
 use Carbon\CarbonImmutable;
@@ -30,6 +31,8 @@ class PainelDonoController extends Controller
 
     public const TOOL_SALVAR = 'salvar_configuracao_agenda';
 
+    public const TOOL_EMPRESA = 'salvar_empresa';
+
     public const ABAS = ['dashboard' => 'Dashboard', 'clinica' => 'Clínica', 'funcionarios' => 'Funcionários', 'clientes' => 'Clientes', 'petshop' => 'Petshop'];
 
     /** Teto de linhas por lista (é um painel de leitura; o cadastro completo fica em Cadastros). */
@@ -40,6 +43,7 @@ class PainelDonoController extends Controller
         private AuditoriaService $auditoria,
         private DetalhesAuditoria $detalhes,
         private ConfiguracaoDaAgenda $configuracao,
+        private EmpresasDoTenant $empresas,
     ) {
     }
 
@@ -59,10 +63,10 @@ class PainelDonoController extends Controller
         $tenant = $this->contexto->tenantId();
         $dados = match ($aba) {
             'dashboard' => ['indicadores' => $this->indicadores($tenant, $resultados)],
-            'clinica' => ['valores' => $this->configuracao->valores($tenant), 'maxVagas' => ConfiguracaoDaAgenda::MAX_VAGAS],
+            'clinica' => ['valores' => $this->configuracao->valores($tenant), 'maxVagas' => ConfiguracaoDaAgenda::MAX_VAGAS, 'empresa' => $this->empresas->doSetor($tenant, 'clinica')],
             'funcionarios' => ['funcionarios' => $this->funcionarios($tenant)],
             'clientes' => $this->clientes($tenant),
-            'petshop' => ['servicos' => $this->petshop($tenant)],
+            'petshop' => ['servicos' => $this->petshop($tenant), 'empresa' => $this->empresas->doSetor($tenant, 'petshop')],
         };
         $this->auditar(self::TOOL_PAINEL, 'consultar', ['aba' => $aba], 'sucesso', 'Painel do dono aberto (aba '.$aba.').', true);
 
@@ -98,6 +102,35 @@ class PainelDonoController extends Controller
             fn () => $this->auditar(self::TOOL_SALVAR, 'atualizar', $dados, 'sucesso', 'Configuração da agenda atualizada.', true));
 
         return redirect('/painel?aba=clinica')->with('ok', 'Configuração salva. Vale para os próximos agendamentos; os que já existem não mudam.');
+    }
+
+    /**
+     * 29/11: o dono edita os dados da empresa de cada setor (nome fantasia, razão social, CNPJ, endereço, telefone): é o
+     * cabeçalho do recibo e o nome nos e-mails. Só o dono, só no próprio tenant; o CNPJ é validado pelos dígitos.
+     */
+    public function salvarEmpresa(Request $request, string $setor)
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        abort_unless(in_array($setor, ['clinica', 'petshop'], true), 404);
+        if (! $this->contexto->ehDono()) {
+            $this->auditar(self::TOOL_EMPRESA, 'atualizar', ['setor' => $setor], 'negado', 'Só o dono altera os dados da empresa.', false);
+            abort(403);
+        }
+        $tenant = $this->contexto->tenantId();
+        $dados = $request->only(['nome_fantasia', 'razao_social', 'cnpj', 'endereco', 'telefone']);
+        $anterior = $this->empresas->doSetor($tenant, $setor);
+        try {
+            $this->empresas->salvar($tenant, $setor, $dados);
+        } catch (RegraDeNegocioException $e) {
+            $this->auditar(self::TOOL_EMPRESA, 'atualizar', ['setor' => $setor], 'recusado', $e->getMessage(), true);
+
+            return redirect('/painel?aba='.$setor)->withInput()->withErrors(['empresa' => $e->getMessage()]);
+        }
+        $this->detalhes->com(['valores_anteriores' => array_diff_key($anterior, ['cadastrada' => 1, 'setor' => 1])],
+            fn () => $this->auditar(self::TOOL_EMPRESA, 'atualizar', ['setor' => $setor, 'nome_fantasia' => is_string($dados['nome_fantasia'] ?? null) ? $dados['nome_fantasia'] : null,
+                'cnpj' => \App\Support\Documento::mascarar(is_string($dados['cnpj'] ?? null) ? $dados['cnpj'] : '')], 'sucesso', 'Dados da empresa atualizados ('.$setor.').', true));
+
+        return redirect('/painel?aba='.$setor)->with('ok', 'Dados da empresa salvos. Valem para os próximos recibos.');
     }
 
     /** @return list<array{titulo: string, numero: string, link: string, icone: string}> */
@@ -159,7 +192,7 @@ class PainelDonoController extends Controller
     private function auditar(string $tool, string $acao, array $parametros, string $resultado, string $mensagem, bool $permitido): void
     {
         $this->detalhes->com(['origem' => 'manual'], fn () => $this->auditoria->registrar(
-            tool: $tool, acao: $acao, entidadeTipo: $acao === 'atualizar' ? 'ConfiguracaoAgenda' : null, entidadeId: null, parametros: $parametros,
+            tool: $tool, acao: $acao, entidadeTipo: $acao === 'atualizar' ? ($tool === self::TOOL_EMPRESA ? 'EmpresaDoTenant' : 'ConfiguracaoAgenda') : null, entidadeId: null, parametros: $parametros,
             resultado: $resultado, mensagem: $mensagem, papel: $this->contexto->papel(), permitido: $permitido,
         ));
     }
