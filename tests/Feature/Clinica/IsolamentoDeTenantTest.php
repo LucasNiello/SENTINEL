@@ -60,13 +60,14 @@ class IsolamentoDeTenantTest extends TestCase
             'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
             'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
-            'AgendaService::candidatosParaCancelarEmLote',
+            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
             'CobrancaService::versaoParaRecebimento', 'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
             'CobrancaService::atendimentosParaCobrar', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
+            'CobrancaService::editor', 'CobrancaService::editarItens', 'CobrancaService::previaEdicao',
             'VendaService::registrar', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
             'VendaService::estornar', 'VendaService::planoDoEstorno', 'VendaService::linhasParaEstornar', 'VendaService::buscarPorFiltro', 'VendaService::localizar',
             'MensagemService::buscarPorFiltro', 'MensagemService::localizar', 'MensagemService::marcarTratada',
@@ -205,6 +206,20 @@ class IsolamentoDeTenantTest extends TestCase
             'CatalogoService::restaurarDaLixeira' => fn () => $this->inexistente(fn () => $catalogo->restaurarDaLixeira($this->naLixeira($this->item())->id, self::B, true)),
             'CatalogoService::excluirDefinitivo' => fn () => $this->inexistente(fn () => $catalogo->excluirDefinitivo($this->arquivado($this->item())->id, self::B, $this->usuarioClinica('dono', self::B)->id)),
 
+            'AgendaService::planoParaRemarcarEmLote' => function () use ($agenda) {
+                $agendamento = $this->agendado();
+                $antes = $agendamento->fresh()->getAttributes();
+                $plano = fn (int $tenant, array $setores = ['clinica']) => $agenda->planoParaRemarcarEmLote(
+                    '2026-11-10', '2026-11-10', 'clinica', null, null, null,
+                    'mesmo_horario', '2026-11-11', null, $setores, $tenant,
+                );
+                $proprio = $plano(self::T);
+                $this->assertSame([$agendamento->id], array_column($proprio, 'id'));
+                $this->assertFalse($proprio[0]['bloqueado']);
+                $this->assertSame([], $plano(self::B), 'não revela nem propõe registros de outro tenant');
+                $this->assertSame([], $plano(self::T, ['petshop']), 'respeita também os setores autorizados');
+                $this->assertSame($antes, $agendamento->fresh()->getAttributes(), 'o plano não persiste a simulação');
+            },
             'AgendaService::agendar' => fn () => $this->inexistente(fn () => $agenda->agendar($this->dadosDeAgenda(), self::B), \App\Models\Agendamento::class),
             'AgendaService::motivoParaNaoAgendar' => fn () => $this->assertStringStartsWith('Não encontrei', (string) $agenda->motivoParaNaoAgendar($this->dadosDeAgenda(), self::B)),
             'AgendaService::alterarStatus' => function () use ($agenda) {
@@ -322,6 +337,38 @@ class IsolamentoDeTenantTest extends TestCase
             },
             'ProntuarioService::metadados' => fn () => $this->soNoProprioTenant(fn () => $this->rascunho()[0], fn (int $t) => $prontuarios->metadados($t)),
 
+            'CobrancaService::editor' => function () use ($cobrancas) {
+                $cobranca = $this->cobrancaAberta();
+                $estrangeiro = $this->item(tenant: self::B);
+                $editor = $cobrancas->editor($cobranca->id, self::T);
+                $this->assertSame($cobranca->itens()->pluck('id')->all(), array_column($editor['linhas'], 'item_id'));
+                $this->assertSame(15000, $editor['financeiro']['total_centavos']);
+                $this->assertNotEmpty($editor['catalogo']);
+                $this->assertNotContains($estrangeiro->id, array_column($editor['catalogo'], 'id'));
+                $this->inexistente(fn () => $cobrancas->editor($cobranca->id, self::B));
+            },
+            'CobrancaService::editarItens', 'CobrancaService::previaEdicao' => function () use ($cobrancas, $caso) {
+                $metodo = explode('::', $caso)[1];
+                $cobranca = $this->cobrancaAberta();
+                $produto = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'preco_centavos' => 100]);
+                $dados = ['versao' => $cobrancas->editor($cobranca->id, self::T)['versao'], 'linhas' => [],
+                    'novos' => [['catalogo_item_id' => $produto->id, 'quantidade' => 2]]];
+                $estado = fn () => [$cobranca->fresh()->getAttributes(), $cobranca->itens()->orderBy('id')->get()->toArray(), $produto->fresh()->estoque];
+                $antes = $estado();
+                // Uma versão válida e uma alteração efetiva evitam uma recusa incidental por dados inválidos.
+                $this->inexistente(fn () => $cobrancas->$metodo($cobranca->id, $dados, self::B));
+                $this->assertSame($antes, $estado(), 'a recusa não altera cobrança, itens ou estoque');
+                $resultado = $cobrancas->$metodo($cobranca->id, $dados, self::T);
+                if ($metodo === 'previaEdicao') {
+                    $this->assertSame(15200, $resultado['total_centavos']);
+                    $this->assertSame($antes, $estado(), 'a prévia autorizada também não persiste alterações');
+                } else {
+                    $this->assertSame(15200, $resultado->total_centavos);
+                    $this->assertSame(15200, $cobranca->fresh()->total_centavos);
+                    $this->assertCount(2, $cobranca->itens()->get());
+                    $this->assertSame(8, $produto->fresh()->estoque);
+                }
+            },
             'CobrancaService::abrir' => fn () => $this->inexistente(fn () => $cobrancas->abrir($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item())->id, self::B), \App\Models\Cobranca::class),
             'CobrancaService::adicionarItem' => function () use ($cobrancas) {
                 $cobranca = $this->cobrancaAberta();
