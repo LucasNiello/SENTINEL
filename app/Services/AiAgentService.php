@@ -992,6 +992,12 @@ class AiAgentService
                 $escolhido = $this->profissionalEscolhidoPeloServidor($tool, $retorno, $argumentos);
                 $parametros = $escolhido === null ? $argumentos
                     : [...$argumentos, 'profissional_id' => $escolhido, 'profissional_escolhido_pelo_servidor' => true];
+                if ($tool === 'dar_entrada_estoque') {
+                    $parametros['estoque'] = $retorno->estoque; // saldo novo, obtido sob a mesma trava da movimentação
+                }
+                if ($tool === 'editar_cobranca') {
+                    $parametros['valores_novos'] = app(CobrancaService::class)->estadoFinanceiro($retorno);
+                }
 
                 $this->auditar(
                     $tool,
@@ -1287,6 +1293,10 @@ class AiAgentService
             ]];
         }
 
+        // O desconto é preenchido pelo humano no card, nunca por argumentos gerados pela IA.
+        if ($tool === 'editar_cobranca') {
+            unset($argumentos['desconto_tipo'], $argumentos['desconto_valor'], $argumentos['desconto_motivo']);
+        }
         return ['argumentos' => $this->valoresDoFormulario($definicao, $encontrados->first(), $argumentos)];
     }
 
@@ -1658,11 +1668,17 @@ class AiAgentService
     /**
      * 25/11: o card dessas tools não tem a etapa Revisar na tela: o Confirmar manda {proposta, valores} direto para
      * /agente/confirmar (AgenteController::confirmarEmUmPasso), que revisa e grava na mesma requisição; conflito (vaga, versão,
-     * CRMV) volta como 422 com o formulário. Só a agenda; estorno, PIN, lote e exclusão seguem como estão.
+     * CRMV) volta como 422 com o formulário. F0 (27/11): receber, cobrar atendimento e registrar venda também usam
+     * esse contrato. Cancelamentos, estornos, PIN, lote e exclusão seguem com as proteções existentes.
      */
     public function confirmaEmUmPasso(string $tool): bool
     {
-        return in_array($tool, ['agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento'], true);
+        return in_array($tool, [
+            'agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento',
+            'receber_cobranca', 'cobrar_atendimento', 'registrar_venda',
+            'dar_entrada_estoque',
+            'editar_cobranca',
+        ], true);
     }
 
     /** Tools cujo Revisar devolve o card refeito com os avisos do que foi revisado (agendar/remarcar: quantos já ocupam o horário). */
@@ -1717,6 +1733,10 @@ class AiAgentService
                 if (isset($resumido['itens_estorno'])) {
                     $formulario['itens_estorno'] = array_values($resumido['itens_estorno']);
                     $formulario['campos'] = array_values(array_filter($formulario['campos'], fn (array $c) => $c['nome'] !== 'linhas'));
+                }
+                if (isset($resumido['edicao_cobranca'])) {
+                    $formulario['edicao_cobranca'] = $resumido['edicao_cobranca'];
+                    $formulario['campos'] = [];
                 }
             } catch (ToolRecusadaException $e) {
                 $formulario['resumo'] = [];
