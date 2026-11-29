@@ -63,6 +63,12 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::get('/agenda', [ClinicaTelasController::class, 'agenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/cobrancas', [ClinicaTelasController::class, 'cobrancas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/vendas', [ClinicaTelasController::class, 'vendas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        // 29/11: recibo (comprovante sem valor fiscal) de cobrança e venda PAGAS; documento do cliente só se ele pedir. O controller
+        // confere domínio, tenant, papel e setor; o recibo lê tudo do servidor.
+        Route::get('/cobrancas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'cobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
+        Route::get('/vendas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'venda'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
+        Route::post('/cobrancas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoCobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
+        Route::post('/vendas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoVenda'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
         // Até 18 dígitos: número maior não cabe em inteiro e daria erro em vez de 404.
         Route::get('/pets/{id}', [ClinicaTelasController::class, 'pet'])->where('id', '[0-9]{1,18}')->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 26/11: atendimento do veterinário (prontuário: abrir, preencher, assinar, adendar). Fora do motor do agente; o controller confere
@@ -77,6 +83,7 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         // 23/11: painel do dono. Só o dono (o controller confere papel e tenant); só a aba Clínica grava, e com teto próprio.
         Route::get('/painel', [PainelDonoController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/painel/clinica', [PainelDonoController::class, 'salvarClinica'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
+        Route::post('/painel/empresa/{setor}', [PainelDonoController::class, 'salvarEmpresa'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
         // 15/11: ficha do tutor (só leitura, com os pets dele) e o calendário da ficha de agendamento (JSON, só mostra:
         // a vaga é conferida de novo na gravação). O calendário tem balde próprio (120/min por usuário): uma ficha faz várias
         // leituras (mês, dia, troca de profissional) e não pode gastar o Revisar nem o Cancelar do balde 'agente-sem-ia'.

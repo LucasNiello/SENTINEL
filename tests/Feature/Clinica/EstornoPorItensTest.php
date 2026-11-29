@@ -205,14 +205,13 @@ class EstornoPorItensTest extends TestCase
         $this->assertSame(7000, Estorno::sole()->valor_centavos);
     }
 
-    public function test_sem_autoaprovacao_admin_e_dono_sem_pin_nao_autorizam(): void
+    public function test_admin_e_dono_sem_pin_nao_autorizam(): void
     {
         $cobranca = $this->paga();
         $recepcaoSupervisora = $this->usuarioClinica('recepcao');
         app(SupervisaoService::class)->marcarSupervisor($recepcaoSupervisora->id, 'clinica', $this->dono->id, self::T);
         $recepcaoSupervisora = $this->comPin($recepcaoSupervisora->fresh());
 
-        $this->recusa(fn () => $this->estornar($cobranca, 'tudo', [], $recepcaoSupervisora, $recepcaoSupervisora), 'não pode autorizá-lo');
         $this->recusa(fn () => $this->estornar($cobranca, 'tudo', [], $this->comPin($this->usuarioClinica('admin'))), 'O Administrador não autoriza');
         $this->recusa(fn () => $this->estornar($cobranca, 'tudo', [], $this->usuarioClinica('dono')), 'O dono ainda não tem PIN');
         $this->recusa(fn () => $this->cobrancas->estornar($cobranca->id, 'Motivo.', $this->recepcao->id, $this->supervisor->id, self::T, false, 'tudo'), 'precisa da confirmação');

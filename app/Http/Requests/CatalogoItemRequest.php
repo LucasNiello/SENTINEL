@@ -35,6 +35,8 @@ class CatalogoItemRequest extends FormRequest
             'controla_estoque' => 'required|in:sim,nao',
             'estoque' => 'nullable|integer|min:0|max:100000',
             'exige_receita' => 'required|in:sim,nao',
+            // 29/11: padrão sim (aceita desconto); "nao" impede desconto individual e geral nesse item (o preço segue editável com PIN).
+            'permite_desconto' => 'nullable|in:sim,nao',
             'tenant_id' => 'required|integer',
         ];
     }

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /** Clínica vet: o responsável pelo pet (o "cliente" do domínio novo). */
-#[Fillable(['nome', 'documento', 'email', 'telefone', 'endereco', 'tenant_id'])]
+#[Fillable(['nome', 'documento', 'email', 'telefone', 'endereco', 'tipo_pessoa', 'tenant_id'])]
 class Tutor extends Model
 {
     use ComArquivamento, SoftDeletes;

@@ -165,13 +165,14 @@ class EstornoCobrancaTest extends TestCase
         $this->assertNull($cobranca->fresh()->estorno_autorizado_por);
     }
 
-    public function test_quem_pede_nao_autoriza_o_proprio_pedido(): void
+    public function test_quem_tem_pin_pode_autorizar_o_proprio_pedido_e_a_auditoria_grava_os_dois(): void
     {
         $cobranca = $this->paga();
         $recepcaoSupervisora = $this->supervisor('recepcao', 'clinica');
 
-        $this->recusa(fn () => $this->estornar($cobranca, $recepcaoSupervisora, $recepcaoSupervisora), 'não pode autorizá-lo');
-        $this->assertSame('paga', $cobranca->fresh()->status);
+        $depois = $this->estornar($cobranca, $recepcaoSupervisora, $recepcaoSupervisora);
+        $this->assertSame('cancelada', $depois->status);
+        $this->assertSame([$recepcaoSupervisora->id, $recepcaoSupervisora->id], [$depois->estorno_solicitado_por, $depois->estorno_autorizado_por]);
     }
 
     public function test_motivo_obrigatorio_so_cobranca_paga_e_outro_tenant_inexistente(): void

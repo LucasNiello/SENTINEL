@@ -256,10 +256,10 @@ class AtivoUsuarioTest extends TestCase
         app(SupervisaoService::class)->marcarSupervisor($vet->id, 'clinica', $dono->id, self::T);
         $vet->forceFill(['pin_autorizacao' => Hash::make('482913')])->save();
         $this->actingAs($this->usuarioClinica('recepcao'));
-        $this->assertSame(['admin' => $vet->id], app(ReautenticacaoAdmin::class)->autorizarEstorno($vet->email, '482913'));
+        $this->assertSame(['admin' => $vet->id], app(ReautenticacaoAdmin::class)->autorizarPorPin('482913'));
 
         DB::table('users')->where('id', $vet->id)->update(['ativo' => false]);
 
-        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarEstorno($vet->email, '482913'));
+        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarPorPin('482913'));
     }
 }

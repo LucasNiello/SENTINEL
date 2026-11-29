@@ -314,7 +314,7 @@ class ConfirmarEmUmPassoTest extends TestCase
 
     private function comSupervisor(): User
     {
-        $dono = $this->comPin($this->usuarioClinica('dono'), self::PIN);
+        $dono = $this->comPin($this->usuarioClinica('dono'), '735190');
         $supervisor = $this->usuarioClinica('veterinario');
         app(SupervisaoService::class)->marcarSupervisor($supervisor->id, 'clinica', $dono->id, self::T);
 
@@ -570,7 +570,7 @@ class ConfirmarEmUmPassoTest extends TestCase
     private function semConferirCredenciais(): void
     {
         $this->mock(\App\Services\ReautenticacaoAdmin::class, function ($mock) {
-            foreach (['autorizar', 'autorizarEstorno', 'autorizarComCrmv'] as $metodo) {
+            foreach (['autorizar', 'autorizarPorPin', 'autorizarComCrmv'] as $metodo) {
                 $mock->shouldNotReceive($metodo);
             }
         });

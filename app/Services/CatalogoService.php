@@ -29,23 +29,37 @@ class CatalogoService
     /** Teto técnico (centavos): preço x quantidade nunca sai do inteiro nem da coluna. */
     private const PRECO_MAXIMO_CENTAVOS = 100_000_000;
 
-    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita'];
+    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita', 'permite_desconto'];
 
     public function criar(array $dados, int $tenantId): CatalogoItem
     {
         // Item A (12/11): cobranca_por, controla_estoque e exige_receita são obrigatórios também aqui, sem valor
         // padrão (o conferir() recusa a falta). Só o estoque inicial tem padrão (0, falha segura).
         $dados = ['estoque' => 0, ...Arr::only($dados, self::CAMPOS)];
+        $dados = $this->normalizarPermiteDesconto($dados);
         $this->conferir($dados, criacao: true);
 
         return CatalogoItem::create([...$dados, 'tenant_id' => $tenantId]);
+    }
+
+    /** 29/11: "sim"/"nao" (card e IA) viram boolean; ausente ou vazio não muda nada (padrão sim na criação, pela coluna). */
+    private function normalizarPermiteDesconto(array $dados): array
+    {
+        if (! array_key_exists('permite_desconto', $dados) || $dados['permite_desconto'] === null || $dados['permite_desconto'] === '') {
+            unset($dados['permite_desconto']);
+
+            return $dados;
+        }
+        $dados['permite_desconto'] = $dados['permite_desconto'] === 'sim' || $dados['permite_desconto'] === true;
+
+        return $dados;
     }
 
     /** Preço novo vale só daqui para frente: cobranças e vendas guardam a cópia do preço da época. */
     public function atualizar(int $id, array $dados, int $tenantId): CatalogoItem
     {
         $item = CatalogoItem::where('tenant_id', $tenantId)->findOrFail($id);
-        $dados = Arr::except(Arr::only($dados, self::CAMPOS), ['estoque']);
+        $dados = $this->normalizarPermiteDesconto(Arr::except(Arr::only($dados, self::CAMPOS), ['estoque']));
         // O estoque de agora não é conferido aqui: ele pode estar negativo e isso não impede corrigir preço ou nome.
         $this->conferir([...$item->only(self::CAMPOS), ...$dados], criacao: false);
 

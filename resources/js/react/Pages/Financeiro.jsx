@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
@@ -10,15 +10,21 @@ import usarCartao from '../Components/usarCartao';
 // Cobranças e Vendas: a mesma tela com colunas e ações diferentes (o servidor manda as duas coisas).
 const SELOS = { aberta: ['Aberta', ''], 'a receber': ['A receber', 'status--expirado'], paga: ['Paga', 'status--sucesso'], cancelada: ['Cancelada', 'status--erro'] };
 const PAGAMENTOS = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão' };
-const NUMERICAS = ['bruto', 'desconto', 'total', 'estornado', 'liquido'];
+const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido'];
 const vazio = (v) => v === '' || v === null || v === undefined;
 
 export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
-    const aoMensagem = (texto) => { setAviso(texto); router.reload(); };
-    const acoesDe = (s) => Object.values(acoes?.[s] ?? {});
-    const temAcao = linhas.some((l) => acoesDe(l.status).length > 0);
+    // 29/11: depois de receber com o menor preço aplicado, o aviso diz o que mudou e a linha da cobrança fica destacada (a mesma
+    // marcação do chat: linha-destaque). O id é o da linha em que o usuário abriu o card.
+    const [destaque, setDestaque] = useState(null);
+    const ultimoId = useRef(null);
+    const aoMensagem = (texto) => { setAviso(texto); setDestaque(/Menor preço aplicado/.test(texto) ? ultimoId.current : null); router.reload(); };
+    const abrirComId = (tool, params) => { ultimoId.current = params?.id ?? null; return abrir(tool, params); };
+    const acoesDe = (s, l) => (l?.sem_acao ? [] : Object.values(acoes?.[s] ?? {}));
+    const temRecibo = (l) => l.status === 'paga' && !l.sem_acao && ['/cobrancas', '/vendas'].includes(rota); // 29/11: comprovante sem valor fiscal
+    const temAcao = linhas.some((l) => acoesDe(l.status, l).length > 0 || temRecibo(l));
     const chaves = Object.keys(colunas);
 
     return <Workspace titulo={titulo}>
@@ -52,7 +58,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
-            abrirFormulario={(tool, id) => abrir(tool, { id })} />}
+            abrirFormulario={(tool, id) => abrirComId(tool, { id })} />}
 
         <dl className="kpis kpis--3" aria-label="Soma do que está listado">
             <div className="kpi"><dt>Total listado</dt><dd>{resumo.total}</dd></div>
@@ -71,15 +77,16 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                         {chaves.map((k) => <th key={k} scope="col" className={NUMERICAS.includes(k) ? 'num' : undefined}>{colunas[k]}</th>)}
                         {temAcao && <th scope="col">Ação</th>}
                     </tr></thead>
-                    <tbody>{linhas.map((l) => <tr key={l.id}>
+                    <tbody>{linhas.map((l) => <tr key={l.id} className={destaque !== null && destaque === l.id ? 'linha-destaque' : undefined}>
                         {chaves.map((k) => <td key={k} data-rotulo={colunas[k]} className={NUMERICAS.includes(k) ? 'num' : undefined}>
                             {k === 'status'
                                 ? <span className={`status-badge ${SELOS[l.status]?.[1] ?? ''}`.trim()}>{SELOS[l.status]?.[0] ?? l.status}</span>
                                 : k === 'forma_pagamento' ? (PAGAMENTOS[l[k] ?? ''] ?? '—')
                                     : vazio(l[k]) ? '—' : l[k]}
                         </td>)}
-                        {temAcao && <td data-rotulo="Ação">{acoesDe(l.status).map((a) => <Botao key={a.tool} variante="fantasma" className="btn-editar-linha" disabled={ocupado}
-                            aria-label={`${a.rotulo} o registro ${l.id}`} onClick={() => abrir(a.tool, { id: l.id })}>{a.rotulo}</Botao>)}</td>}
+                        {temAcao && <td data-rotulo="Ação">{acoesDe(l.status, l).map((a) => <Botao key={a.tool} variante="fantasma" className="btn-editar-linha" disabled={ocupado}
+                            aria-label={`${a.rotulo} o registro ${l.id}`} onClick={() => abrirComId(a.tool, { id: l.id })}>{a.rotulo}</Botao>)}
+                            {temRecibo(l) && <a className="botao" href={`${rota}/${l.id}/recibo`} target="_blank" rel="noopener" aria-label={`Ver o recibo do registro ${l.id}`}>Ver recibo</a>}</td>}
                     </tr>)}</tbody>
                 </table>
             </div>}

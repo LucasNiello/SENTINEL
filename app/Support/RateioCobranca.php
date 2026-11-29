@@ -43,6 +43,26 @@ final class RateioCobranca
         return $resultado + $q;
     }
 
+    /**
+     * 29/11: o desconto geral só incide nas linhas elegíveis (sem ajuste e que aceitam desconto); as demais ficam com o
+     * próprio subtotal. $elegiveis = ids das linhas elegíveis.
+     *
+     * @param array<int, int> $subtotais ID => subtotal
+     * @param int[] $elegiveis
+     * @return array<int, int> ID => líquido
+     */
+    public static function liquidosElegiveis(array $subtotais, array $elegiveis, int $desconto): array
+    {
+        $dosElegiveis = array_intersect_key($subtotais, array_flip($elegiveis));
+        $liquidos = $desconto === 0 && $dosElegiveis === [] ? [] : self::liquidos($dosElegiveis, $desconto);
+        foreach ($subtotais as $id => $subtotal) {
+            $liquidos[$id] ??= $subtotal;
+        }
+        ksort($liquidos, SORT_NUMERIC);
+
+        return $liquidos;
+    }
+
     /** @param array<int, int> $subtotais ID => subtotal; retorno ID => líquido. */
     public static function liquidos(array $subtotais, int $desconto): array
     {

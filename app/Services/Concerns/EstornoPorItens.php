@@ -63,6 +63,7 @@ trait EstornoPorItens
                 'estornado_centavos' => $valores[$l->id] ?? 0,
                 'restante' => max(0, (int) $l->quantidade - $estornada),
                 'preco_unitario_centavos' => (int) $l->preco_unitario_centavos,
+                'desconto_linha_centavos' => (int) $l->getAttribute('desconto_centavos'), // 29/11: desconto individual (cobrança); venda: 0
                 'baixou_estoque' => (bool) $l->baixou_estoque,
             ];
         })->values()->all();
@@ -185,7 +186,7 @@ trait EstornoPorItens
     /**
      * Motivo, quem pede e quem autoriza (as regras do estorno de cobrança, H, valem para a venda: resposta E). Quem pede:
      * a recepção (setor clínica), o atendente (petshop) ou o dono. Autoriza: o dono ou um supervisor do setor, ambos
-     * com PIN (T1); quem pede não autoriza o próprio pedido, salvo o dono; o Administrador nunca.
+     * com PIN (T1); quem tem PIN pode autorizar o próprio pedido (29/11); o Administrador nunca.
      *
      * @return array{0: string, 1: User, 2: User} motivo aparado, solicitante, autorizador
      */
@@ -211,9 +212,7 @@ trait EstornoPorItens
         if ($autorizador->ativo === false) {
             throw new RegraDeNegocioException('Quem autorizou o estorno está com a conta desativada.');
         }
-        if ($autorizador->id === $solicitante->id && ! $dono) {
-            throw new RegraDeNegocioException('Quem pede o estorno não pode autorizá-lo: chame o dono ou outro supervisor do setor.');
-        }
+        // 29/11 (decisão do Lucas): quem tem PIN pode autorizar a si mesmo; a auditoria grava solicitante e autorizador.
         // Papel que saiu da lista de papéis válidos não autoriza nada, mesmo com a marcação e o PIN ainda gravados.
         if (! in_array($autorizador->papel, (array) config('sentinel.papeis', []), true)) {
             throw new RegraDeNegocioException('Quem autorizou não tem um perfil válido no sistema: o estorno não pode ser autorizado por essa pessoa.');
