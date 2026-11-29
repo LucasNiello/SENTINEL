@@ -237,6 +237,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                 <span className="card-tira__texto">{formulario.titulo || 'Ação proposta'} · {fechamento.texto}</span>
                 <span className="card-tira__hora">{fechamento.hora}</span>
             </section>
+            <ItensLote itens={formulario.itens} />
             {fechamento.tipo === 'erro' && mensagemErro && <div ref={avisoErro} tabIndex={-1} className="card-erro"><Aviso tipo="erro" role="alert">{mensagemErro}</Aviso></div>}
         </>;
     }
