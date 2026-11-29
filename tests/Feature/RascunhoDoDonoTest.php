@@ -129,9 +129,9 @@ class RascunhoDoDonoTest extends TestCase
         $proposta = $this->propor();
         $logsAntes = AuditLog::count();
 
-        $rascunho = session("confirmacoes.{$proposta}");
+        $rascunho = $this->rascunhoGuardado($proposta);
         unset($rascunho['dono_user_id'], $rascunho['dono_tenant_id']); // legado: montado sem dono
-        session(["confirmacoes.{$proposta}" => $rascunho]);
+        $this->substituirRascunho($proposta, $rascunho);
 
         $this->igualAoIdInexistente('postJson', '/agente/confirmar', ['valores' => []], 'proposta', $proposta);
         $this->igualAoIdInexistente('postJson', '/agente/revisar?previa=1', ['valores' => []], 'proposta', $proposta);

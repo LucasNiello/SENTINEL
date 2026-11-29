@@ -58,7 +58,7 @@ class ConciliarLoteTest extends TestCase
             ->assertJsonMissingPath('lote_ids')
             ->json('proposta');
 
-        $this->assertSame([$primeiro->id, $segundo->id], session("confirmacoes.{$proposta}.lote_ids"));
+        $this->assertSame([$primeiro->id, $segundo->id], data_get($this->rascunhoGuardado($proposta), 'lote_ids'));
     }
 
     public function test_nenhum_pendente_responde_texto_sem_rascunho(): void
@@ -176,7 +176,7 @@ class ConciliarLoteTest extends TestCase
             ->assertJsonPath('formulario.itens.0.erro', null);
 
         // Não-final: o rascunho segue (sem token), e só a revisão com erro foi auditada.
-        $this->assertNotNull(session("confirmacoes.{$proposta}"));
+        $this->assertNotNull($this->rascunhoGuardado($proposta));
         $this->assertSame(1, AuditLog::query()->where('resultado', AuditoriaService::REVISAO_COM_ERRO)->count());
         $this->assertSame(0, Lancamento::query()->where('status', 'conciliado')->where('id', '!=', $mudou->id)->count());
     }
@@ -227,12 +227,12 @@ class ConciliarLoteTest extends TestCase
         $alheio = $this->lancamento('2026-09-06', 'pendente', 2);
         $proposta = $this->pedirLote()->json('proposta');
         // Segunda barreira: mesmo que a lista da sessão viesse adulterada, o Revisar e o Confirmar conferem o tenant.
-        session()->put("confirmacoes.{$proposta}.lote_ids", [$meu->id, $alheio->id]);
+        $this->adulterarRascunho($proposta, ['lote_ids' => [$meu->id, $alheio->id]]);
 
         $this->postJson('/agente/revisar', ['proposta' => $proposta])->assertStatus(422)
             ->assertJsonPath('formulario.itens.1.erro', "O lançamento #{$alheio->id} não existe mais.");
 
-        $token = $this->app->make(ConfirmacoesPendentes::class)->emitirToken(session()->driver(), $proposta, session("confirmacoes.{$proposta}"), session("confirmacoes.{$proposta}.argumentos"));
+        $token = $this->app->make(ConfirmacoesPendentes::class)->emitirToken(session()->driver(), $proposta, $this->rascunhoGuardado($proposta), data_get($this->rascunhoGuardado($proposta), 'argumentos'));
         $this->confirmar($token)->assertStatus(422);
 
         $this->assertSame(['pendente', 'pendente'], [$meu->fresh()->status, $alheio->fresh()->status]);

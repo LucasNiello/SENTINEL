@@ -161,9 +161,10 @@ class DescontoPorLinhaTest extends TestCase
                 'linhas' => [['item_id' => $this->linha($c)->id, 'quantidade' => 1, 'remover' => false, ...$linha]], 'novos' => [], ...$extra]];
         })();
 
-        $this->postJson('/agente/confirmar', $corpo(['preco' => '50,00', 'preco_motivo' => 'x']))->assertStatus(422);
-        $this->postJson('/agente/confirmar', $corpo(['desc_tipo' => 'percentual', 'desc_valor' => '30', 'desc_motivo' => 'x']))->assertStatus(422);
-        $this->postJson('/agente/confirmar', $corpo([], ['desconto_tipo' => 'reais', 'desconto_valor' => '20', 'desconto_motivo' => 'x']))->assertStatus(422);
+        // 29/11: o PIN de outro setor tem a MESMA resposta do PIN errado (403) e a proposta segue aberta.
+        $this->postJson('/agente/confirmar', $corpo(['preco' => '50,00', 'preco_motivo' => 'x']))->assertStatus(403)->assertJsonPath('proposta_aberta', true);
+        $this->postJson('/agente/confirmar', $corpo(['desc_tipo' => 'percentual', 'desc_valor' => '30', 'desc_motivo' => 'x']))->assertStatus(403);
+        $this->postJson('/agente/confirmar', $corpo([], ['desconto_tipo' => 'reais', 'desconto_valor' => '20', 'desconto_motivo' => 'x']))->assertStatus(403);
         $linha = $this->linha($c)->fresh();
         $this->assertSame(['nenhum', 10000], [$linha->ajuste, $linha->subtotal_centavos]);
         $this->assertSame(0, (int) $c->fresh()->desconto_centavos);

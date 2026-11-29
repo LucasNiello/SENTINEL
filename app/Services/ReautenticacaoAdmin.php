@@ -90,7 +90,7 @@ class ReautenticacaoAdmin
      *
      * @return array{admin: int}|array{falha: 'faltando'|'invalido'}|array{falha: 'limite', segundos: int}
      */
-    public function autorizarPorPin(mixed $segredo): array
+    public function autorizarPorPin(mixed $segredo, ?callable $serve = null): array
     {
         $tenantId = $this->contexto->tenantId();
 
@@ -105,7 +105,7 @@ class ReautenticacaoAdmin
         try {
             // Um tenant confere um PIN por vez: sem o lock, uma rajada de confirmações passaria inteira pela conferência
             // antes de o 5º erro gravar o bloqueio.
-            return Cache::lock("pin:lock:{$tenantId}", 15)->block(10, function () use ($segredo, $chaveErros, $chaveBloqueio, $chaveUltimo) {
+            return Cache::lock("pin:lock:{$tenantId}", 15)->block(10, function () use ($segredo, $chaveErros, $chaveBloqueio, $chaveUltimo, $serve) {
                 $ate = (int) Cache::get($chaveBloqueio, 0);
                 if ($ate > now()->getTimestamp()) {
                     return ['falha' => 'limite', 'segundos' => $ate - now()->getTimestamp()];
@@ -126,6 +126,12 @@ class ReautenticacaoAdmin
 
                 $portador = strlen($segredo) <= 255 ? $this->portadorDoPin($segredo) : null;
                 if ($portador === null) {
+                    return ['falha' => 'invalido'];
+                }
+
+                // 29/11: PIN válido de quem NÃO vale para esta proposta (outro setor) conta como erro, igual ao PIN errado: a tentativa
+                // NÃO é devolvida. Sem isso, o contador (4 erros, depois o candidato; 429 ou 403 na seguinte) revelaria que o PIN existe.
+                if ($serve !== null && ! $serve((int) $portador->id)) {
                     return ['falha' => 'invalido'];
                 }
 

@@ -27,6 +27,7 @@ use App\Models\User;
 use App\Models\Venda;
 use App\Services\AgendaService;
 use App\Services\CatalogoService;
+use App\Services\Concerns\ConfereAutorizadorDoSetor;
 use App\Services\CobrancaService;
 use App\Services\MensagemService;
 use App\Services\PetService;
@@ -45,6 +46,8 @@ use App\Services\VendaService;
  */
 trait CatalogoDaClinica
 {
+    use ConfereAutorizadorDoSetor;
+
     private const PAPEIS_EQUIPE = ['atendente', 'vendedor', 'recepcao', 'veterinario', 'dono'];
 
     private const PAPEIS_DO_DONO = ['dono'];
@@ -1541,6 +1544,54 @@ trait CatalogoDaClinica
         usort($linhas, fn (array $a, array $b) => $a[0] <=> $b[0]);
 
         return substr(hash('sha256', json_encode([$tool, (int) ($valores['id'] ?? 0), $linhas])), 0, 32);
+    }
+
+    /**
+     * 29/11: o PIN que o Confirmar acabou de conferir pertence a alguém que vale para o SETOR desta proposta (dono, ou o supervisor
+     * do setor)? Conferido ANTES de dar o desfecho, para que o PIN de outro setor tenha a mesma resposta do PIN errado (quem chuta
+     * PINs não descobre qual existe) e a proposta siga aberta. true quando a tool não tem setor próprio: o service decide.
+     */
+    public function autorizadorServeAProposta(string $tool, array $valores, int $autorizadorId): bool
+    {
+        $tenantId = $this->contexto->tenantId();
+        $id = (int) ($valores['id'] ?? 0);
+        $setor = match ($tool) {
+            'editar_cobranca', 'receber_cobranca', 'estornar_cobranca' => Cobranca::where('tenant_id', $tenantId)->find($id)?->setor,
+            'estornar_venda' => Venda::where('tenant_id', $tenantId)->find($id)?->setor,
+            'registrar_venda' => CatalogoItem::where('tenant_id', $tenantId)
+                ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))->value('setor'),
+            default => null,
+        };
+
+        return $setor === null || $this->autorizadorServeAoSetor((string) $setor, $autorizadorId, $tenantId);
+    }
+
+    /**
+     * 29/11: a "fotografia" do estado de que a proposta depende (preço, estoque, cobrança, o que ainda resta estornar), como hash.
+     * Guardada na proposta quando ela nasce e comparada no Confirmar, ANTES de o desfecho ser dado: se mudou, o Confirmar recusa
+     * com frase clara e a proposta segue aberta (substitui o prazo de 5 min). null: a tool não depende de estado externo.
+     * Só leitura; depende só do que o SERVIDOR guardou (id, linhas, itens), nunca do que o navegador mandou agora.
+     */
+    public function fotografiaDoEstado(string $tool, array $valores): ?string
+    {
+        $tenantId = $this->contexto->tenantId();
+        $id = (int) ($valores['id'] ?? 0);
+
+        try {
+            $estado = match ($tool) {
+                'editar_cobranca' => app(CobrancaService::class)->editor($id, $tenantId, $this->setoresDeEdicao())['versao'],
+                'receber_cobranca' => app(CobrancaService::class)->versaoFinanceira($id, $tenantId),
+                'estornar_cobranca', 'estornar_venda' => $this->referenciaDoPlano($tool, ['id' => $id, 'modo' => 'tudo']) ?? 'indisponivel',
+                'registrar_venda' => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)
+                    ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))
+                    ->orderBy('id')->get(['id', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'deleted_at'])->toArray(),
+                default => null,
+            };
+        } catch (\App\Exceptions\RegraDeNegocioException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $estado = 'indisponivel'; // alvo sumiu ou mudou de status: também é "mudou" se antes estava disponível
+        }
+
+        return $estado === null ? null : substr(hash('sha256', json_encode([$tool, $id, $estado])), 0, 32);
     }
 
     /**

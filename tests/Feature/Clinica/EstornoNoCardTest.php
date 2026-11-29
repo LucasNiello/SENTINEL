@@ -190,7 +190,8 @@ class EstornoNoCardTest extends TestCase
         $doPetshop = $this->supervisor('petshop');
 
         $this->estornarComCard($cobranca, ['email_admin' => $doPetshop->email, 'senha_admin' => self::PIN])
-            ->assertStatus(422)->assertJsonPath('mensagem', fn (string $m) => str_contains($m, 'supervisor do setor clínica'));
+            ->assertStatus(403)->assertJsonPath('codigo', 'AI_REAUTH_FAILED')->assertJsonPath('proposta_aberta', true)
+            ->assertJsonPath('mensagem', 'PIN inválido. Nada foi gravado.'); // 29/11: igual ao PIN errado (sem dizer que o PIN existe)
 
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
@@ -314,4 +315,54 @@ class EstornoNoCardTest extends TestCase
             // O campo do PIN continua de senha e sem preenchimento automático.
             ->assertSee('class="admin-senha" autocomplete="new-password"', false);
     }
-}
+    public function test_pin_errado_no_contrato_do_token_mantem_a_proposta_e_devolve_um_token_novo(): void
+    {
+        $cobranca = $this->paga();
+        $supervisor = $this->supervisor();
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+
+        $r = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '000000'])->assertStatus(403);
+        $this->assertTrue((bool) $r->json('proposta_aberta'));
+        $this->assertSame('senha_admin', $r->json('campo'));
+        $novo = $r->json('token');
+        $this->assertIsString($novo);
+        $this->assertNotSame($token, $novo);
+        $this->assertSame('paga', $cobranca->fresh()->status);
+
+        $this->postJson('/agente/confirmar', ['token' => $novo, 'senha_admin' => self::PIN])->assertOk();
+        $this->assertSame('cancelada', $cobranca->fresh()->status);
+        $this->assertNotNull($supervisor);
+    }
+
+    public function test_pin_de_outro_setor_conta_como_erro_e_nao_devolve_a_tentativa(): void
+    {
+        $cobranca = $this->paga();
+        $this->supervisor('petshop');
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+
+        // 4 PINs errados e o PIN (válido) de outro setor: é a 5ª tentativa errada. Quem chuta não descobre que ele existe:
+        // a 6ª recebe 429 em qualquer caso, e o PIN do setor certo também está bloqueado.
+        for ($i = 0; $i < 4; $i++) {
+            $token = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '00000'.$i])->assertStatus(403)->json('token');
+        }
+        $token = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => self::PIN])->assertStatus(403)->json('token');
+        $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '000009'])->assertStatus(429);
+    }
+
+    public function test_estado_que_mudou_entre_revisar_e_confirmar_recusa_no_contrato_do_token_e_a_proposta_segue(): void
+    {
+        $cobranca = $this->paga();
+        $this->supervisor();
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+        // Outra pessoa já estornou tudo: a cobrança não está mais paga.
+        \Illuminate\Support\Facades\DB::table('cobrancas')->where('id', $cobranca->id)->update(['status' => 'cancelada']);
+
+        $r = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => self::PIN]);
+        $this->assertContains($r->status(), [422]);
+        $this->assertSame('AI_STATE_CHANGED', $r->json('codigo'));
+        $this->assertTrue((bool) $r->json('proposta_aberta'));
+        $this->assertSame(0, \App\Models\Estorno::count());
+    }}

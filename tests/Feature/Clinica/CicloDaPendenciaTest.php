@@ -75,7 +75,7 @@ class CicloDaPendenciaTest extends TestCase
         $this->assertSame('deixe-me ver a lixeira', end($mensagens)['content']);
         $this->assertSame('assistant', $mensagens[1]['role']);
         $this->assertStringContainsString('[Proposta:', $mensagens[1]['content']);
-        $this->assertStringContainsString('substituída por novo pedido', $mensagens[1]['content']);
+        $this->assertStringContainsString('ainda não confirmada', $mensagens[1]['content']); // 29/11: pedido novo não substitui a proposta
         $this->assertStringNotContainsString('Proposta pendente de confirmação humana', json_encode($mensagens));
     }
 
@@ -104,12 +104,11 @@ class CicloDaPendenciaTest extends TestCase
         $primeira = (string) $this->pedido('Cadastre um item no catalogo: Banho Premium, petshop, R$80', 'criar_item_catalogo', self::BANHO)->assertOk()->json('proposta');
         $this->pedido('deixe-me ver a lixeira', 'consultar_lixeira')->assertOk();
 
-        // O card antigo, se alguém clicar: indisponível. Nada é gravado.
-        $this->postJson('/agente/revisar', ['proposta' => $primeira, 'valores' => []])->assertStatus(422);
+        // 29/11: o pedido novo NÃO descarta a proposta anterior: o card antigo segue valendo e nada é auditado como cancelado.
+        $this->assertNotNull($this->rascunhoGuardado($primeira));
+        $this->postJson('/agente/revisar', ['proposta' => $primeira, 'valores' => [], 'previa' => true])->assertOk();
         $this->assertSame(0, CatalogoItem::count());
-
-        $log = AuditLog::query()->where('tool', 'criar_item_catalogo')->where('resultado', 'cancelado')->sole();
-        $this->assertStringContainsString('Substituída por novo pedido', (string) $log->mensagem);
+        $this->assertSame(0, AuditLog::query()->where('tool', 'criar_item_catalogo')->where('resultado', 'cancelado')->count());
     }
 
     public function test_o_descarte_e_auditado_uma_vez_so_mesmo_com_varios_pedidos_seguidos(): void
@@ -118,7 +117,8 @@ class CicloDaPendenciaTest extends TestCase
         $this->pedido('deixe-me ver a lixeira', 'consultar_lixeira')->assertOk();
         $this->pedido('mostre o catálogo', 'consultar_catalogo')->assertOk();
 
-        $this->assertSame(1, AuditLog::query()->where('tool', 'criar_item_catalogo')->where('resultado', 'cancelado')->count());
+        $this->assertSame(0, AuditLog::query()->where('tool', 'criar_item_catalogo')->where('resultado', 'cancelado')->count(), '29/11: pedido novo não cancela a proposta');
+        $this->assertSame(1, \App\Models\PropostaAberta::count());
     }
 
     public function test_correcao_pelo_chat_gera_nova_proposta_com_o_valor_corrigido_e_a_ia_ve_a_anterior(): void
