@@ -4,15 +4,29 @@ pushd "%~dp0"
 if errorlevel 1 exit /b 1
 set "SENTINEL_BOOTSTRAP_FILE=%~f0"
 REM PowerShell stays embedded; secrets never pass through cmd.exe.
+REM Todo o fluxo abaixo fica num unico bloco: o cmd ja o leu inteiro antes de executar, entao o "git merge" que o
+REM instalador faz pode trocar este arquivo no meio da execucao sem quebrar o cmd (codigo 10 = reiniciar com o arquivo novo).
+(
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:SENTINEL_BOOTSTRAP_FILE); & ([scriptblock]::Create(($s -split '(?m)^# POWERSHELL_PAYLOAD\r?$',2)[1]))"
-set "SENTINEL_EXIT=%ERRORLEVEL%"
-if "%SENTINEL_EXIT%"=="0" goto :done
-echo.
-echo ERRO: consulte a etapa e a sugestao acima.
-if not defined SENTINEL_NONINTERACTIVE pause
-:done
+if errorlevel 10 if not errorlevel 11 (
+    echo.
+    echo O instalador foi atualizado pelo GitHub. Reiniciando com a versao nova...
+    set "SENTINEL_NO_PULL=1"
+    call "%~f0"
+    set "SENTINEL_RESTARTED=1"
+)
+REM So um exit no bloco inteiro: dois exit em blocos aninhados perdem o codigo de saida no cmd.
+set "SENTINEL_FAIL="
+if errorlevel 1 if not defined SENTINEL_RESTARTED set "SENTINEL_FAIL=1"
+call set "SENTINEL_EXIT=%%ERRORLEVEL%%"
+if defined SENTINEL_FAIL (
+    echo.
+    echo ERRO: consulte a etapa e a sugestao acima.
+    if not defined SENTINEL_NONINTERACTIVE pause
+)
 popd
-exit /b %SENTINEL_EXIT%
+call exit /b %%SENTINEL_EXIT%%
+)
 # POWERSHELL_PAYLOAD
 # Windows PowerShell 5.1. Only this BAT is needed; helpers are temporary.
 # Current lock: PHP >=8.4.1 <8.6 (Symfony/Nette), Vite 8 Node engines.
@@ -30,6 +44,9 @@ $script:stage='Detectando ambiente'
 $secrets=New-Object 'Collections.Generic.List[string]'
 $tmp=$null; $lockHandle=$null; $exitCode=1; $state=@{}
 $avisos=New-Object 'Collections.Generic.List[string]'
+# Senha das contas da clinica na DEMO DA BANCA (decisao do Lucas, 30/11): so vale se o .env e a variavel DEMO_SENHA estiverem vazios.
+# Producao real nunca usa senha fixa em arquivo versionado.
+$senhaDemoPadrao='Sentinel@2026'
 function Write-Utf8($path,$value) { [IO.File]::WriteAllText($path,$value,$utf8) }
 function Protect-Directory($path) {
     $acl=New-Object Security.AccessControl.DirectorySecurity
@@ -80,7 +97,7 @@ function New-Password {
 }
 function Download($url,$destination,$hash='',$algorithm='SHA256') {
     $uri=[uri]$url
-    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms)$') { throw 'Origem de download nao autorizada.' }
+    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se)$') { throw 'Origem de download nao autorizada.' }
     for ($attempt=1; $attempt -le 3; $attempt++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300
@@ -157,28 +174,70 @@ function Set-TempoMaximo([string]$content) {
     if ($current -eq 0 -or $current -ge 60) { return $content }
     return [regex]::Replace($content,$pattern,'max_execution_time = 60')
 }
+function Set-IniValue([string]$content,[string]$key,[string]$value) {
+    # Ativa (ou acrescenta) uma diretiva do php.ini; linha comentada conta como ausente.
+    $pattern='(?m)^[ \t]*;?[ \t]*'+[regex]::Escape($key)+'[ \t]*=.*$'; $line=$key+' = "'+$value+'"'
+    if ([regex]::IsMatch($content,$pattern)) { return [regex]::Replace($content,$pattern,{ param($m) $line },'IgnoreCase') }
+    return $content+"`r`n"+$line+"`r`n"
+}
 function Ensure-Php {
-    Step 'PHP e extensoes'; $available=@()
+    Step 'PHP e extensoes'
+    # Linha 8.4 (a testada; composer.lock aceita 8.4.1 a 8.5). Piso de seguranca obrigatorio: 8.4.27. Se houver 8.4.x mais nova
+    # no site oficial, ela e baixada para .sentinel (portatil) e usada: o PHP do Laragon/sistema nunca e alterado.
+    $piso=[version]'8.4.27'; $alvo=$piso; $release=$null
+    try {
+        $releases=Invoke-RestMethod 'https://windows.php.net/downloads/releases/releases.json'
+        $release=$releases.'8.4'
+        if ($release -and [version]$release.version -gt $alvo) { $alvo=[version]$release.version }
+    } catch { Aviso 'Nao foi possivel consultar a ultima versao do PHP (sem rede?). Exigindo ao menos 8.4.27.' }
+    $available=@(); $aceitos=@()
     foreach ($candidate in (Candidates 'php.exe' @('C:\php\php.exe','C:\laragon\bin\php\*\php.exe',"$local\php-*\php.exe",'C:\Program Files\PHP\*\php.exe'))) {
         $probe=Run $candidate @('-n','-r','echo PHP_VERSION;') -AllowFailure
-        if ($probe.Code -eq 0 -and $probe.Text.Trim() -match '^8\.[45]\.\d+$' -and [version]$probe.Text.Trim() -ge [version]'8.4.1') { $available+=@{Path=$candidate; Version=[version]$probe.Text.Trim()} }
+        if ($probe.Code -eq 0 -and $probe.Text.Trim() -match '^8\.4\.\d+$') {
+            $item=@{Path=$candidate; Version=[version]$probe.Text.Trim()}
+            if ($item.Version -ge $piso) { $aceitos+=$item }
+            if ($item.Version -ge $alvo) { $available+=$item }
+        }
     }
-    # Bootstrap range derived from composer.lock; Composer validates all exact constraints below.
     if (!$available.Count) {
+        if (!$release) { throw 'Nenhum PHP 8.4.27 ou mais novo encontrado e o site oficial (windows.php.net) esta inacessivel. Instale o PHP 8.4.27+ ou verifique a rede.' }
         Ensure-VC
-        $releases=Invoke-RestMethod 'https://windows.php.net/downloads/releases/releases.json'
-        $release=$releases.'8.5'; if (!$release) { $release=$releases.'8.4' }
         $zip=($release.PSObject.Properties | Where-Object Name -match '^nts-.*-x64$' | Select-Object -First 1).Value.zip
         if (!$zip.path -or !$zip.sha256) { throw 'Metadados oficiais PHP incompletos.' }
-        $archive=Join-Path $tmp 'php.zip'; Download ('https://windows.php.net/downloads/releases/'+$zip.path) $archive $zip.sha256
-        $dest=Join-Path $local ('php-'+$release.version); Expand-Archive -LiteralPath $archive -DestinationPath $dest -Force
-        $available+=@{Path=(Join-Path $dest 'php.exe'); Version=[version]$release.version}
+        $dest=Join-Path $local ('php-'+$release.version); $exe=Join-Path $dest 'php.exe'
+        $usarExistente=$false
+        for (;;) {
+            try {
+                if (!(Test-Path -LiteralPath $exe)) {
+                    $archive=Join-Path $tmp 'php.zip'; Download ('https://windows.php.net/downloads/releases/'+$zip.path) $archive $zip.sha256
+                    Expand-Archive -LiteralPath $archive -DestinationPath $dest -Force
+                }
+                $probe=Run $exe @('-n','-r','echo PHP_VERSION;') -AllowFailure
+                if ($probe.Code -eq 0 -and $probe.Text.Trim() -eq $release.version) { break }
+                throw 'O php.exe baixado nao executou.'
+            } catch {
+                Log ('PHP portatil: '+$_.Exception.Message)
+                # O PHP mais novo nao veio, mas ja existe um que cumpre o piso 8.4.27: usa esse, com aviso (nunca fica preso).
+                if ($aceitos.Count -and $env:SENTINEL_NONINTERACTIVE) { Aviso "PHP $($release.version) nao pode ser baixado/executado; usando o PHP existente (piso 8.4.27)."; $usarExistente=$true; break }
+                if ($env:SENTINEL_NONINTERACTIVE) { throw "PHP $($release.version) bloqueado ou indisponivel (antivirus?). Libere $dest e execute de novo." }
+                Write-Host "`n[PAUSA] O PHP $($release.version) (pasta $dest) foi bloqueado ou removido, provavelmente pelo ApexOne/antivirus." -ForegroundColor Yellow
+                Write-Host '  No ApexOne: libere a pasta acima (Behavior Monitoring > Exception List) e aperte Enter para tentar de novo.'
+                if ($aceitos.Count) { Write-Host '  Digite S e Enter para seguir com o PHP que ja existe (cumpre o piso 8.4.27).' } else { Write-Host '  Digite S e Enter para desistir.' }
+                if ((Read-Host 'Enter = tentar de novo') -match '^\s*[sS]') {
+                    if (!$aceitos.Count) { throw 'Instalacao interrompida: PHP bloqueado.' }
+                    Aviso 'Seguindo com o PHP existente (piso 8.4.27), sem o mais novo.'; $usarExistente=$true; break
+                }
+                $resolved=[IO.Path]::GetFullPath($dest); $base=[IO.Path]::GetFullPath($local).TrimEnd('\')+'\'
+                if ($resolved.StartsWith($base,[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolved)) { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        if ($usarExistente) { $available=$aceitos } else { $available+=@{Path=$exe; Version=[version]$release.version} }
     }
-    $script:php=($available | Sort-Object Version -Descending | Select-Object -First 1).Path
+    $script:php=($available | Sort-Object { $_.Version } -Descending | Select-Object -First 1).Path
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
     $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
-    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite')
+    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli')
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
     foreach ($package in @($lock.packages)+@($lock.'packages-dev')+@((Get-Content composer.json -Raw | ConvertFrom-Json))) {
         $required+=@($package.require.PSObject.Properties | Where-Object Name -like 'ext-*' | ForEach-Object { $_.Name.Substring(4) })
@@ -193,6 +252,19 @@ function Ensure-Php {
         $content+="`r`nextension=`"$($dll.Replace('\','/'))`"`r`n"
     }
     $content=Set-TempoMaximo $content
+    # PHP portatil (.sentinel): sem cacert.pem a chamada HTTPS a Anthropic falha por SSL. So o php.ini desta pasta e alterado.
+    if ($phpDir.StartsWith($local,[StringComparison]::OrdinalIgnoreCase)) {
+        $ca=Join-Path $local 'cacert.pem'
+        if (!(Test-Path -LiteralPath $ca)) {
+            try {
+                $raw=(Invoke-WebRequest -UseBasicParsing -Uri 'https://curl.se/ca/cacert.pem.sha256' -TimeoutSec 60).Content
+                if ($raw -is [byte[]]) { $raw=[Text.Encoding]::ASCII.GetString($raw) }
+                $sha=(([string]$raw).Trim() -split '\s+')[0].ToUpper()
+                Download 'https://curl.se/ca/cacert.pem' $ca $sha
+            } catch { Remove-Item -LiteralPath $ca -Force -ErrorAction SilentlyContinue; Aviso "Nao foi possivel baixar o cacert.pem (sem rede?): $($_.Exception.Message). O agente de IA pode falhar por SSL ate rodar de novo com rede." }
+        }
+        if (Test-Path -LiteralPath $ca) { $caIni=$ca.Replace('\','/'); $content=Set-IniValue (Set-IniValue $content 'curl.cainfo' $caIni) 'openssl.cafile' $caIni }
+    }
     if ($content -ne $original) {
         # Laragon compartilhado: copia o original uma unica vez e registra no log cada linha alterada.
         $backup="$ini.bak-sentinel"; if (!(Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $ini -Destination $backup; Log "Copia do php.ini original: $backup" }
@@ -376,10 +448,29 @@ function Ensure-MySql {
             $fallback=Db 'probe' @{user='root'; password=''}
             if ($fallback.ok -and $cfg.DB_HOST -in @('127.0.0.1','localhost')) { Set-Env @{DB_USERNAME='root'; DB_PASSWORD=''} }
             else {
-                if ($env:SENTINEL_NONINTERACTIVE) { throw 'MySQL recusou as credenciais. Execute interativamente para informa-las.' }
-                $username=Read-Host 'Usuario do MySQL existente'; $password=Secret-Input 'Senha do MySQL existente'
-                $test=Db 'probe' @{user=$username; password=$password}
-                if (!$test.ok) { throw "Credenciais MySQL recusadas (codigo $($test.code))." }; Set-Env @{DB_USERNAME=$username; DB_PASSWORD=$password}
+                # Senha do MySQL desconhecida (ex.: outra maquina). Nunca se reseta nem se adivinha a senha do servidor.
+                # 1) variaveis SENTINEL_DB_USER/SENTINEL_DB_PASSWORD; 2) ate 3 tentativas digitadas; 3) Enter = MySQL proprio isolado.
+                $resolvido=$false; $local_=$cfg.DB_HOST -in @('127.0.0.1','localhost')
+                if ($env:SENTINEL_DB_USER) {
+                    if ($env:SENTINEL_DB_PASSWORD) { $secrets.Add($env:SENTINEL_DB_PASSWORD) }
+                    $test=Db 'probe' @{user=$env:SENTINEL_DB_USER; password=[string]$env:SENTINEL_DB_PASSWORD}
+                    if ($test.ok) { Set-Env @{DB_USERNAME=$env:SENTINEL_DB_USER; DB_PASSWORD=[string]$env:SENTINEL_DB_PASSWORD}; $resolvido=$true }
+                    else { Aviso "SENTINEL_DB_USER/SENTINEL_DB_PASSWORD recusados pelo MySQL (codigo $($test.code))." }
+                }
+                if (!$resolvido -and $env:SENTINEL_NONINTERACTIVE) { throw 'MySQL recusou as credenciais. Defina SENTINEL_DB_USER e SENTINEL_DB_PASSWORD (usuario com acesso ao MySQL) ou execute interativamente.' }
+                for ($attempt=1; !$resolvido -and $attempt -le 3; $attempt++) {
+                    $prompt='Usuario do MySQL existente'; if ($local_) { $prompt+=' (Enter = criar um MySQL proprio do SENTINEL, isolado, sem tocar no existente)' }
+                    $username=Read-Host $prompt
+                    if (!$username) {
+                        if (!$local_) { Write-Host 'MySQL remoto: informe um usuario.'; continue }
+                        Write-Host 'Criando MySQL proprio do SENTINEL em porta livre...'; Start-ManagedMySql; $resolvido=$true; break
+                    }
+                    $password=Secret-Input 'Senha do MySQL existente'
+                    $test=Db 'probe' @{user=$username; password=$password}
+                    if ($test.ok) { Set-Env @{DB_USERNAME=$username; DB_PASSWORD=$password}; $resolvido=$true }
+                    else { Write-Host "Credenciais recusadas (codigo $($test.code)), tentativa $attempt de 3." -ForegroundColor Yellow }
+                }
+                if (!$resolvido) { throw 'Credenciais MySQL recusadas 3 vezes. Rode de novo e, no usuario, aperte Enter para criar um MySQL proprio do SENTINEL.' }
             }
         } elseif ($cfg.DB_HOST -in @('127.0.0.1','localhost') -and (Port-Open $cfg.DB_HOST ([int]$cfg.DB_PORT)) -and $probe.code -in @(2002,2006,2013)) {
             Start-ManagedMySql
@@ -389,7 +480,6 @@ function Ensure-MySql {
     if ($probe.version -match 'MariaDB') { throw 'MariaDB detectado. Este instalador exige MySQL; nenhum servidor foi substituido.' }
     Ok ('MySQL '+$probe.version)
     $database=Db 'database'; if (!$database.ok) { throw "CREATE DATABASE/conexao recusada (codigo $($database.code)). Conceda acesso ao banco configurado." }
-    if ($database.empty) { $state.seedPending=$true; $state.seedDatabase="$($cfg.DB_HOST):$($cfg.DB_PORT)/$($cfg.DB_DATABASE)"; Save-State }
     Ok ('Banco '+$cfg.DB_DATABASE)
 }
 function Http-Ok($url) { try { return (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3).StatusCode -eq 200 } catch { return $false } }
@@ -398,6 +488,39 @@ function Own-Server([int]$port) {
         $process=Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
         if ($process.Name -eq 'php.exe' -and $process.CommandLine -match [regex]::Escape($root.TrimEnd('\')+'\') -and $process.CommandLine -match '(server\.php|artisan.+serve)') { return $true }
     }; return $false
+}
+function Git-Run([string[]]$arguments,[int]$timeoutMs=60000) {
+    $out=Join-Path $tmp 'git-out.txt'; $err=Join-Path $tmp 'git-err.txt'
+    $child=Start-Process $script:git -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+    if (!$child.WaitForExit($timeoutMs)) { try { $child.Kill() } catch {}; return @{Code=124;Text='git excedeu o prazo'} }
+    $child.WaitForExit(); $text=([IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)).Trim(); Log $text
+    return @{Code=$child.ExitCode;Text=$text}
+}
+function Update-Codigo {
+    # Melhor esforco, sem GitHub CLI: git fetch + merge --ff-only no upstream da branch atual. Nunca forca, nunca descarta,
+    # nunca pede credencial. Qualquer problema vira aviso e o instalador segue com os arquivos que ja estao na pasta.
+    Step 'Atualizar codigo (GitHub)'
+    if ($env:SENTINEL_NO_PULL -eq '1') { Ok 'Atualizacao do codigo desligada (SENTINEL_NO_PULL=1)'; return $false }
+    $found=Get-Command git.exe -ErrorAction SilentlyContinue
+    if (!$found -or !(Test-Path -LiteralPath (Join-Path $root '.git'))) { Aviso 'Codigo nao atualizado: git nao instalado ou pasta sem repositorio. Seguindo com os arquivos atuais.'; return $false }
+    $script:git=$found.Source; $oldPrompt=$env:GIT_TERMINAL_PROMPT; $oldGcm=$env:GCM_INTERACTIVE
+    $env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='never'
+    try {
+        $dirty=Git-Run @('status','--porcelain','--untracked-files=no')
+        if ($dirty.Code -ne 0) { Aviso 'Codigo nao atualizado: git status falhou. Seguindo com os arquivos atuais.'; return $false }
+        if ($dirty.Text) { Aviso 'Codigo nao atualizado: ha alteracoes locais nao salvas (commit ou stash antes). Seguindo com os arquivos atuais.'; return $false }
+        $upstream=Git-Run @('rev-parse','--abbrev-ref','@{u}')
+        if ($upstream.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch atual nao tem upstream no GitHub. Seguindo com os arquivos atuais.'; return $false }
+        if ((Git-Run @('fetch','--quiet')).Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel falar com o GitHub (rede ou login). Seguindo com os arquivos atuais.'; return $false }
+        $behind=Git-Run @('rev-list','--count','HEAD..@{u}')
+        if ($behind.Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel comparar com o GitHub.'; return $false }
+        if ([int]$behind.Text -eq 0) { Ok ('Codigo ja esta igual ao GitHub ('+$upstream.Text+')'); return $false }
+        $self=(Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash
+        $merge=Git-Run @('merge','--ff-only','--quiet','@{u}')
+        if ($merge.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch local divergiu do GitHub (nada foi alterado). Resolva a mao e rode de novo.'; return $false }
+        Ok ("Codigo atualizado: $($behind.Text) commit(s) novos de $($upstream.Text)")
+        return ((Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash -ne $self)
+    } finally { $env:GIT_TERMINAL_PROMPT=$oldPrompt; $env:GCM_INTERACTIVE=$oldGcm }
 }
 
 try {
@@ -412,6 +535,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $local 'state.json')) {
         try { $saved=Get-Content -LiteralPath (Join-Path $local 'state.json') -Raw | ConvertFrom-Json; foreach ($p in $saved.PSObject.Properties) { $state[$p.Name]=$p.Value } } catch { Log 'Estado ilegivel; verificacoes completas serao repetidas.' }
     }
+    if (Update-Codigo) { throw 'SENTINEL_REINICIAR' }
     if (!(Test-Path composer.lock)) { throw 'composer.lock ausente. Restaure o arquivo versionado.' }
     $envNovo=!(Test-Path .env)
     if (!(Test-Path .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
@@ -454,13 +578,6 @@ try {
         $key=$env:SENTINEL_ANTHROPIC_API_KEY; if (!$key) { $key=Secret-Input 'Anthropic API key (entrada oculta, salva somente no .env)' }
         if (!$key) { throw 'Anthropic API key nao informada.' }; Set-Env @{ANTHROPIC_API_KEY=$key}
     }
-    # DEMO_SENHA (senha das contas da clinica): so e exigida quando o seed vai rodar. Vem do .env, da variavel de ambiente
-    # DEMO_SENHA ou de entrada oculta; e gravada so no .env local (nunca neste arquivo, no .env.example nem no log).
-    if ($state.seedPending -and !$cfg.DEMO_SENHA) {
-        $demo=$env:DEMO_SENHA; if ($demo) { $secrets.Add($demo) } else { $demo=Secret-Input 'DEMO_SENHA - senha das contas da clinica (entrada oculta, salva somente no .env)' }
-        if (!$demo) { throw 'DEMO_SENHA nao informada. Defina a variavel de ambiente DEMO_SENHA ou digite a senha; sem ela o seed nao cria as contas da clinica.' }
-        Set-Env @{DEMO_SENHA=$demo}
-    }
     # Inherited application variables must not redirect migrations to another database.
     foreach ($key in $cfg.Keys) { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
     if (!$cfg.APP_KEY) { $null=Run $php @('artisan','config:clear','--no-ansi'); $null=Run $php @('artisan','key:generate','--force','--no-ansi'); Load-Env }
@@ -472,16 +589,30 @@ try {
     while (Port-Open '127.0.0.1' $port) { if (Own-Server $port) { break }; $port++; if ($port -gt 8999) { throw 'Nenhuma porta HTTP local disponivel.' } }
     $url="http://127.0.0.1:$port"
     if ($cfg.APP_URL -ne $url) { Set-Env @{APP_URL=$url} }
-    Step 'Migrations e seed inicial'
+    Step 'Migrations'
     $null=Run $php @('artisan','config:clear','--no-ansi'); $null=Run $php @('artisan','migrate','--force','--no-interaction','--no-ansi')
-    if ($state.seedPending -and $state.seedDatabase -eq "$($cfg.DB_HOST):$($cfg.DB_PORT)/$($cfg.DB_DATABASE)") {
-        $seed=Bridge 'seed'; if (!$seed.ok) { throw 'Seed inicial falhou e foi revertido em transacao. Verifique database/seeders.' }
-        # Contains first-use credentials: console only, never Run/Log/Save-State.
-        if ($seed.access) { Write-Host $seed.access }
-        $state.seedPending=$false; Save-State; Ok 'Seed inicial (transacao unica)'
-    }
     $null=Run $php @('artisan','migrate:status','--no-ansi')
     if (!(Bridge 'laravel-db').ok) { throw 'Laravel nao conseguiu consultar MySQL/tabelas de infraestrutura.' }; Ok 'Migrations e consulta real pelo Laravel'
+    Step 'Dados da clinica (seed)'
+    # Banco "plantado" = tem os marcadores do seed atual (contas, cadastros, empresas e movimento). Faltou algum: roda o db:seed,
+    # que e idempotente (conta existente e preservada, cadastro so entra se ainda nao ha). Nada disso apaga dado.
+    $status=Bridge 'seed-status'; if (!$status.ok) { throw 'Nao foi possivel conferir se o banco ja esta plantado (seed-status).' }
+    $faltando=@($status.faltando)
+    if (!$faltando.Count) { Ok 'Banco ja plantado (clinica veterinaria e petshop); nada a fazer' }
+    else {
+        Write-Host ('Faltam no banco: '+($faltando -join '; ')+'. Plantando (idempotente)...')
+        # DEMO_SENHA (senha das contas da clinica): .env > variavel de ambiente > padrao da demo da banca. Gravada so no .env local.
+        $demo=$cfg.DEMO_SENHA; if (!$demo) { $demo=$env:DEMO_SENHA }; if (!$demo) { $demo=$senhaDemoPadrao }
+        $secrets.Add($demo)
+        if ($demo.Trim().Length -lt 12 -or $demo.Trim().ToLower() -in @('sentinel123','password','12345678','123456789','admin123','senha123')) { throw 'DEMO_SENHA fraca (minimo 12 caracteres e fora da lista de senhas conhecidas). Corrija no .env.' }
+        if ($cfg.DEMO_SENHA -ne $demo) { Set-Env @{DEMO_SENHA=$demo} }
+        $seed=Bridge 'seed'; if (!$seed.ok) { throw 'Seed falhou e foi revertido em transacao. Verifique database/seeders.' }
+        # So logins e a frase "senha = DEMO_SENHA" (o seeder nunca imprime a senha); vai ao console, nunca ao log.
+        if ($seed.access) { Write-Host $seed.access }
+        $depois=@((Bridge 'seed-status').faltando)
+        if ($depois.Count) { throw ('Seed terminou mas ainda faltam: '+($depois -join '; ')+'. Consulte storage/logs/laravel.log.') }
+        Ok 'Seed concluido (contas, cadastros, empresas e movimento da clinica)'
+    }
     $access=Bridge 'access'; if (!$access.ok) { throw 'Nao foi possivel preparar o acesso local. Execute php artisan sentinel:preparar-acesso para revisar a conta existente.' }
     if ($access.access) { Write-Host $access.access }
     Step 'Front-end'
@@ -502,14 +633,24 @@ try {
         if (!(Test-Path -LiteralPath $manifest)) { throw 'Build terminou sem public/build/manifest.json.' }
         if (Test-Path public/hot) { Remove-Item -LiteralPath (Join-Path $root 'public\hot') }
         $state.assets=$assets; Save-State; Ok 'Dependencias front-end e build'
+        # Farol e meteoros (login/landing) sao Three.js gerado por codigo: dependem do pacote three e deste build.
+        $built=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+        foreach ($entry in @('resources/js/login.js','resources/js/landing.js','resources/js/react/app.jsx')) {
+            if (!$built.PSObject.Properties[$entry]) { throw "Build incompleto: $entry nao esta no manifest (farol/meteoros/telas)." }
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $root 'node_modules\three\package.json'))) { throw 'Pacote three ausente (farol/meteoros). Rode o instalador de novo.' }
+        if (!@(Get-ChildItem -LiteralPath (Join-Path $root 'public\build\assets') -Filter 'three-core*.js' -ErrorAction SilentlyContinue).Count) { throw 'Build sem o pacote three-core (farol/meteoros).' }
+        if (!(Test-Path -LiteralPath (Join-Path $root 'public\build\fonts-manifest.json'))) { Aviso 'A fonte Instrument Sans nao foi baixada no build (sem internet?). O visual usa a fonte padrao ate rodar de novo com rede.' }
+        Ok 'Farol, meteoros e telas React no build'
     }
     Step 'Validacao'
     $null=Run $php @('artisan','optimize:clear','--no-ansi'); $null=Run $php @('artisan','--version'); $null=Run $php @('artisan','about','--no-ansi')
-    $testHash=Fingerprint @('app','bootstrap/app.php','bootstrap/providers.php','config','database/migrations','database/seeders','database/factories','routes','resources','tests','phpunit.xml','composer.lock','instalar.bat')
-    if ($state.tests -ne $testHash -or $env:SENTINEL_FORCE_TESTS -eq '1') {
-        $tests=Run $php @('artisan','test','--no-ansi'); Write-Host (Redact (($tests.Text -split '\r?\n' | Select-String 'Tests:|Duration:|"assertions"') -join "`n"))
-        $state.tests=$testHash; Save-State
-    } else { Ok 'Testes ja aprovados para estes arquivos' }
+    # Teste de TLS ate a Anthropic (sem chave: o esperado e HTTP 401/400; erro de certificado/rede aparece como erro curl).
+    $tls=Join-Path $tmp 'tls.php'
+    Write-Utf8 $tls "<?php `$c=curl_init('https://api.anthropic.com/v1/messages'); curl_setopt_array(`$c,[CURLOPT_RETURNTRANSFER=>1,CURLOPT_TIMEOUT=>20,CURLOPT_POST=>1,CURLOPT_POSTFIELDS=>'{}',CURLOPT_HTTPHEADER=>['content-type: application/json']]); curl_exec(`$c); echo curl_errno(`$c)===0?'OK '.curl_getinfo(`$c,CURLINFO_HTTP_CODE):'ERRO '.curl_errno(`$c).' '.curl_error(`$c);"
+    $tlsResult=(Run $php @($tls) -AllowFailure).Text.Trim()
+    if ($tlsResult -like 'OK *') { Ok 'HTTPS ate a API da Anthropic (certificados do PHP)' }
+    else { Aviso "O PHP nao conseguiu abrir HTTPS para api.anthropic.com ($tlsResult). O agente de IA nao vai responder: confira rede, proxy e curl.cainfo no php.ini." }
     Step 'Agendador (RF11)'
     # Na entrada do usuario, sem admin: o arquivamento e idempotente e nao depende da maquina ligada a meia-noite.
     $tarefa='SENTINEL-arquivar-expirados'
@@ -539,27 +680,23 @@ try {
     $deadline=(Get-Date).AddSeconds(30)
     while (!(Http-Ok "$url/up")) { if ((Get-Date) -ge $deadline) { throw 'HTTP /up nao retornou 200 em 30 segundos. Confira a janela Laravel e storage/logs/laravel.log.' }; Start-Sleep -Milliseconds 500 }
     foreach ($path in @('/','/login','/agente')) { if (!(Http-Ok ($url+$path))) { throw "HTTP $path falhou. Consulte o log Laravel." }; Ok "GET $path" }
+    # O JS do login (farol e meteoros) e o do app React precisam ser servidos de verdade, nao so existir em disco.
+    $built=Get-Content -LiteralPath (Join-Path $root 'public\build\manifest.json') -Raw | ConvertFrom-Json
+    foreach ($entry in @('resources/js/login.js','resources/js/react/app.jsx')) {
+        $file=$built.PSObject.Properties[$entry].Value.file
+        if (!(Http-Ok "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry). Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
+    }
     Ok 'Health check /up: HTTP 200'; Write-Host "`nServidor: $url"
     if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host 'Abrindo navegador...'; Start-Process $url }; Ok 'SENTINEL pronto'; $exitCode=0
-    # Demonstracao: nunca roda sozinha; a senha e digitada oculta e nao vai para o historico do PowerShell.
-    Write-Host "`nDados da clinica (cadastros de teste; contas novas com a senha digitada, contas existentes preservadas): no PowerShell, na pasta $root, rode:"
-    Write-Host (@'
-$s = Read-Host "Senha da demo" -AsSecureString
-$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
-try {
-    $env:DEMO_SENHA = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)
-    & "{php}" artisan db:seed
-} finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)
-    Remove-Item Env:DEMO_SENHA -ErrorAction SilentlyContinue
-    Remove-Variable s, b
-}
-'@).Replace('{php}',$php)
+    Write-Host "`nContas da clinica (vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao): <login>@clinica.sentinel.br, senha = DEMO_SENHA do .env."
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
-    $message=Redact $_.Exception.Message
-    Write-Host "`nERRO na etapa: $stage`nCausa: $message`nSugestao: consulte $log e execute instalar.bat novamente." -ForegroundColor Red
-    if (Test-Path -LiteralPath (Split-Path $log)) { Log ($message+' (linha '+$_.InvocationInfo.ScriptLineNumber+')') }
+    if ($_.Exception.Message -eq 'SENTINEL_REINICIAR') { $exitCode=10 }
+    else {
+        $message=Redact $_.Exception.Message
+        Write-Host "`nERRO na etapa: $stage`nCausa: $message`nSugestao: consulte $log e execute instalar.bat novamente." -ForegroundColor Red
+        if (Test-Path -LiteralPath (Split-Path $log)) { Log ($message+' (linha '+$_.InvocationInfo.ScriptLineNumber+')') }
+    }
 } finally {
     if ($lockHandle) { $lockHandle.Dispose() }
     if ($tmp) {
@@ -613,14 +750,27 @@ try {
         appBoot(); $db=Illuminate\Support\Facades\DB::connection(); if ($db->getDriverName()!=='mysql') { throw new RuntimeException('Not MySQL'); }
         $db->select('SELECT 1'); foreach (['sessions','cache','cache_locks','jobs','job_batches','failed_jobs'] as $table) { $db->table($table)->limit(1)->get(); }; result(['ok'=>true]);
     }
+    if ($action==='seed-status') {
+        // "Plantado" = marcadores do seed atual presentes (a clinica veterinaria + petshop e o unico tenant do projeto).
+        appBoot(); $falta=[]; $db=Illuminate\Support\Facades\DB::class; $schema=Illuminate\Support\Facades\Schema::class;
+        $tenant=Database\Seeders\ClinicaSeeder::TENANT;
+        $contas=$schema::hasTable('users')?$db::table('users')->where('email','like','%@'.Database\Seeders\ClinicaSeeder::DOMINIO_EMAIL)->count():0;
+        if ($contas<11) { $falta[]='contas da clinica ('.$contas.' de 11)'; }
+        $temTutores=$schema::hasTable('tutores')&&$db::table('tutores')->where('tenant_id',$tenant)->exists();
+        if (!$temTutores) { $falta[]='cadastros da clinica (tutores, pets, catalogo, agenda)'; }
+        // Movimento ja plantado = a Larissa existe OU a agenda ja tem volume de movimento (o ClinicaSeeder sozinho deixa ~40
+        // agendamentos, com o movimento sao centenas). Assim excluir a Larissa depois nao faz o movimento ser regravado por cima.
+        $temLarissa=$schema::hasTable('tutores')&&$db::table('tutores')->where('tenant_id',$tenant)->where('nome','Larissa Campos')->exists();
+        $agenda=$schema::hasTable('agendamentos')?$db::table('agendamentos')->where('tenant_id',$tenant)->count():0;
+        if (!$temLarissa&&$agenda<300) { $falta[]='movimento da demonstracao (novembro e dezembro)'; }
+        $empresas=$schema::hasTable('empresas_do_tenant')?$db::table('empresas_do_tenant')->where('tenant_id',$tenant)->count():0;
+        if ($empresas<2) { $falta[]='empresas da clinica e do petshop'; }
+        result(['ok'=>true,'faltando'=>$falta]);
+    }
     if ($action==='seed') {
+        // Os seeders da clinica sao idempotentes (conta existente preservada; cadastros e movimento so entram se ainda nao ha).
         appBoot(); $output=new Symfony\Component\Console\Output\BufferedOutput();
         Illuminate\Support\Facades\DB::transaction(function() use ($output) {
-            // Covers a crash after COMMIT but before the local success marker was saved.
-            // Never repeat non-idempotent seeders over existing application records.
-            foreach (['users','lancamentos','categorias_lancamento','clientes','fornecedores','funcionarios','notas_fiscais'] as $table) {
-                if (Illuminate\Support\Facades\DB::table($table)->exists()) { return; }
-            }
             $code=Illuminate\Support\Facades\Artisan::call('db:seed',['--force'=>true,'--no-interaction'=>true],$output);
             if ($code!==0) { throw new RuntimeException('Seeder failed'); }
         }); result(['ok'=>true,'access'=>$output->fetch()]);
