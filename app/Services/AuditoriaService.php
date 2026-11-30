@@ -100,25 +100,38 @@ class AuditoriaService
 
     /**
      * Mascara os campos pessoais/financeiros (LGPD) de um array de parâmetros. Só as chaves
-     * de MASCARAS (cpf, salario, documento) são tocadas, e só se existirem; qualquer outro
-     * campo passa intacto. Público e estático para valer também fora da auditoria: qualquer
-     * log que grave os argumentos de uma tool (ex.: Log::error do AiAgentService) deve passar por aqui.
+     * de MASCARAS são tocadas, e só se existirem; qualquer outro campo passa intacto. Desde 29/11
+     * isto vale para o que é GRAVADO (audit_logs) e para logs: qualquer log que grave os argumentos
+     * de uma tool (ex.: Log::error do AiAgentService) deve passar por aqui. O que a equipe VÊ na tela
+     * (telefone, CPF e documento em claro; só o salário fica redigido) passa por mascararParaTela().
      *
      * @param  array<string|int, mixed>  $parametros
      * @return array<string|int, mixed>
      */
-    public static function mascararCamposSensiveis(array $parametros): array
+    public static function mascararCamposSensiveis(array $parametros, array $deixarEmClaro = []): array
     {
-        return collect($parametros)->map(function ($valor, $campo) {
+        return collect($parametros)->map(function ($valor, $campo) use ($deixarEmClaro) {
             $metodo = self::MASCARAS[$campo] ?? null;
 
             if ($metodo !== null) {
-                return self::$metodo($valor);
+                return in_array($campo, $deixarEmClaro, true) ? $valor : self::$metodo($valor);
             }
 
             // Também dentro das listas e objetos aninhados (ex.: os itens de uma venda): CPF ali não fica em claro.
-            return is_array($valor) ? self::mascararCamposSensiveis($valor) : $valor;
+            return is_array($valor) ? self::mascararCamposSensiveis($valor, $deixarEmClaro) : $valor;
         })->all();
+    }
+
+    /**
+     * 29/11 (decisão do Lucas): o FUNCIONÁRIO vê telefone, CPF e documento (CPF/CNPJ) em claro nas telas, leituras do agente e cards (ele precisa ligar).
+     * A auditoria, o CSV da auditoria e os logs continuam mascarando (mascararCamposSensiveis sem o segundo argumento).
+     */
+    public const VISIVEIS_NA_TELA = ['telefone', 'cpf', 'documento'];
+
+    /** Máscara para o que o usuário VÊ (telas, tabelas e cards): como a da auditoria, exceto os campos de VISIVEIS_NA_TELA. */
+    public static function mascararParaTela(array $parametros): array
+    {
+        return self::mascararCamposSensiveis($parametros, self::VISIVEIS_NA_TELA);
     }
 
     /**

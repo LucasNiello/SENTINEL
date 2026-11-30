@@ -222,6 +222,17 @@ class ClinicaTelasController extends Controller
             return $desvio;
         }
 
+        $dados = $this->dadosDaFicha($id);
+        if (! Front::react()) {
+            return view('clinica.pet', $dados);
+        }
+
+        return Front::tela('clinica.pet', 'Pet', $this->propsDoPet($dados));
+    }
+
+    /** @return array<string, mixed> os dados da ficha do pet (a tela e o JSON do chat usam este); audita a abertura. */
+    private function dadosDaFicha(int $id, bool $comProntuario = true): array
+    {
         $tenantId = $this->contexto->tenantId();
         // Outro tenant, lixeira ou inexistente: 404, sem dizer qual dos três.
         $pet = Pet::query()->where('tenant_id', $tenantId)->with(['tutor' => fn ($q) => $q->where('tenant_id', $tenantId)])->findOrFail($id);
@@ -259,7 +270,7 @@ class ClinicaTelasController extends Controller
         // 26/11: veterinário e dono leem o prontuário do pet na ficha (só leitura). Recepção, vendedor e atendente nunca: o texto clínico
         // não sai para eles (ver Prontuario::CAMPOS_METADADOS). Cada abertura fica na auditoria.
         // Só no front React: o Blade (plano B) não mostra o prontuário, então ali não se lê nem se audita uma leitura que não aconteceu.
-        $prontuarios = Front::react() && in_array($this->contexto->papel(), ['veterinario', 'dono'], true)
+        $prontuarios = $comProntuario && Front::react() && in_array($this->contexto->papel(), ['veterinario', 'dono'], true)
             ? Prontuario::query()->where('tenant_id', $tenantId)->where('pet_id', $pet->id)
                 // Rascunho de outro veterinário só o dono vê; o veterinário vê os assinados e os próprios.
                 ->when($this->contexto->papel() !== 'dono', fn ($q) => $q->where(fn ($w) => $w->whereNotNull('assinado_em')->orWhere('veterinario_id', $this->contexto->usuario()->getKey())))
@@ -284,11 +295,30 @@ class ClinicaTelasController extends Controller
             // O bloco do tutor segue a consulta de tutores, como os outros blocos seguem a deles.
             'verTutor' => $this->agente->podeExecutar('consultar_tutores'),
         ];
-        if (! Front::react()) {
-            return view('clinica.pet', $dados);
+        return $dados;
+    }
+
+    /**
+     * 29/11: a mesma ficha em JSON, para o card do cadastro no chat (um pet só na consulta). Mesma regra da tela (tenant, papel, setores,
+     * auditoria); sem o prontuário (texto clínico não sai neste endpoint: quem quiser abre a ficha completa).
+     */
+    public function petJson(int $id): \Illuminate\Http\JsonResponse
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        abort_if($this->contexto->ehAdminDaClinica(), 403);
+        abort_unless($this->agente->podeExecutar('consultar_pets'), 403);
+
+        try {
+            $props = $this->propsDoPet($this->dadosDaFicha($id, comProntuario: false));
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json(['tipo' => 'erro', 'mensagem' => 'Pet não encontrado.'], 404); // sem o nome do model na resposta
         }
 
-        return Front::tela('clinica.pet', 'Pet', $this->propsDoPet($dados));
+        return response()->json([
+            ...$props,
+            'pode' => collect(['atualizar_pet', 'atualizar_tutor', 'criar_pet', 'arquivar_pet', 'reativar_pet', 'excluir_pet', 'excluir_tutor'])
+                ->mapWithKeys(fn (string $tool) => [$tool => $this->agente->podeExecutar($tool)])->all(),
+        ]);
     }
 
     /**
@@ -315,9 +345,9 @@ class ClinicaTelasController extends Controller
                 'id' => $pet->id, 'nome' => $pet->nome, 'especie' => $pet->especie, 'raca' => $pet->raca, 'sexo' => $pet->sexo,
                 'nascimento' => $pet->data_nascimento ? $pet->data_nascimento->format('d/m/Y').' ('.$textoIdade.')' : null,
                 'peso' => $pet->peso_gramas !== null ? number_format($pet->peso_gramas / 1000, $pet->peso_gramas % 1000 === 0 ? 0 : 1, ',', '.').' kg' : null,
-                'microchip' => $pet->microchip, 'alertas' => $pet->alertas,
+                'microchip' => $pet->microchip, 'alertas' => $pet->alertas, 'observacoes' => $pet->observacoes, 'arquivado' => $pet->inativado_em !== null,
             ],
-            'tutor' => ($d['verTutor'] && $pet->tutor) ? ['id' => $pet->tutor->id, 'nome' => $pet->tutor->nome, 'telefone' => $pet->tutor->telefone, 'email' => $pet->tutor->email] : null,
+            'tutor' => ($d['verTutor'] && $pet->tutor) ? ['id' => $pet->tutor->id, 'nome' => $pet->tutor->nome, 'telefone' => $pet->tutor->telefone, 'email' => $pet->tutor->email, 'endereco' => $pet->tutor->endereco] : null,
             'verTutor' => $d['verTutor'],
             'agendamentos' => $d['agendamentos']?->map(fn ($a) => [
                 'id' => $a->id, 'horario' => $a->inicio->format('d/m/Y H:i').'–'.$a->fim->format('H:i'), 'servico' => $a->servico,

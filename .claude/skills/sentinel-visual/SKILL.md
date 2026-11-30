@@ -84,7 +84,7 @@ A borda é o único sinal de risco. Não varie animação por risco.
 - Funciona com mouse, toque e teclado (Espaço/Enter segurados). Soltar antes do fim cancela o preenchimento e mostra "Nada foi gravado".
 - O botão de segurar usa a cor do risco da ação (`aviso` ou `erro`). O **Cancelar** é neutro (contorno `tinta-2`), nunca vermelho, e cancela com um clique.
 - O card mostra em texto o que vai acontecer (ação + dados principais) antes de o usuário segurar.
-- O servidor aceita a confirmação (token de uso único) até o fim dos 5 min da proposta (`PRAZO_RASCUNHO_S`), sem espera mínima. Quando o prazo passa, o card **não some calado**: fica visível com o texto "Confirmação expirada. Nada foi gravado. Peça de novo." e os botões desativados.
+- O servidor aceita a confirmação (token de uso único) sem prazo e sem espera mínima (29/11: a proposta fica guardada até confirmar, cancelar ou apagar, e volta como card ao recarregar). Se o estado mudou (preço, estoque...), o card **não some calado**: mostra a recusa e segue aberto. PIN errado: erro no próprio campo (borda `erro`, texto junto ao campo), sem fechar o card.
 
 ## 7. Mensagens e estados
 

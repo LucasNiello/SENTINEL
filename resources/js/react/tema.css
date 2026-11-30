@@ -304,7 +304,32 @@ html[data-tema] .agent-workspace #historico :is(th, td) {padding: 8px 14px; font
 html[data-tema] td {color: var(--cor-texto); max-width: 42ch}
 html[data-tema] tbody tr:hover {background: var(--cor-superficie-suave)}
 html[data-tema] .linha--aviso td {background: var(--cor-atencao-faixa); color: var(--cor-atencao)}
-html[data-tema] .tabela-resumo {color: var(--cor-texto-suave)}
+/* 29/11: a coluna "Ação" (Editar, Abrir cadastro...) fica presa na borda direita; só as outras colunas rolam por baixo. Fundo sólido em todo estado de linha. */
+html[data-tema] .tabela-rolagem .col-acao {position: sticky; right: 0; z-index: 1; background: var(--cor-superficie); white-space: nowrap;
+    box-shadow: -10px 0 8px -8px color-mix(in srgb, var(--cor-texto) 30%, transparent)}
+html[data-tema] .tabela-rolagem th.col-acao {background: var(--cor-superficie-suave); z-index: 2}
+html[data-tema] tbody tr:hover td.col-acao {background: var(--cor-superficie-suave)}
+html[data-tema] .linha--aviso td.col-acao {background: var(--cor-atencao-faixa)}
+html[data-tema] tr.linha-destaque td.col-acao {background: color-mix(in srgb, var(--cor-marca) 22%, var(--cor-superficie))}
+html[data-tema] tr.linha-em-edicao td.col-acao {background: color-mix(in srgb, var(--cor-marca-forte) 12%, var(--cor-superficie))}
+
+/* 29/11: card do cadastro no chat (FichaDoCadastro): um pet ou um tutor só na consulta. */
+html[data-tema] .ficha-chat {display: grid; gap: 16px; padding: 20px; background: var(--cor-superficie); border: 1px solid var(--cor-borda); border-radius: var(--raio); max-width: 100%}
+html[data-tema] .ficha-chat__topo {display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-start; justify-content: space-between}
+html[data-tema] .ficha-chat__topo h2 {margin: 0; font-size: 24px}
+html[data-tema] .ficha-chat__sub {margin: 4px 0 0; color: var(--cor-texto-suave)}
+html[data-tema] .ficha-chat__acoes {display: flex; flex-wrap: wrap; gap: 8px}
+html[data-tema] .ficha-chat__dados {display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 24px; margin: 0}
+html[data-tema] .ficha-chat__dados dt {color: var(--cor-texto-suave); font: 12px var(--fonte-mono); text-transform: uppercase; letter-spacing: .04em}
+html[data-tema] .ficha-chat__dados dd {margin: 2px 0 0; overflow-wrap: anywhere}
+html[data-tema] .ficha-chat__pet h3, html[data-tema] .ficha-chat__tutor h3 {margin: 0 0 8px; font-size: 16px}
+html[data-tema] .ficha-chat__secao {border-top: 1px solid var(--cor-borda); padding-top: 12px}
+html[data-tema] .ficha-chat__secao > summary {display: flex; gap: 10px; align-items: center; cursor: pointer; min-height: 44px; font-weight: 500}
+html[data-tema] .ficha-chat__conta {color: var(--cor-texto-suave); font: 12px var(--fonte-mono)}
+html[data-tema] .ficha-chat__pets {list-style: none; margin: 0; padding: 0; display: grid; gap: 8px}
+html[data-tema] .ficha-chat__pets li {display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding-block: 8px; border-bottom: 1px solid var(--cor-borda)}
+html[data-tema] .ficha-chat__alerta {font-style: normal; color: var(--cor-atencao)}
+html[data-tema] .ficha-chat__rodape {display: flex; flex-wrap: wrap; gap: 8px; margin: 0}html[data-tema] .tabela-resumo {color: var(--cor-texto-suave)}
 html[data-tema] .agent-workspace #historico > .tabela-resumo {padding: 0; margin: 0 0 -12px}
 html[data-tema] .btn-editar-linha {color: var(--cor-marca-forte); background: transparent; border-color: transparent; min-height: 40px}
 html[data-tema] .btn-editar-linha:hover:not(:disabled) {background: var(--cor-superficie-suave); border-color: transparent}

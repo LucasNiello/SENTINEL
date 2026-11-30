@@ -4,7 +4,7 @@
 - **Provedor de IA**: API da Anthropic (Messages API, `POST https://api.anthropic.com/v1/messages`, com `tools`/`tool_choice`), modelo `claude-haiku-5-5` (escolhido na bateria de 13/11; `claude-sonnet-5-5` como alternativa), em chamada HTTP REST única, stateless, sem SDK e sem pacote novo, pelo `Http` do Laravel. É o único provedor (decisão do Lucas, 13/11): o Azure foi removido, e `SENTINEL_IA_PROVEDOR` com qualquer valor diferente de `anthropic` falha fechado. Nunca usar Agent Service, Assistants API ou Managed Agents (threads, runs, polling). O provedor fica isolado em `app/Services/AiAgentService.php`, nunca chamado de outro lugar. A resposta da Anthropic é traduzida para o mesmo formato interno, e o motor (RBAC, tenant, Revisar → Confirmar, auditoria) não muda. Configuração: `ANTHROPIC_API_KEY` (só no .env), `ANTHROPIC_MODEL`, opcionais `ANTHROPIC_EFFORT` (padrão `low`), `ANTHROPIC_MAX_TOKENS` (8000) e `ANTHROPIC_VERSION` (`2026-10-21`). O `claude-sonnet-5-5` recusa `tool_choice` forçado: a tool solicitada vai com `tool_choice: auto`, só ela oferecida e uma instrução no system, e o servidor continua conferindo a divergência (AI_INTENT_MISMATCH).
 - **Git**: Claude Code nunca executa `git add`, `git commit`, `git push` ou qualquer comando que altere o histórico. Apenas sugere mensagem de commit como texto.
 - **Arquitetura**: já está fechada e documentada no Notion (workspace "SENTINEL", página "Arquitetura") e em `documentacao/Documentacao-Sentinel1.2.docx` (Documentação 1.2, de 04/11/2026, vigente — arquivos anteriores em `documentacao/versoes-antigas/`, ex.: `Sentinel_0.x.docx`, `Sentinel_Doc_0.5.docx`, estão desatualizados). Não decidir ou alterar decisão de arquitetura autonomamente — se um conflito aparecer entre uma instrução e o que está documentado, sinalizar e perguntar, nunca escolher sozinho.
-- **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
+- **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2; ver "Dados de contato e documento" abaixo para o que a equipe vê em claro). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
 - **Branches**: a `main` é a clínica (fast-forward em 15/11, commit `44f4a1f`). A contabilidade ficou na tag `contabilidade-plano-b` (aponta para `03b8505`); não é mais "plano B na main" e a clínica não está mais pendente de merge.
 - Não instalar `laravel/boost` nem qualquer pacote sugerido automaticamente por templates padrão do Laravel sem autorização explícita a cada vez.
 
@@ -25,8 +25,14 @@
 
 ## Fluxo de escrita do agente
 
-- Toda tool de escrita vira um **rascunho** na sessão, válido por 5 min
-  (`ConfirmacoesPendentes::PRAZO_RASCUNHO_S`).
+- Toda tool de escrita vira um **rascunho** (proposta). Decisão do Lucas
+  (29/11): a proposta **não expira por tempo** e erro de PIN não a encerra. Ela
+  mora na tabela `propostas_abertas` (`PropostaAberta`; conteúdo criptografado),
+  presa ao tenant e ao usuário que a criou, e reaparece como card ao recarregar.
+  Só sai por confirmar, cancelar ou apagar (apagar = cancelar na auditoria).
+  Antes de gravar, o Confirmar confere se o estado de que a proposta depende
+  (preço, estoque, versão da cobrança, o que resta estornar) ainda é o mesmo; se
+  mudou, recusa (`AI_STATE_CHANGED`) e a proposta segue aberta.
 - `POST /agente/revisar` valida sem gravar e emite o token de confirmação; com
   erro, o formulário volta apontando o campo. A resposta traz `segurar`
   (`AiAgentService::exigeSegurar`, calculado com os valores revisados).
@@ -35,9 +41,20 @@
   destrutivas: excluir para a lixeira e excluir de vez, cancelar cobrança,
   estornar, conciliação em lote e cancelar agendamento. As demais escritas
   confirmam com um clique.
-- `POST /agente/confirmar` aceita o token uma única vez, até o fim dos 5 min
-  da proposta (sem espera mínima), e executa com os valores da sessão — nunca
-  com o que vem do navegador.
+- `POST /agente/confirmar` aceita o token uma única vez, sem prazo e sem espera
+  mínima, e executa com os valores guardados da proposta — nunca com o que vem do
+  navegador. PIN errado, de outro setor, em falta ou bloqueado não encerra a
+  proposta: responde 403/429 com `proposta_aberta`, a tentativa conta no bloqueio
+  por tenant e é auditada.
+- **Dados de contato e documento (decisão do Lucas, 29/11)**: telefone, CPF e
+  documento (CPF/CNPJ) aparecem **em claro** para a equipe (telas, leituras,
+  cards, ficha, CSV das consultas), porque só funcionários acessam. Continuam
+  mascarados: o que é gravado em `audit_logs` (e o CSV da auditoria), os logs e
+  o salário (só dono e Administração cadastram funcionário). Prontuário: só
+  veterinário e dono. A IA nunca recebe esses valores (`AuditoriaService::
+  mascararParaTela` para o que o usuário vê). CPF/CNPJ no TCC só conferem o
+  formato (seeders são fakes); a conferência dos dígitos é de produção:
+  `SENTINEL_VALIDAR_DOCUMENTO=true`.
 - **Estorno e PIN (clínica; decisões do Lucas A–F, 14/11)**:
   - O PIN de autorização é gerado e revogado pelo Administrador da clínica
     (papel `admin` num tenant de `sentinel.tenants_clinica`, conta do

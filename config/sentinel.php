@@ -36,6 +36,10 @@ return [
     | (contabilidade). Não há tabela de tenants (ver CLAUDE.md > Pendências conhecidas), então a lista
     | mora na configuração: SENTINEL_TENANTS_CLINICA=3,5. Tenant fora da lista NUNCA vê as tools da clínica.
     */
+    // 29/11 (decisão do Lucas): no TCC os seeders são fakes e CPF/CNPJ só precisam ter o formato certo (11 / 14 dígitos). A conferência dos dígitos
+    // verificadores é requisito de produção real, depois da banca: ligue com SENTINEL_VALIDAR_DOCUMENTO=true.
+    'validar_digitos_documento' => (bool) env('SENTINEL_VALIDAR_DOCUMENTO', false),
+
     'tenants_clinica' => array_values(array_filter(array_map('intval', explode(',', (string) env('SENTINEL_TENANTS_CLINICA', '3'))))),
 
     /*

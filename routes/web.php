@@ -70,6 +70,8 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::post('/cobrancas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoCobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
         Route::post('/vendas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoVenda'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
         // Até 18 dígitos: número maior não cabe em inteiro e daria erro em vez de 404.
+        // 29/11: a ficha do pet em JSON para o card do cadastro no chat.
+        Route::get('/pets/{id}/ficha', [ClinicaTelasController::class, 'petJson'])->where('id', '[0-9]{1,18}')->middleware('throttle:120,1,ficha-chat');
         Route::get('/pets/{id}', [ClinicaTelasController::class, 'pet'])->where('id', '[0-9]{1,18}')->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 26/11: atendimento do veterinário (prontuário: abrir, preencher, assinar, adendar). Fora do motor do agente; o controller confere
         // papel (veterinário, ou dono com CRMV), tenant e CRMV+senha. Teto próprio nas gravações.

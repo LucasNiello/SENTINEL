@@ -71,7 +71,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             'pet' => [
                 'model' => Pet::class, 'tipo' => 'Pet', 'campoNome' => 'nome',
                 'consultar' => 'consultar_pets', 'criar' => 'criar_pet', 'atualizar' => 'atualizar_pet',
-                'colunas' => ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor_id', 'alertas', 'observacoes', 'inativado_em'],
+                'colunas' => ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor', 'alertas', 'observacoes', 'inativado_em'], // 29/11: o nome do tutor, não o id
                 'criarDados' => fn () => ['tutor_id' => $tutor()->id, 'nome' => 'Thor', 'especie' => 'cao', 'raca' => 'Labrador', 'sexo' => 'macho',
                     'data_nascimento' => '2019-03-10', 'peso_gramas' => 32000, 'microchip' => '985112003456781', 'alertas' => 'Puxa forte na guia'],
                 'semNada' => fn () => ['tutor_id' => $tutor()->id, 'nome' => 'Só o Básico', 'especie' => 'gato'],

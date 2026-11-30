@@ -1051,7 +1051,7 @@ class AiAgentService
         // Leitura devolve só as colunas declaradas na tool (nada de tenant_id, timestamps, etc.).
         // A mesma máscara LGPD da auditoria vale para o que a leitura exibe (ex.: CPF no documento de cliente/fornecedor).
         if ($resultado instanceof Collection && $definicao['colunas']) {
-            $resultado = $resultado->map(fn (Model $m) => AuditoriaService::mascararCamposSensiveis(Arr::only($m->toArray(), $definicao['colunas'])))->values()->all();
+            $resultado = $resultado->map(fn (Model $m) => AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $definicao['colunas'])))->values()->all();
         }
 
         if ($definicao['tipo'] === 'escrita') {
@@ -1063,7 +1063,7 @@ class AiAgentService
                     ? $resultado['conciliados'].($resultado['conciliados'] === 1 ? ' lançamento conciliado.' : ' lançamentos conciliados.')
                     : $this->fraseDeSucesso($definicao, $argumentos).$this->fraseDoProfissionalEscolhido($tool, $resultado, $argumentos).$this->fraseDoMenorPreco($resultado),
                 // O registro gravado volta ao front com a mesma máscara LGPD da auditoria.
-                'resultado' => $resultado instanceof Model ? AuditoriaService::mascararCamposSensiveis($resultado->toArray()) : $resultado,
+                'resultado' => $resultado instanceof Model ? AuditoriaService::mascararParaTela($resultado->toArray()) : $resultado,
             ];
         }
 
@@ -1293,7 +1293,7 @@ class AiAgentService
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararCamposSensiveis(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
+                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
                 'colunas' => $colunas,
                 ...($acao === [] ? ['editar' => $tool] : []),
                 // 25/11: conversa, não "aviso de sistema": diz quantos achou, de quê, e como seguir.
@@ -1503,7 +1503,7 @@ class AiAgentService
             try {
                 $linhas = collect(($definicao['executar'])($argumentos))
                     ->map(function ($linha) use ($definicao) {
-                        $dados = AuditoriaService::mascararCamposSensiveis(Arr::only($linha instanceof Model ? $linha->toArray() : (array) $linha, $definicao['colunas']));
+                        $dados = AuditoriaService::mascararParaTela(Arr::only($linha instanceof Model ? $linha->toArray() : (array) $linha, $definicao['colunas']));
 
                         return array_map(fn (string $coluna) => $dados[$coluna] ?? null, array_combine($definicao['colunas'], $definicao['colunas']));
                     })->values()->all();
@@ -1899,7 +1899,7 @@ class AiAgentService
         return array_map(fn (string $campo, mixed $valor) => [
             'rotulo' => Str::ucfirst(FormularioTool::semArtigo(self::ROTULOS_CAMPOS[$campo] ?? str_replace('_', ' ', $campo))),
             'valor' => $valor,
-        ], array_keys($dados), AuditoriaService::mascararCamposSensiveis($dados));
+        ], array_keys($dados), AuditoriaService::mascararParaTela($dados));
     }
 
     /**
@@ -1924,7 +1924,7 @@ class AiAgentService
 
             $vazio = $valores[$campo] === null || $valores[$campo] === '';
 
-            $sensivel = in_array($campo, AuditoriaService::camposSensiveis(), true);
+            $sensivel = in_array($campo, AuditoriaService::camposSensiveis(), true) && ! in_array($campo, AuditoriaService::VISIVEIS_NA_TELA, true); // 29/11: telefone e documento aparecem em claro: podem ser editados e apagados
 
             // Vazio ou a própria máscara que o card mostrou: "manter" o valor da proposta.
             if ($sensivel && ($vazio || \App\Support\Mascara::mascarado($valores[$campo]))) {

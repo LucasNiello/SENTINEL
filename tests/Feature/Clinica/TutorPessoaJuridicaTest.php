@@ -113,4 +113,16 @@ class TutorPessoaJuridicaTest extends TestCase
         $this->recusa(fn () => $svc->atualizar($pf->id, ['documento' => '123'], self::T), 'CPF válido');
         $this->assertSame('529.982.247-25', $pf->fresh()->documento);
     }
+
+    public function test_no_modo_do_tcc_cpf_e_cnpj_fakes_so_precisam_do_formato(): void
+    {
+        // 29/11: seeders são fakes; a conferência dos dígitos é de produção (SENTINEL_VALIDAR_DOCUMENTO).
+        config(['sentinel.validar_digitos_documento' => false]);
+        $this->assertSame('cpf', \App\Support\Documento::tipo('343 358 38197'));
+        $this->assertSame('cnpj', \App\Support\Documento::tipo('12.345.678/0001-00'));
+        $this->assertNull(\App\Support\Documento::tipo('1234'));
+
+        config(['sentinel.validar_digitos_documento' => true]);
+        $this->assertNull(\App\Support\Documento::tipo('343 358 38197'), 'em produção, dígitos verificadores errados são recusados');
+    }
 }

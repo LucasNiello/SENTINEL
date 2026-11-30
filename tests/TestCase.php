@@ -32,6 +32,7 @@ abstract class TestCase extends BaseTestCase
         parent::setUp();
 
         $this->withoutVite();
+        config(['sentinel.validar_digitos_documento' => true]); // a conferência real dos dígitos (produção); o modo do TCC tem teste próprio
 
         // O provedor é só a Anthropic; os testes dão credencial falsa e as respostas simuladas passam pelo conversor abaixo.
         config(['services.anthropic.api_key' => 'k', 'services.anthropic.model' => 'claude-haiku-5-5']);

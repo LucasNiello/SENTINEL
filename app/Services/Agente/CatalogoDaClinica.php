@@ -117,9 +117,15 @@ trait CatalogoDaClinica
                     'tutor_id' => ['type' => 'integer', 'description' => 'Id do tutor, para listar só os pets dele.'],
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
-                buscar: fn (array $a) => $pets->buscarPorFiltro($a['nome'] ?? null, isset($a['tutor_id']) ? (int) $a['tutor_id'] : null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null),
+                // 29/11: a tabela mostra o NOME do tutor (não o id); uma consulta só, dentro do tenant.
+                buscar: function (array $a) use ($pets) {
+                    $achados = $pets->buscarPorFiltro($a['nome'] ?? null, isset($a['tutor_id']) ? (int) $a['tutor_id'] : null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null);
+                    $nomes = Tutor::query()->where('tenant_id', $a['tenant_id'])->whereIn('id', $achados->pluck('tutor_id')->unique()->all())->pluck('nome', 'id');
+
+                    return $achados->each(fn (Pet $p) => $p->setAttribute('tutor', $nomes[$p->tutor_id] ?? null));
+                },
                 gravar: fn (array $dados, int $tenantId) => $pets->criar($dados, $tenantId),
-                colunas: ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor_id', 'alertas', 'observacoes', 'inativado_em'],
+                colunas: ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor', 'alertas', 'observacoes', 'inativado_em'],
                 colunaRotulo: 'nome',
                 papeisLeitura: self::PAPEIS_EQUIPE,
                 papeisEscrita: self::PAPEIS_EQUIPE,
@@ -524,12 +530,16 @@ trait CatalogoDaClinica
                 papeis: self::PAPEIS_DA_AGENDA,
                 propriedades: [
                     'inicio' => ['type' => 'string', 'description' => 'Novo início COMPLETO (data e hora): AAAA-MM-DD HH:MM. Só quando o usuário disser dia E hora; senão use dia/dia_do_mes/hora.'],
-                    'dia' => ['type' => 'string', 'description' => 'Só o NOVO DIA, AAAA-MM-DD ("pra amanhã", "pro dia 5 de dezembro"). O servidor mantém o horário do agendamento. Nunca invente o horário.'],
+                    'dia' => ['type' => 'string', 'description' => 'Só o NOVO DIA, AAAA-MM-DD, quando o usuário disser uma data ("pro dia 5 de dezembro"). Para "hoje", "amanhã" e "depois de amanhã" use dias_a_partir_de_hoje (você não sabe a data de hoje). O servidor mantém o horário do agendamento. Nunca invente o horário.'],
+                    'dias_a_partir_de_hoje' => ['type' => 'integer', 'description' => 'O novo dia contado a partir de HOJE: "hoje" = 0, "amanhã" = 1, "depois de amanhã" = 2. O servidor sabe a data de hoje. Use SEMPRE para esses pedidos, nunca somar_dias.'],
                     'dia_do_mes' => ['type' => 'integer', 'description' => 'Só o número do dia ("pro dia 21"), 1 a 31: vale no mês do próprio agendamento. O servidor mantém o horário.'],
-                    'somar_dias' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em dias a partir do dia do próprio agendamento: "no dia seguinte" = 1, "daqui a 3 dias" = 3. O servidor mantém o horário e calcula a data; você nunca sabe a data atual do agendamento, então use isto em vez de chutar "dia". 1 a 366.'],
+                    'somar_dias' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em dias a partir do dia do PRÓPRIO AGENDAMENTO (não de hoje; nunca para "amanhã", "hoje" ou "depois de amanhã", que usam dias_a_partir_de_hoje): "no dia seguinte ao atual" = 1, "daqui a 3 dias" = 3. O servidor mantém o horário e calcula a data; você nunca sabe a data atual do agendamento, então use isto em vez de chutar "dia". 1 a 366.'],
                     'somar_semanas' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em semanas ("semana que vem" = 1): mesmo dia da semana e mesmo horário. 1 a 52.'],
                     'somar_meses' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em meses ("mês que vem" = 1): mesmo dia do mês e mesmo horário. 1 a 12.'],
                     'hora' => ['type' => 'string', 'description' => 'Só a HORA nova, HH:MM, quando o usuário disser ("às 10h"). Sem ela, o horário não muda.'],
+                    'hora_minima' => ['type' => 'string', 'description' => 'HH:MM. "Depois das 12h", "à tarde" (12:00), "não pode de manhã" (12:00): o servidor escolhe o primeiro horário livre a partir dessa hora. Vale sozinho (sem primeiro_horario_livre).'],
+                    'hora_maxima' => ['type' => 'string', 'description' => 'HH:MM. "Antes das 10h", "de manhã" (12:00): o primeiro horário livre que COMEÇA até essa hora. Pode vir com hora_minima.'],
+                    'primeiro_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o primeiro horário disponível/livre" (de amanhã, do dia 5): o servidor acha o horário (sem dia dito, procura a partir do dia do próprio agendamento, ou de hoje se ele já passou); use junto com dia (ou somar_dias) e NUNCA invente a hora. Não use hora nesse caso.'],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Só se o usuário pedir outro profissional (do mesmo setor).'],
                 ],
                 obrigatorios: [],
@@ -1119,7 +1129,7 @@ trait CatalogoDaClinica
             $cabecalho[] = ['rotulo' => 'Pet', 'valor' => $pet->nome, 'href' => '/pets/'.$pet->id];
             $tutor = $pet->tutor !== null && (int) $pet->tutor->tenant_id === $tenantId ? $pet->tutor : null;
             if ($tutor !== null) {
-                $cabecalho[] = ['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.\App\Support\Mascara::telefone($tutor->telefone) : ''), 'href' => '/tutores/'.$tutor->id];
+                $cabecalho[] = ['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.$tutor->telefone : ''), 'href' => '/tutores/'.$tutor->id];
             }
         }
         if ($ag !== null) {
@@ -1184,12 +1194,25 @@ trait CatalogoDaClinica
         $somarSemanas = filter_var($propostos['somar_semanas'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 52]]);
         $somarMeses = filter_var($propostos['somar_meses'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]);
         $relativo = $somarDias !== false || $somarSemanas !== false || $somarMeses !== false;
+        // 29/11: "amanhã", "hoje", "depois de amanhã": contados de HOJE pelo servidor (somar_dias é do dia do agendamento, não de hoje).
+        $deHoje = filter_var($propostos['dias_a_partir_de_hoje'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 366]]);
+        // 29/11: "o primeiro horário disponível" (de amanhã, do dia 5...): o servidor escolhe o horário, a IA nunca. Hora dita pelo usuário vale mais.
+        $faixa = fn (string $chave) => is_string($propostos[$chave] ?? null) && preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', trim($propostos[$chave])) === 1 ? str_pad(trim($propostos[$chave]), 5, '0', STR_PAD_LEFT) : null;
+        $horaMinima = $faixa('hora_minima');
+        $horaMaxima = $faixa('hora_maxima');
+        $primeiroLivre = $hora === null && (filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
+        // 29/11: "dia 5 às 14h, depois do almoço": a IA manda o "inicio" completo junto com a faixa. O dia dele vale; a hora, não (a faixa manda).
+        if ($primeiroLivre && $dia === null && $deHoje === false && $diaDoMes === false && ! $relativo
+            && is_string($argumentos['inicio'] ?? null) && preg_match('/^(\d{4}-\d{2}-\d{2})\b/', trim($argumentos['inicio']), $m) === 1) {
+            $dia = $m[1];
+        }
 
-        if ($dia === null && $diaDoMes === false && $hora === null && ! $relativo) {
+        if ($dia === null && $deHoje === false && $diaDoMes === false && $hora === null && ! $relativo && ! $primeiroLivre) {
             return $argumentos;
         }
 
-        $atual = Agendamento::query()->where('tenant_id', $tenantId)->find((int) ($argumentos['id'] ?? 0))?->inicio;
+        $agendamento = Agendamento::query()->where('tenant_id', $tenantId)->find((int) ($argumentos['id'] ?? 0));
+        $atual = $agendamento?->inicio;
         if ($atual === null) {
             return $argumentos;
         }
@@ -1198,18 +1221,43 @@ trait CatalogoDaClinica
         if ($dia !== null) {
             $data = \Carbon\CarbonImmutable::createFromFormat('!Y-m-d', $dia, $atual->getTimezone());
             $data = $data !== false && $data->format('Y-m-d') === $dia ? $data : null;
+        } elseif ($deHoje !== false) {
+            $data = \Carbon\CarbonImmutable::now($atual->getTimezone())->startOfDay()->addDays($deHoje);
         } elseif ($diaDoMes !== false) {
             // Dia 31 num mês de 30 dias não existe: fica em branco (a ficha pede o dia), em vez de "pular" para o mês seguinte.
             $data = $diaDoMes <= $atual->daysInMonth ? $atual->setDate($atual->year, $atual->month, $diaDoMes) : null;
         } elseif ($relativo) {
             // Meses sem estouro (31/01 + 1 mês = 28/02); depois semanas e dias. A data nova pode ficar no passado só se a conta der isso: a ficha confere.
             $data = $atual->addMonthsNoOverflow($somarMeses === false ? 0 : $somarMeses)->addWeeks($somarSemanas === false ? 0 : $somarSemanas)->addDays($somarDias === false ? 0 : $somarDias);
+        } elseif ($primeiroLivre) {
+            // Sem dia dito: a partir de hoje, ou do dia do próprio agendamento se ele ainda não passou ("não pode de manhã" é sobre o mesmo dia).
+            $data = max(\Carbon\CarbonImmutable::now($atual->getTimezone())->startOfDay(), $atual->startOfDay());
         } else {
             $data = $atual;
         }
 
         if ($data === null) {
             return [...$argumentos, 'inicio' => null];
+        }
+
+        if ($primeiroLivre && $agendamento !== null) {
+            // Dia dito: só ele. Sem dia: o primeiro dia com vaga nos próximos 30. Mesmo profissional (ou o que o usuário pediu); a trava real é a da gravação.
+            $dias = ($dia !== null || $deHoje !== false || $diaDoMes !== false || $relativo) ? 1 : 30;
+            $agenda = app(\App\Services\AgendaService::class);
+            for ($d = 0; $d < $dias; $d++) {
+                try {
+                    $disp = $agenda->disponibilidadeDoDia((int) $agendamento->catalogo_item_id, $data->addDays($d)->format('Y-m-d'), $argumentos['profissional_id'] ?? $agendamento->profissional_id, $agendamento->id, $this->setoresDaAgenda(), $tenantId);
+                } catch (\App\Exceptions\RegraDeNegocioException) {
+                    continue;
+                }
+                foreach ($disp['horarios'] as $h) {
+                    if ($h['vagas'] > 0 && ($horaMinima === null || $h['hora'] >= $horaMinima) && ($horaMaxima === null || $h['hora'] <= $horaMaxima)) {
+                        return [...$argumentos, 'inicio' => $h['inicio']];
+                    }
+                }
+            }
+
+            return [...$argumentos, 'inicio' => null]; // sem vaga: a ficha abre com o calendário
         }
 
         return [...$argumentos, 'inicio' => $data->format('Y-m-d').' '.($hora !== null ? str_pad($hora, 5, '0', STR_PAD_LEFT) : $atual->format('H:i'))];
@@ -1285,7 +1333,7 @@ trait CatalogoDaClinica
         $pet = $petId >= 1 && $this->podeExecutar('consultar_tutores') ? Pet::query()->where('tenant_id', $tenantId)->find($petId) : null;
         $tutor = $pet === null ? null : Tutor::query()->where('tenant_id', $tenantId)->find($pet->tutor_id);
 
-        return $tutor === null ? [] : [['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.\App\Support\Mascara::telefone($tutor->telefone) : ''), 'href' => '/tutores/'.$tutor->id]];
+        return $tutor === null ? [] : [['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.$tutor->telefone : ''), 'href' => '/tutores/'.$tutor->id]];
     }
 
     /**
