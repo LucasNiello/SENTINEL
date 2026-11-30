@@ -43,19 +43,21 @@ RF01-RF12/RNF01-RNF10 no `documentacao/`. Prazo: entrega até 25/11.
      escolhido por tenant em `ContextoUsuario::dominio()`.
   2. Confirmação humana: o agente só devolve `confirmacao_pendente`; a escrita
      roda no `/agente/confirmar`, com o token de sessão do `AgenteController`:
-     sem janela de tempo (decisão B do Lucas, 13/11): o token vale até o fim dos
-     5 min da proposta (PRAZO_RASCUNHO_S); consumo único; executa só os valores
-     revisados da sessão. Segurar 2 s é só visual, nas destrutivas
+     sem janela de tempo (decisão B do Lucas, 13/11) e sem prazo (29/11: a
+     proposta mora em `propostas_abertas` até confirmar, cancelar ou apagar);
+     consumo único; executa só os valores guardados da proposta. Segurar 2 s é só visual, nas destrutivas
      (`AiAgentService::exigeSegurar`). Consumo
      atômico do token (vale a partir do Lote 2).
   3. Auditoria real em `audit_logs` (o `executarTool()` grava na mesma
      transação da escrita).
   4. Validação por Form Request via `validar()`, que escopa toda regra
      `exists:` pelo tenant e traduz a falha em frase amigável.
-- **Tool de leitura**: devolve só as colunas declaradas em `colunas`. CPF
-  (documento com 11 dígitos) mascarado para todos os papéis; CNPJ visível. A
-  auditoria mascara via `AuditoriaService::mascararCamposSensiveis()` (o mesmo
-  método mascara as linhas devolvidas pela leitura).
+- **Tool de leitura**: devolve só as colunas declaradas em `colunas`. Telefone,
+  CPF e documento aparecem em claro para a equipe (29/11, decisão do Lucas; só
+  funcionários acessam). A auditoria, o CSV da auditoria e os logs mascaram via
+  `AuditoriaService::mascararCamposSensiveis()`; o que o usuário vê (leituras,
+  cards, CSV das consultas) passa por `mascararParaTela()`. Salário continua
+  redigido.
 - **Classe de risco**: toda tool declara sua classe de risco (leitura /
   escrita / exclusão), que a interface usa na borda do card (skill
   `sentinel-visual`, seção 5). Tool nova entra na classe do seu efeito, não do

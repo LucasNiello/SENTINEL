@@ -145,7 +145,7 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
                             <input type="checkbox" checked={todos} disabled={travado || !livres.length} onChange={alternarTodos}
                                 aria-label={`Selecionar todos os ${acao.plural} que podem ser marcados`} />
                         </label></th>}
-                        {colunas.map((coluna) => <th key={coluna} scope="col">{coluna}</th>)}{temAcoes && <th scope="col">Ação</th>}
+                        {colunas.map((coluna) => <th key={coluna} scope="col">{coluna}</th>)}{temAcoes && <th scope="col" className="col-acao">Ação</th>}
                     </tr></thead>
                     <tbody>{linhas.map((linha, indice) => {
                         const tool = linha.acao?.tool || consulta.editar;
@@ -157,7 +157,7 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
                                     aria-label={`${bloqueada ? 'Não pode ser marcado' : 'Selecionar'}: ${[linha.pet, linha.horario, `${acao.singular} ${linha.id}`].filter(Boolean).join(', ')}`} />
                             </label></td>}
                             {colunas.map((coluna) => <td key={coluna} style={{ whiteSpace: 'pre-wrap' }}>{celula(linha, coluna)}</td>)}
-                            {temAcoes && <td>
+                            {temAcoes && <td className="col-acao">
                                 {tool && <button type="button" className={`btn-editar-linha${tool.startsWith('excluir_definitivo_') ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(tool, linha.id)}>{rotulo}</button>}
                                 {(() => { const l = Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null; return l ? <a className="btn-editar-linha" href={l.href}>{l.rotulo}</a> : null; })()}
                                 {(acoesExtras?.(linha) ?? []).map((a) => <button key={a.tool} type="button" className={`btn-editar-linha${a.perigo ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${a.rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(a.tool, linha.id)}>{a.rotulo}</button>)}

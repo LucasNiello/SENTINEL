@@ -74,7 +74,7 @@ class FormularioAgenteTest extends TestCase
 
     // ---- o formulário ----
 
-    public function test_proposta_de_cliente_chega_como_formulario_preenchido_com_o_documento_mascarado(): void
+    public function test_proposta_de_cliente_chega_como_formulario_preenchido_com_o_documento(): void
     {
         $resposta = $this->comando('criar_cliente', ['nome' => 'João da Silva', 'documento' => '123.456.789-01'])
             ->assertOk()
@@ -91,15 +91,14 @@ class FormularioAgenteTest extends TestCase
         $this->assertSame('João da Silva', $campos['nome']['valor']);
         $this->assertFalse($campos['nome']['faltando']);
 
-        $this->assertTrue($campos['documento']['sensivel']);
-        $this->assertSame('123.***.**9-01', $campos['documento']['valor']);
+        $this->assertFalse($campos['documento']['sensivel'], 'documento aparece em claro (29/11)');
+        $this->assertSame('123.456.789-01', $campos['documento']['valor']);
         $this->assertSame('email', $campos['email']['tipo']);
         $this->assertFalse($campos['email']['obrigatorio']);
         $this->assertNull($campos['email']['valor']);
 
-        // LGPD: o front só vê a máscara; a sessão guarda o valor cru para a confirmação.
-        $this->assertSame('123.***.**9-01', $resposta->json('argumentos.documento'));
-        $this->assertStringNotContainsString('123.456.789', $resposta->getContent());
+        // 29/11: o front vê o documento em claro (só a equipe acessa); a auditoria é que guarda a máscara.
+        $this->assertSame('123.456.789-01', $resposta->json('argumentos.documento'));
         $this->assertSame('123.456.789-01', data_get($this->rascunhoGuardado($resposta->json('proposta')), 'argumentos.documento'));
         $this->assertNull($resposta->json('token'), 'o token de segurar só sai no Revisar');
     }
@@ -193,12 +192,12 @@ class FormularioAgenteTest extends TestCase
         $this->assertEmpty(session('confirmacoes', []), 'rascunho e token saem juntos no desfecho');
     }
 
-    public function test_campo_sensivel_vazio_mantem_o_da_proposta_e_preenchido_substitui(): void
+    public function test_salario_vazio_mantem_o_da_proposta_e_o_cpf_preenchido_substitui(): void
     {
         $this->logarComo('admin', 1);
 
         $proposta = $this->rascunho(self::FUNCIONARIO, 'criar_funcionario');
-        $this->revisarEConfirmar($proposta, ['nome' => 'Ana Souza', 'cpf' => '', 'salario' => ''])->assertOk();
+        $this->revisarEConfirmar($proposta, ['nome' => 'Ana Souza', 'cpf' => '111.222.333-44', 'salario' => ''])->assertOk();
 
         $proposta = $this->rascunho(self::FUNCIONARIO, 'criar_funcionario');
         $this->revisarEConfirmar($proposta, ['cpf' => '999.888.777-66', 'salario' => '5000'])->assertOk();
@@ -427,15 +426,15 @@ class FormularioAgenteTest extends TestCase
         $this->assertEmpty(session('confirmacoes', []));
     }
 
-    public function test_depois_de_revisar_com_erro_o_sensivel_editado_vale_mesmo_deixado_em_branco(): void
+    public function test_depois_de_revisar_com_erro_o_documento_editado_continua_valendo(): void
     {
         $proposta = $this->rascunho(['nome' => 'Loja', 'documento' => '123.456.789-01'], 'criar_cliente');
 
         $resposta = $this->revisar($proposta, ['documento' => '999.888.777-66', 'email' => 'nao-e-email'])->assertStatus(422);
-        $this->assertSame('999.***.**7-66', $this->campos($resposta)['documento']['valor'], 'o card mostra o editado');
+        $this->assertSame('999.888.777-66', $this->campos($resposta)['documento']['valor'], 'o card mostra o editado');
 
-        // Corrige o e-mail e deixa o documento em branco ("manter"): vale o que o humano editou, não o da IA.
-        $this->revisarEConfirmar($proposta, ['documento' => '', 'email' => 'loja@exemplo.com'])->assertOk();
+        // Corrige o e-mail; o documento vem como o card mostrou (o editado): vale o que o humano editou, não o da IA.
+        $this->revisarEConfirmar($proposta, ['documento' => '999.888.777-66', 'email' => 'loja@exemplo.com'])->assertOk();
 
         $this->assertSame('999.888.777-66', Cliente::query()->sole()->documento);
         $sucesso = AuditLog::query()->where('resultado', 'sucesso')->sole();
@@ -625,8 +624,7 @@ class FormularioAgenteTest extends TestCase
 
         $this->assertTrue($campos['salario']['informado']);
         $this->assertNull($campos['salario']['valor'], 'a máscara do salário esconde tudo: nada para mostrar');
-        $this->assertTrue($campos['cpf']['informado']);
-        $this->assertSame('111.***.**3-44', $campos['cpf']['valor']);
+        $this->assertSame('111.222.333-44', $campos['cpf']['valor'], 'CPF em claro (29/11); só o salário fica escondido');
     }
 
     public function test_admin_ve_o_salario_formatado_em_reais_so_no_card(): void
@@ -637,7 +635,7 @@ class FormularioAgenteTest extends TestCase
         $campos = $this->campos($resposta);
         $this->assertSame('R$ 4.567,89', $campos['salario']['valor']);
         $this->assertTrue($campos['salario']['informado']);
-        $this->assertSame('111.***.**3-44', $campos['cpf']['valor'], 'CPF continua mascarado até para o admin');
+        $this->assertSame('111.222.333-44', $campos['cpf']['valor'], 'CPF em claro (29/11)');
         $this->assertSame('[redigido]', $resposta->json('argumentos.salario'), 'fora do card, mascarado');
 
         // "4.567,89" digitado no card não some calado: volta como erro do campo, e o formulário mantém o formato.
@@ -696,15 +694,14 @@ class FormularioAgenteTest extends TestCase
         $this->assertContains('Funcionário cadastrado. Ficou sem cargo e data de demissão.', $enviadas);
     }
 
-    public function test_resultado_da_escrita_volta_ao_front_mascarado(): void
+    public function test_resultado_da_escrita_volta_ao_front_com_o_cpf_e_sem_o_salario(): void
     {
         $this->logarComo('admin', 1);
 
         $resposta = $this->confirmar($this->propor(self::FUNCIONARIO, 'criar_funcionario'))->assertOk();
 
-        $this->assertSame('111.***.**3-44', $resposta->json('resultado.cpf'));
+        $this->assertSame('111.222.333-44', $resposta->json('resultado.cpf'));
         $this->assertSame('[redigido]', $resposta->json('resultado.salario'));
-        $this->assertStringNotContainsString('111.222', $resposta->getContent());
         $this->assertStringNotContainsString('4567', $resposta->getContent());
     }
 

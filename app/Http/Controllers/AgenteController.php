@@ -90,7 +90,7 @@ class AgenteController extends Controller
             'segurar' => $this->aiAgentService->exigeSegurar($tool, $argumentos),
             'segurar_quando' => $this->aiAgentService->condicaoSegurar($tool),
             'passo_unico' => $this->aiAgentService->confirmaEmUmPasso($tool),
-            'argumentos' => AuditoriaService::mascararCamposSensiveis($argumentos),
+            'argumentos' => AuditoriaService::mascararParaTela($argumentos),
             'formulario' => $this->aiAgentService->formulario($tool, $argumentos, [], ConfirmacoesPendentes::loteIds($aberta)),
             'prazo_s' => null,
             'criado_em' => \Illuminate\Support\Carbon::createFromTimestamp((int) ($aberta['criado_em'] ?? 0))->toIso8601String(),
@@ -330,7 +330,7 @@ class AgenteController extends Controller
             $this->conversa->vincularProposta($request->session(), $resposta['proposta']);
             // 25/11: quanto tempo a proposta vale (s); o front só cria o contador se vier número (contrato para o React também).
             $resposta['prazo_s'] = ConfirmacoesPendentes::prazoS('agente');
-            $resposta['argumentos'] = AuditoriaService::mascararCamposSensiveis($resposta['argumentos']);
+            $resposta['argumentos'] = AuditoriaService::mascararParaTela($resposta['argumentos']);
             unset($resposta['propostos'], $resposta['tempo_ia_ms'], $resposta['lote_ids']);
         }
 
@@ -1003,7 +1003,7 @@ class AgenteController extends Controller
             $resposta['prazo_s'] = ConfirmacoesPendentes::prazoS('formulario');
             $this->guardarFotografia($resposta['proposta'], $resposta['tool'], $resposta['argumentos']);
             $resposta['criado_em'] = now()->toIso8601String();
-            $resposta['argumentos'] = AuditoriaService::mascararCamposSensiveis($resposta['argumentos']);
+            $resposta['argumentos'] = AuditoriaService::mascararParaTela($resposta['argumentos']);
             unset($resposta['propostos']);
         }
 

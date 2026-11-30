@@ -171,7 +171,7 @@ trait ConstrutoresDeTool
         if ($localizar !== null) {
             $propriedades = [
                 'id' => ['type' => 'integer', 'description' => 'Número (id) do registro, se o usuário informou.'],
-                'busca' => ['type' => 'string', 'description' => Str::ucfirst($buscaPor).', quando o número não foi informado.'],
+                'busca' => ['type' => 'string', 'description' => Str::ucfirst($buscaPor).', quando o número não foi informado. Mande TODAS as palavras que o usuário usou para apontar o registro, juntas (ex.: "retorno Simba" para "o retorno do Simba"); nunca deixe de fora o serviço, o tutor ou o profissional que ele citou, porque cada palavra restringe a busca.'],
                 ...\App\Services\AiAgentService::PROPRIEDADE_POSICAO, // P-C1
                 ...$propriedades,
             ];

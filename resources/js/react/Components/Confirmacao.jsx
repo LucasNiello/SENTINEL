@@ -282,7 +282,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         avisoErro.current?.focus({ preventScroll: true });
     }, [erroSeq, formulario.erro]);
     // 27/11: o card terminou (confirmado, cancelado ou recusado): avisa a tela de origem para voltar à linha de onde saiu (usarCartao escuta).
-    useEffect(() => { if (encerrado) window.dispatchEvent(new Event('sentinel:cartao-encerrado')); }, [encerrado]);
+    useEffect(() => { if (encerrado) window.dispatchEvent(new CustomEvent('sentinel:cartao-encerrado', { detail: { tool: proposta.tool ?? null, id: proposta.argumentos?.id ?? null, tutor_id: proposta.argumentos?.tutor_id ?? null } })); }, [encerrado]);
     // Card finalizado: vira uma tira pequena (1 linha, no máximo meia largura), para o chat não ficar com um buraco.
     if (encerrado && fechamento) {
         const marca = { sucesso: '✓', erro: '!', neutro: '–' }[fechamento.tipo];

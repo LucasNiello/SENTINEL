@@ -44,7 +44,7 @@ class FormularioTool
 
         foreach (self::campos($regras) as $nome => $partes) {
             $valor = $valores[$nome] ?? null;
-            $sensivel = in_array($nome, AuditoriaService::camposSensiveis(), true);
+            $sensivel = in_array($nome, AuditoriaService::camposSensiveis(), true) && ! in_array($nome, AuditoriaService::VISIVEIS_NA_TELA, true);
             $mascara = match (true) {
                 ! $sensivel => null,
                 // Dinheiro que este usuário pode conferir: em reais, só nesta resposta ao front.

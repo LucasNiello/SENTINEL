@@ -59,13 +59,13 @@ class ChatReactConfirmacaoTest extends TestCase
         $this->assertDatabaseCount('clientes', 0);
     }
 
-    public function test_formulario_editado_exige_novo_token_e_preserva_documento_mascarado(): void
+    public function test_formulario_editado_exige_novo_token_e_preserva_o_documento(): void
     {
         $cliente = Cliente::create(['nome' => 'Original', 'documento' => '123.456.789-01', 'tenant_id' => 1]);
         $formulario = $this->postJson('/agente/formulario', ['tool' => 'atualizar_cliente', 'id' => $cliente->id])
             ->assertOk()->assertJsonPath('tipo', 'confirmacao_pendente');
         $proposta = $formulario->json('proposta');
-        $this->assertStringNotContainsString('123.456.789-01', $formulario->getContent());
+        $this->assertStringContainsString('123.456.789-01', $formulario->getContent()); // 29/11: documento em claro para a equipe
         $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['nome' => '', 'email' => 'invalido']])
             ->assertStatus(422)->assertJsonMissingPath('token');
         $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['nome' => 'Primeira revisão', 'email' => 'qa@example.test']])

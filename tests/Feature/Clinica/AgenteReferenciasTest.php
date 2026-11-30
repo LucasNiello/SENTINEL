@@ -172,6 +172,19 @@ class AgenteReferenciasTest extends TestCase
         $this->assertSame('2026-12-23 15:00', $this->inicioProposto(['id' => $meu->id, 'somar_dias' => 9999, 'inicio' => '2026-12-23 15:00']));
     }
 
+    public function test_primeiro_horario_livre_e_escolhido_pelo_servidor_e_a_hora_dita_vale_mais(): void
+    {
+        $meu = $this->marcar($this->thor, '2026-12-22 14:00', '2026-12-22 15:00');
+
+        // 29/11: "adianta pro primeiro horário disponível de amanhã": a IA manda o dia e o booleano; o horário é do servidor.
+        $livre = $this->inicioProposto(['id' => $meu->id, 'somar_dias' => 1, 'primeiro_horario_livre' => true, 'inicio' => '2026-12-23 14:00']);
+        $this->assertStringStartsWith('2026-12-23 ', (string) $livre);
+        $this->assertLessThan('2026-12-23 14:00', $livre, 'o primeiro livre do dia, não o horário que o agendamento já tinha');
+
+        // Hora dita pelo usuário vence o "primeiro livre".
+        $this->assertSame('2026-12-23 10:30', $this->inicioProposto(['id' => $meu->id, 'dia' => '2026-12-23', 'hora' => '10:30', 'primeiro_horario_livre' => true]));
+    }
+
     public function test_inicio_completo_sem_dia_relativo_continua_valendo_como_antes(): void
     {
         $meu = $this->marcar($this->thor, '2026-12-22 08:00', '2026-12-22 09:00');

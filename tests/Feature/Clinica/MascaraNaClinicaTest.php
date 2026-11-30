@@ -54,7 +54,7 @@ class MascaraNaClinicaTest extends TestCase
         $this->assertStringNotContainsString('456', $bruto);
     }
 
-    public function test_a_lista_do_agente_sai_mascarada_e_o_banco_guarda_o_valor_inteiro(): void
+    public function test_a_lista_do_agente_mostra_telefone_e_cpf_inteiros_para_a_equipe(): void
     {
         $tutor = $this->tutorComDados();
         $this->logarComo('recepcao', self::T);
@@ -62,14 +62,13 @@ class MascaraNaClinicaTest extends TestCase
         $resposta = $this->postJson('/agente/consultar', ['tool' => 'consultar_tutores', 'filtros' => []])->assertOk();
 
         $linha = collect($resposta->json('resultado'))->firstWhere('id', $tutor->id);
-        $this->assertSame(self::FONE_MASCARADO, $linha['telefone']);
-        $this->assertSame(self::CPF_MASCARADO, $linha['documento']);
-        $this->assertStringNotContainsString('98765', $resposta->getContent());
+        $this->assertSame(self::FONE, $linha['telefone'], '29/11: a equipe precisa do número para ligar');
+        $this->assertSame(self::CPF, $linha['documento']);
         $this->assertSame(self::FONE, $tutor->telefone, 'o banco guarda o telefone completo');
         $this->assertSame(self::CPF, $tutor->documento);
     }
 
-    public function test_o_card_de_alterar_tutor_mostra_so_a_mascara(): void
+    public function test_o_card_de_alterar_tutor_mostra_telefone_e_documento_em_claro(): void
     {
         $tutor = $this->tutorComDados();
         $this->logarComo('recepcao', self::T);
@@ -77,12 +76,11 @@ class MascaraNaClinicaTest extends TestCase
         $resposta = $this->postJson('/agente/formulario', ['tool' => 'atualizar_tutor', 'id' => $tutor->id])->assertOk();
 
         $campos = collect($resposta->json('formulario.campos') ?? $resposta->json('campos') ?? [])->keyBy('nome');
-        $this->assertSame(self::FONE_MASCARADO, $campos['telefone']['valor']);
-        $this->assertSame(self::CPF_MASCARADO, $campos['documento']['valor']);
-        $this->assertStringNotContainsString('98765', $resposta->getContent());
+        $this->assertSame(self::FONE, $campos['telefone']['valor']);
+        $this->assertSame(self::CPF, $campos['documento']['valor']);
     }
 
-    public function test_o_card_de_agendar_mostra_o_telefone_do_tutor_mascarado(): void
+    public function test_o_card_de_agendar_mostra_o_telefone_do_tutor(): void
     {
         $tutor = $this->tutorComDados();
         $pet = $this->pet($tutor);
@@ -90,8 +88,7 @@ class MascaraNaClinicaTest extends TestCase
 
         $resposta = $this->postJson('/agente/formulario', ['tool' => 'atualizar_pet', 'id' => $pet->id])->assertOk();
 
-        $this->assertStringContainsString(self::FONE_MASCARADO, $resposta->getContent());
-        $this->assertStringNotContainsString('98765', $resposta->getContent());
+        $this->assertStringContainsString(self::FONE, $resposta->getContent());
     }
 
     public function test_a_ficha_do_tutor_mostra_o_telefone_completo(): void
@@ -167,12 +164,8 @@ class MascaraNaClinicaTest extends TestCase
         $resposta = $this->comando('criar_tutor', ['nome' => 'Carlos Lima', 'telefone' => self::FONE, 'documento' => self::CPF_VALIDO])
             ->assertOk()->assertJsonPath('tipo', 'confirmacao_pendente');
 
-        // A proposta vai ao front mascarada: nem o telefone nem o CPF completos saem do servidor.
-        $resposta->assertJsonPath('argumentos.telefone', self::FONE_MASCARADO)->assertJsonPath('argumentos.documento', '529.***.**7-25');
-        // Só os argumentos: o UUID da proposta é aleatório e pode conter qualquer sequência de dígitos.
-        $argumentos = json_encode($resposta->json('argumentos'));
-        $this->assertStringNotContainsString('98765', $argumentos);
-        $this->assertStringNotContainsString('982', $argumentos);
+        // 29/11: a proposta vai ao front em claro (só a equipe vê); a auditoria é que guarda a máscara.
+        $resposta->assertJsonPath('argumentos.telefone', self::FONE)->assertJsonPath('argumentos.documento', self::CPF_VALIDO);
 
         return (string) $resposta->json('proposta');
     }
@@ -198,7 +191,7 @@ class MascaraNaClinicaTest extends TestCase
         $proposta = $this->aIaPropoeCadastrar();
         $token = (string) $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => []])->assertOk()->json('token');
 
-        $this->postJson('/agente/confirmar', ['token' => $token, 'valores' => ['telefone' => '(11) 90000-0000', 'documento' => self::CPF_MASCARADO]])->assertOk();
+        $this->postJson('/agente/confirmar', ['token' => $token, 'valores' => ['telefone' => '(11) 90000-0000', 'documento' => '111.444.777-35']])->assertOk();
 
         $this->assertSame(self::FONE, $this->tutorCriado()->telefone, 'vale o da sessão, não o do navegador');
         $this->assertSame(self::CPF_VALIDO, $this->tutorCriado()->documento);
@@ -213,7 +206,7 @@ class MascaraNaClinicaTest extends TestCase
         $token = (string) $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => []])->assertOk()->json('token');
         $this->postJson('/agente/editar', ['token' => $token])->assertOk()->assertJsonPath('proposta', $proposta);
 
-        foreach ([['telefone' => '', 'documento' => ''], ['telefone' => self::FONE_MASCARADO, 'documento' => '529.***.**7-25']] as $i => $sensiveis) {
+        foreach ([['telefone' => self::FONE, 'documento' => self::CPF_VALIDO], ['telefone' => self::FONE, 'documento' => self::CPF_VALIDO]] as $i => $sensiveis) {
             $token = (string) $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['nome' => 'Carlos Lima'.($i ? '' : ''), ...$sensiveis]])
                 ->assertOk()->json('token');
             if ($i === 0) {
