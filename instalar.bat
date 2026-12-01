@@ -482,7 +482,9 @@ function Ensure-MySql {
     $database=Db 'database'; if (!$database.ok) { throw "CREATE DATABASE/conexao recusada (codigo $($database.code)). Conceda acesso ao banco configurado." }
     Ok ('Banco '+$cfg.DB_DATABASE)
 }
-function Http-Ok($url) { try { return (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3).StatusCode -eq 200 } catch { return $false } }
+function Http-Ok($url,[int]$timeout=3) { try { $script:httpErro=''; $status=(Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec $timeout).StatusCode; if ($status -ne 200) { $script:httpErro="HTTP $status" }; return $status -eq 200 } catch { $script:httpErro=$_.Exception.Message; return $false } }
+# O 1o GET depois do optimize:clear compila views e abre a sessao: pode passar de 3 s no servidor de uma thread so. Tenta por ate 60 s.
+function Wait-Http($url) { $limite=(Get-Date).AddSeconds(60); while ($true) { if (Http-Ok $url 15) { return $true }; if ((Get-Date) -ge $limite) { return $false }; Start-Sleep -Seconds 1 } }
 function Own-Server([int]$port) {
     foreach ($listener in @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {
         $process=Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
@@ -664,7 +666,7 @@ try {
             if ((Run 'schtasks.exe' @('/Create','/SC','ONLOGON','/TN',$tarefa,'/TR',$acao,'/F') -AllowFailure).Code -eq 0) { $criada=$true; Ok "Tarefa $tarefa criada" }
             else { Aviso 'O Windows recusou criar a tarefa (detalhes no log).' }
         }
-        if (!$criada) { Aviso "Para criar a tarefa do RF11 depois, no Prompt de Comando (cmd): $manual" }
+        if (!$criada) { Aviso "Para criar a tarefa do RF11 depois, no Prompt de Comando (cmd) aberto como administrador: $manual" }
     }
     Step 'Iniciando SENTINEL'
     if (!(Own-Server $port)) {
@@ -679,12 +681,12 @@ try {
     }
     $deadline=(Get-Date).AddSeconds(30)
     while (!(Http-Ok "$url/up")) { if ((Get-Date) -ge $deadline) { throw 'HTTP /up nao retornou 200 em 30 segundos. Confira a janela Laravel e storage/logs/laravel.log.' }; Start-Sleep -Milliseconds 500 }
-    foreach ($path in @('/','/login','/agente')) { if (!(Http-Ok ($url+$path))) { throw "HTTP $path falhou. Consulte o log Laravel." }; Ok "GET $path" }
+    foreach ($path in @('/','/login','/agente')) { if (!(Wait-Http ($url+$path))) { throw "HTTP $path falhou apos 60 s ($httpErro). Consulte storage/logs/laravel.log e a janela do servidor." }; Ok "GET $path" }
     # O JS do login (farol e meteoros) e o do app React precisam ser servidos de verdade, nao so existir em disco.
     $built=Get-Content -LiteralPath (Join-Path $root 'public\build\manifest.json') -Raw | ConvertFrom-Json
     foreach ($entry in @('resources/js/login.js','resources/js/react/app.jsx')) {
         $file=$built.PSObject.Properties[$entry].Value.file
-        if (!(Http-Ok "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry). Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
+        if (!(Wait-Http "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry): $httpErro. Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
     }
     Ok 'Health check /up: HTTP 200'; Write-Host "`nServidor: $url"
     if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host 'Abrindo navegador...'; Start-Process $url }; Ok 'SENTINEL pronto'; $exitCode=0
