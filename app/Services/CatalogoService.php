@@ -77,7 +77,19 @@ class CatalogoService
             ->when($id, fn ($query) => $query->whereKey($id))
             ->when($setor, fn ($query) => $query->where('setor', $setor))
             ->when($categoria, fn ($query) => $query->where('categoria', $categoria))
-            ->when($nome, fn ($query) => $this->nomeContem($query, $nome, 'nome_comercial'))
+            // 01/12: a busca "nome" também acha pelo código (tela de venda).
+            // Palavras soltas, sem acento/maiúscula/hífen ("anti inflamatorio" acha "Anti-inflamatório"); ou o código.
+            ->when($nome, fn ($query) => $query->where(function ($w) use ($nome) {
+                $w->where(function ($p) use ($nome) {
+                    foreach (explode(' ', CatalogoItem::normalizarBusca($nome)) as $palavra) {
+                        if ($palavra !== '') {
+                            $p->whereRaw("busca like ? escape '!'", ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $palavra).'%']);
+                        }
+                    }
+                });
+                $termo = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($nome));
+                $w->orWhereRaw("codigo like ? escape '!'", ["{$termo}%"]);
+            }))
             ->orderBy('nome_comercial')
             ->get();
     }

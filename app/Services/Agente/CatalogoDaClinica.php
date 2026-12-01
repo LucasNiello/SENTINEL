@@ -269,7 +269,7 @@ trait CatalogoDaClinica
                         $negativo = $i->controla_estoque && $i->estoque < 0;
 
                         return [
-                            ...$i->only(['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em']),
+                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em']),
                             'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : null,
                             ...($negativo ? ['destaque' => 'aviso'] : []),
                         ];
@@ -1000,14 +1000,14 @@ trait CatalogoDaClinica
                 // 29/11: os ajustes (preço editado, descontos) só vêm do card; o PIN conferido (autoriza) é o do /agente/confirmar.
                 executar: fn (array $d, int $tenantId, User $ator) => $vendas->registrar($this->itensDaVenda($d['itens']), $ator->id, $d['tutor_id'] ?? null,
                     $d['forma_pagamento'] ?? null, $tenantId, $d['pet_id'] ?? null, $d['agendamento_id'] ?? null,
-                    $d['ajustes'] ?? [], $this->geralDaVenda($d), $this->autorizadoPor()),
+                    $d['ajustes'] ?? [], $this->geralDaVenda($d), $this->autorizadoPor(), false, $d['documento'] ?? null),
                 exigePin: fn (array $v, int $tenantId) => $vendas->exigePinNaVenda($this->itensDaVenda($v['itens'] ?? []),
                     is_array($v['ajustes'] ?? null) ? $v['ajustes'] : [], $this->geralDaVenda($v), $tenantId),
                 mensagemErro: 'Não consegui registrar a venda. Nada foi gravado.',
                 titulo: 'Registrar a venda',
                 sucesso: 'Venda registrada',
                 conferir: fn (array $a) => $this->recusaDe(fn () => $this->previaDaVenda($vendas, $a, (int) $a['tenant_id']), 'a venda', 'itens'),
-                campos: ['forma_pagamento', 'tutor_id', 'pet_id', 'ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
+                campos: ['forma_pagamento', 'tutor_id', 'pet_id', 'documento', 'ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
                 resumir: function (array $v, int $tenantId) use ($vendas): array {
                     $erroPrevia = null;
                     try {
@@ -1901,7 +1901,7 @@ trait CatalogoDaClinica
         return $vendas->previa($this->itensDaVenda($a['itens'] ?? []), $this->contexto->usuario()->id,
             $this->idInformado($a['tutor_id'] ?? null, 'o tutor'), $tenantId, $this->idInformado($a['pet_id'] ?? null, 'o pet'),
             $this->idInformado($a['agendamento_id'] ?? null, 'o atendimento'),
-            is_array($a['ajustes'] ?? null) ? $a['ajustes'] : [], $this->geralDaVenda($a));
+            is_array($a['ajustes'] ?? null) ? $a['ajustes'] : [], $this->geralDaVenda($a), is_scalar($a['documento'] ?? null) ? (string) $a['documento'] : null);
     }
 
     /** Desconto geral da venda como veio do card (tipo, valor digitado, motivo); null se não há. */

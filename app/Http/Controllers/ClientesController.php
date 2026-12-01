@@ -70,11 +70,15 @@ class ClientesController extends Controller
 
         $consulta = Tutor::query()->where('tenant_id', $tenantId)->orderBy('nome')->orderBy('id')->limit(self::LIMITE);
         if ($busca !== '') {
+            $digitos = preg_replace('/\D/', '', $busca);
             $consulta->where(fn ($w) => $w->whereRaw("nome like ? escape '!'", [$termo])
+                // 01/12: CPF/CNPJ (só dígitos, 3 ou mais) e telefone também acham o cliente (tela de venda).
+                ->when(strlen($digitos) >= 3, fn ($d) => $d->orWhereRaw("replace(replace(replace(documento, '.', ''), '-', ''), '/', '') like ?", ['%'.$digitos.'%'])
+                    ->orWhereRaw("replace(replace(replace(replace(telefone, '(', ''), ')', ''), '-', ''), ' ', '') like ?", ['%'.$digitos.'%']))
                 ->orWhereHas('pets', fn ($p) => $p->where('tenant_id', $tenantId)->where(fn ($q) => $q->whereRaw("nome like ? escape '!'", [$termo])
                     ->orWhereRaw("microchip like ? escape '!'", [$termo]))));
         }
-        $tutores = $consulta->get(['id', 'nome', 'telefone']);
+        $tutores = $consulta->get(['id', 'nome', 'telefone', 'documento']);
         $pets = Pet::query()->where('tenant_id', $tenantId)->whereIn('tutor_id', $tutores->pluck('id'))->orderBy('nome')
             ->get(['id', 'tutor_id', 'nome', 'especie', 'inativado_em'])->groupBy('tutor_id');
 
@@ -84,6 +88,7 @@ class ClientesController extends Controller
             'id' => $t->id,
             'nome' => $t->nome,
             'telefone' => $t->telefone,
+            'documento' => $t->documento,
             'pets' => ($pets[$t->id] ?? collect())->map(fn (Pet $p) => [
                 'id' => $p->id, 'nome' => $p->nome, 'especie' => $p->especie, 'arquivado' => $p->inativado_em !== null,
                 // Quando se busca por pet, a lista mostra qual deles bateu.

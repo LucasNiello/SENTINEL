@@ -6,7 +6,6 @@ import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao from '../Components/usarCartao';
-import NovaVenda from '../Components/NovaVenda';
 
 // Cobranças e Vendas: a mesma tela com colunas e ações diferentes (o servidor manda as duas coisas).
 const SELOS = { aberta: ['Aberta', ''], 'a receber': ['A receber', 'status--expirado'], paga: ['Paga', 'status--sucesso'], cancelada: ['Cancelada', 'status--erro'] };
@@ -15,7 +14,6 @@ const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'l
 const vazio = (v) => v === '' || v === null || v === undefined;
 
 export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes, podeNovaVenda = false }) {
-    const [novaVendaAberta, setNovaVendaAberta] = useState(false);
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     // 29/11: depois de receber com o menor preço aplicado, o aviso diz o que mudou e a linha da cobrança fica destacada (a mesma
@@ -34,11 +32,8 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
             <p className="eyebrow">Financeiro</p>
             <h1>{titulo}</h1>
             <p className="intro">{intro}</p>
-            {podeNovaVenda && <div className="painel__acoes"><Botao variante="primario" aria-expanded={novaVendaAberta} disabled={ocupado}
-                onClick={() => { setNovaVendaAberta((v) => !v); setCartao(null); }}>{novaVendaAberta ? 'Fechar nova venda' : 'Nova venda'}</Botao></div>}
+            {podeNovaVenda && <div className="painel__acoes"><a className="botao botao-principal" href="/vendas/nova">Nova venda</a></div>}
         </header>
-
-        {podeNovaVenda && novaVendaAberta && <NovaVenda ocupado={ocupado} aoRevisar={(itens) => abrir('registrar_venda', { itens })} />}
 
         <form className="painel" method="GET" action={rota} aria-label="Filtros">
             <div className="campo">

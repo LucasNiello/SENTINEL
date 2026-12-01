@@ -27,7 +27,19 @@
         .acoes input[type=text] { width: 100%; max-width: 320px; padding: 8px; font: inherit; }
         button, .botao { font: inherit; padding: 8px 16px; border: 1px solid var(--destaque); background: var(--destaque); color: #fff; border-radius: 6px; cursor: pointer; text-decoration: none; display: inline-block; margin: 6px 6px 0 0; }
         button.secundario { background: transparent; color: var(--destaque); }
+        .voltar { margin: 0 0 16px; }
+        .voltar a { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 16px; border: 1px solid var(--destaque); border-radius: 8px; color: var(--destaque); text-decoration: none; font-size: 15px; }
+        .voltar a:hover, .voltar a:focus-visible { background: var(--destaque); color: #fff; }
         .erro { color: #b00020; }
+        .ok { color: #0a6b2d; font-weight: 600; margin: 0 0 12px; }
+        .suave { color: var(--suave); font-size: .9rem; }
+        .barra { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+        .barra button, .barra .botao { margin: 0; }
+        .documento { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--linha); }
+        details { margin-top: 8px; }
+        .candidato { padding: 12px; border: 2px solid var(--destaque); border-radius: 8px; margin-bottom: 12px; }
+        .candidato dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0; }
+        .candidato dt { color: var(--suave); } .candidato dd { margin: 0; font-weight: 600; }
         @media print {
             :root { --fundo: #fff; --texto: #000; --suave: #333; --linha: #999; }
             .nao-imprimir { display: none !important; }
@@ -38,6 +50,10 @@
 </head>
 <body>
 <main>
+    <nav class="voltar nao-imprimir" aria-label="Navegação">
+        <a href="{{ $tipo === 'cobranca' ? '/cobrancas' : '/vendas' }}"><span aria-hidden="true">←</span> Voltar para {{ $tipo === 'cobranca' ? 'cobranças' : 'vendas' }}</a>
+    </nav>
+
     <header class="empresa">
         <h2>{{ $empresa['nome_fantasia'] }}</h2>
         @if ($empresa['razao_social'] !== '') <p>{{ $empresa['razao_social'] }}</p> @endif
@@ -78,18 +94,10 @@
     </div>
 
     <section class="acoes nao-imprimir" aria-label="Opções do recibo">
-        <button type="button" onclick="window.print()">Imprimir</button>
-        <a class="botao secundario" href="{{ $tipo === 'cobranca' ? '/cobrancas' : '/vendas' }}">Voltar</a>
-        <form method="post" action="{{ $acao_documento }}">
-            @csrf
-            <p><strong>Documento do cliente no recibo</strong> (só se o cliente pedir)</p>
-            @if ($errors->has('documento')) <p class="erro" role="alert">{{ $errors->first('documento') }}</p> @endif
-            @if ($documento_cadastro_valido) <button type="submit" name="documento_de" value="cadastro" class="secundario">Usar o do cadastro</button> @endif
-            <label for="documento">Digitar outro CPF ou CNPJ</label>
-            <input type="text" id="documento" name="documento" inputmode="numeric" maxlength="18" autocomplete="off" value="{{ old('documento') }}">
-            <div><button type="submit" name="documento_de" value="digitado">Incluir no recibo</button>
-            @if ($documento) <button type="submit" name="documento_de" value="remover" class="secundario">Tirar do recibo</button> @endif</div>
-        </form>
+        <div class="barra">
+            <button type="button" onclick="window.print()">Imprimir</button>
+            @if ($tipo === 'venda') <a class="botao secundario" href="/vendas/nova">Nova venda</a> @endif
+        </div>
     </section>
 </main>
 </body>

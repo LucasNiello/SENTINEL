@@ -31,6 +31,8 @@ class RegistrarVendaRequest extends FormRequest
             'desconto_tipo' => 'nullable|in:reais,percentual',
             'desconto_valor' => 'nullable|string|max:15',
             'desconto_motivo' => 'nullable|string|max:200',
+            // 01/12: CPF/CNPJ da nota, digitado na tela de venda. Com cliente cadastrado sem documento, também é salvo no cadastro dele.
+            'documento' => 'nullable|string|max:20',
             'tutor_id' => 'nullable|integer|exists:tutores,id',
             'pet_id' => 'nullable|integer|exists:pets,id',
             'agendamento_id' => 'nullable|integer|exists:agendamentos,id',

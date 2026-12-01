@@ -7,6 +7,7 @@ import ListaDePets, { coletarPets, petsIniciais } from './ui/ListaDePets';
 import ItensEstorno, { coletarLinhas, quantidadesIniciais } from './ItensEstorno';
 import ItensCobranca, { edicaoInicial } from './ItensCobranca';
 import AjustesDaVenda, { ajustesIniciais } from './AjustesDaVenda';
+import ModalPin from './ModalPin';
 import Aviso from './ui/Aviso';
 import Botao from './ui/Botao';
 import ResumoErros from './ui/ResumoErros';
@@ -26,7 +27,7 @@ const haQuanto = (iso) => {
 };
 const SOLTOU_CEDO = 'Você soltou antes da hora, então não fiz nada. Se quiser, é só segurar de novo.';
 
-export default function Confirmacao({ proposta, adicionar, adicionarTabela, trava, ocupado, definirOcupado, abrirFormulario }) {
+export default function Confirmacao({ proposta, adicionar, adicionarTabela, trava, ocupado, definirOcupado, abrirFormulario, aoConcluir }) {
     const [dados, setDados] = useState(proposta);
     const [token, setToken] = useState(null);
     const [valores, setValores] = useState(() => valoresIniciais(proposta.formulario?.campos ?? []));
@@ -38,6 +39,8 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     const [pinExigido, setPinExigido] = useState(false); // 29/11: a edição da cobrança pede o PIN quando muda preço ou desconto geral
     // 29/11: PIN recusado não encerra a proposta: o erro fica junto ao campo; no bloqueio (429), o tempo restante trava o Confirmar.
     const [erroPin, setErroPin] = useState('');
+    // 01/12: o PIN não é campo fixo do card: abre numa janela no meio da tela quando se confirma algo que o exige.
+    const [pedindoPin, setPedindoPin] = useState(false);
     const [erroPinSeq, setErroPinSeq] = useState(0);
     const [esperaAte, setEsperaAte] = useState(0);
     const [agora, setAgora] = useState(() => Date.now());
@@ -74,6 +77,9 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     // Sem a resposta, o padrão seguro é segurar (igual ao Blade).
     // 26/11: ações da agenda confirmam em UM passo (dados.passo_unico): sem Revisar nem token; o Confirmar manda {proposta, valores}.
     const passoUnico = dados.passo_unico === true;
+    const pedeAutorizacao = !!(dados.formulario?.reautenticar || pinExigido);
+    const ehPin = pedeAutorizacao && (dados.formulario?.tipo_autorizacao || 'estorno') === 'estorno';
+    useEffect(() => { if (!ehPin) setPedindoPin(false); }, [ehPin]);
     const condicao = dados.segurar_quando;
     const precisaSegurar = passoUnico
         ? (condicao?.campo ? String(valores[condicao.campo] ?? '') === String(condicao.valor) : dados.segurar === true)
@@ -98,7 +104,9 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             setErroSeq((n) => n + 1);
             return false;
         }
-        if (['revisar', 'confirmar'].includes(acao) && (dados.formulario?.reautenticar || pinExigido)
+        // PIN: só é pedido ao confirmar (a janela abre e o próprio botão dela volta aqui); o Revisar não leva credencial.
+        if (acao === 'confirmar' && ehPin && !pedindoPin) { setPedindoPin(true); return false; }
+        if (['revisar', 'confirmar'].includes(acao) && pedeAutorizacao && !(ehPin && acao === 'revisar')
             && !autorizacao.current?.validar()) return false;
         const controller = new AbortController();
         trava.current = controller;
@@ -113,7 +121,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         if (acao === 'revisar' && dados.formulario?.itens_estorno) {
             corpo.valores.linhas = coletarLinhas(dados.formulario.itens_estorno, quantidades);
         }
-        if (acao === 'confirmar' && (dados.formulario?.reautenticar || pinExigido)) Object.assign(corpo, autorizacao.current.consumir());
+        if (acao === 'confirmar' && pedeAutorizacao) Object.assign(corpo, autorizacao.current.consumir());
         if (['editar', 'cancelar'].includes(acao)) autorizacao.current?.limpar();
         if (acao === 'editar') {
             tokenEdicao.current = corpo.token;
@@ -124,6 +132,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         if (acao === 'confirmar' && !passoUnico) setToken(null);
         const timeout = setTimeout(() => controller.abort(), 35000);
         let propostaEncerrada = false;
+        let pinRecusado = false;
         try {
             const pedido = fetch(`/agente/${acao}`, {
                 method: 'POST', credentials: 'same-origin', signal: controller.signal,
@@ -162,6 +171,8 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                     if (resultado.erros?.senha_admin) {
                         // O servidor diz qual campo travou a ação: o PIN. O erro aparece junto ao campo (não no topo); o campo foi limpo e leva o foco.
                         setPinExigido(true);
+                        pinRecusado = true;
+                        setPedindoPin(true);
                         autorizacao.current?.limpar();
                         setErroPin(resultado.erros.senha_admin);
                         setErroPinSeq((n) => n + 1);
@@ -224,6 +235,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                 setToken(null);
                 setEtapa(resultado.mensagem);
                 if (!silencioso) adicionar(resultado.mensagem, 'msg--agente');
+                if (acao === 'confirmar') aoConcluir?.(resultado);
                 // O registro como ficou (agenda, pelo chat): aparece como a tabela da consulta inicial.
                 if (!silencioso && acao === 'confirmar' && resultado.registro && adicionarTabela) adicionarTabela(resultado.registro);
             }
@@ -243,7 +255,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             delete corpo.senha_admin;
             clearTimeout(timeout);
             trava.current = null;
-            if (montado.current) { setProcessando(false); definirOcupado(false); }
+            if (montado.current) { setProcessando(false); definirOcupado(false); if (!pinRecusado) setPedindoPin(false); }
         }
     }
 
@@ -327,10 +339,16 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             {formulario.ficha && <CalendarioAgendamento ficha={formulario.ficha} valores={valores} bloqueado={ocupado || !!token || edicaoPendente || encerrado}
                 selecionar={(selecao) => passoUnico ? alterarSelecao(selecao) : executar('revisar', selecao)} recarregar={erroSeq} erros={campos.filter((c) => ['inicio', 'profissional_id'].includes(c.nome)).map((c) => c.erro)} />}
         </form>
-        {(formulario.reautenticar || pinExigido) && !encerrado && <Reautenticacao key={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : 'admin')}
-            ref={autorizacao} tipo={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : undefined)} bloqueado={ocupado || edicaoPendente}
-            erro={restantePin > 0 ? `${erroPin.replace(/ Aguarde.*$/, '')} Aguarde ${restantePin} s para tentar de novo.`.trim() : erroPin}
-            erroSeq={erroPinSeq} aoDigitar={() => { if (restantePin === 0) setErroPin(''); }} />}
+{(() => {
+            const reaut = <Reautenticacao key={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : 'admin')}
+                ref={autorizacao} tipo={formulario.tipo_autorizacao || (pinExigido ? 'estorno' : undefined)} bloqueado={ocupado || edicaoPendente}
+                erro={restantePin > 0 ? `${erroPin.replace(/ Aguarde.*$/, '')} Aguarde ${restantePin} s para tentar de novo.`.trim() : erroPin}
+                erroSeq={erroPinSeq} aoDigitar={() => { if (restantePin === 0) setErroPin(''); }} />;
+            if (!pedeAutorizacao || encerrado) return null;
+            if (!ehPin) return reaut; // CRMV e senha de administrador seguem no card
+            return pedindoPin ? <ModalPin ocupado={ocupado} restante={restantePin} aoAutorizar={() => executar('confirmar')}
+                aoVoltar={() => { autorizacao.current?.limpar(); setErroPin(''); setPedindoPin(false); }}>{reaut}</ModalPin> : null;
+        })()}
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!passoUnico && !token && !edicaoPendente && !loteComErro && <Botao variante="primario" className="btn-revisar" disabled={ocupado} onClick={() => executar('revisar')}>Revisar</Botao>}

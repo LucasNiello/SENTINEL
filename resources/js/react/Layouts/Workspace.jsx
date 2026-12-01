@@ -8,8 +8,10 @@ const MOBILE = '(max-width: 1023px)';
 // Espelha resources/views/layouts/app.blade.php e o comportamento de resources/js/workspace.js
 // (menu móvel com foco preso, Esc e backdrop; tamanho do texto em 3 níveis guardado no navegador).
 // Os links do menu são <a> comuns: as demais telas ainda são Blade e precisam de carga completa da página.
-export default function Workspace({ titulo = 'Sentinel', children }) {
+export default function Workspace({ titulo = 'Sentinel', cheia = false, children }) {
     const { usuario, menu, appNome } = usePage().props;
+    // Tela cheia (ex.: caixa de vendas): sem menu lateral nem rodapé, para dar espaço ao trabalho.
+    useEffect(() => { document.body.classList.toggle('tela-cheia', cheia); return () => document.body.classList.remove('tela-cheia'); }, [cheia]);
     const temUsuario = !!usuario;
 
     const sidebar = useRef(null);

@@ -586,3 +586,110 @@ body:has(.agent-workspace) #historico:focus-visible {outline-offset:-3px}
 /* Texto A+/A++: o zoom do html multiplica as unidades de viewport; compensa a altura da coluna para o compositor não sair da janela (a verificar no navegador). */
 html[data-texto="2"] body:has(.agent-workspace) .workspace-main {height:calc(100vh / 1.125);height:calc(100dvh / 1.125)}
 html[data-texto="3"] body:has(.agent-workspace) .workspace-main {height:calc(100vh / 1.25);height:calc(100dvh / 1.25)}
+
+/* Nova venda em tela cheia, no estilo caixa (01/12). */
+body.tela-cheia .workspace-sidebar,body.tela-cheia .workspace-menu-toggle,body.tela-cheia .rodape,body.tela-cheia .workspace-backdrop {display:none}
+body.tela-cheia .workspace-main {margin-left:0}
+.pdv-barra {display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 16px}
+.pdv-barra h1 {margin:0;font-size:1.5rem}
+.pdv-barra__dica {margin-left:auto;font-size:.9rem;opacity:.7}
+.pdv {display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-areas:"entrada total" "cupom total";gap:16px;align-items:start}
+.pdv__entrada {grid-area:entrada;position:relative;display:flex;flex-direction:column;gap:8px}
+.pdv__linha {display:flex;gap:12px;align-items:stretch}
+.pdv__campo {flex:1;font-size:1.4rem;padding:14px 16px;min-width:0;box-sizing:border-box;width:100%}
+.pdv__buscar {white-space:nowrap}
+.pdv__sugestoes {position:absolute;top:100%;left:0;right:0;z-index:5;margin:4px 0 0;padding:4px;list-style:none;max-height:340px;overflow:auto;border:1px solid var(--sentinel-border);border-radius:var(--radius);background:var(--sentinel-paper);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.pdv__sugestoes li {display:grid;grid-template-columns:64px 1fr auto auto;gap:12px;align-items:center;padding:10px 12px;border-radius:6px;cursor:pointer}
+.pdv__sugestoes li.is-marcada {background:var(--sentinel-cream-alt);outline:1px solid var(--sentinel-blue)}
+.pdv__sugestoes li.is-bloqueada {opacity:.45;cursor:not-allowed}
+.pdv__cod {font-variant-numeric:tabular-nums;opacity:.7}
+.pdv__meta {font-size:.85rem;opacity:.7}
+.pdv__preco {font-variant-numeric:tabular-nums;font-weight:600}
+.pdv__cupom {grid-area:cupom;min-width:0}
+.pdv__itens {max-height:calc(100dvh - 300px);min-height:200px;overflow:auto}
+.pdv__itens table {min-width:560px}
+.pdv__qtdcol {white-space:nowrap}
+.pdv__qtd {width:64px;text-align:center}
+.pdv__passo {width:36px;height:36px;border:1px solid var(--sentinel-border);border-radius:6px;background:var(--sentinel-paper);color:inherit;font-size:1.2rem;cursor:pointer}
+.pdv__total {grid-area:total;display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid var(--sentinel-border);border-radius:var(--radius);background:var(--sentinel-paper);position:sticky;top:16px}
+.pdv__valor {font-size:2.4rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.pdv__rotulo {font-size:.85rem;opacity:.75;text-transform:uppercase;letter-spacing:.04em}
+.pdv__total small {opacity:.7}
+.pdv__total button {width:100%;min-height:52px}
+.pdv-busca {width:min(960px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:20px;border:1px solid var(--sentinel-border);border-radius:var(--radius);background:var(--sentinel-paper);color:var(--sentinel-ink);display:none;flex-direction:column;gap:12px}
+.pdv-busca[open] {display:flex}
+.pdv-busca::backdrop {background:rgba(0,0,0,.6)}
+.pdv-busca__topo {display:flex;justify-content:space-between;align-items:center;gap:12px}
+.pdv-busca__topo h2 {margin:0}
+.pdv-busca__fechar {padding:8px 14px;border:1px solid var(--sentinel-border);border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.pdv-busca__chips {display:flex;flex-wrap:wrap;gap:8px}
+.pdv-busca__chips button {padding:8px 14px;border:1px solid var(--sentinel-border);border-radius:999px;background:transparent;color:inherit;cursor:pointer}
+.pdv-busca__chips button[aria-pressed=true] {background:var(--sentinel-blue);border-color:var(--sentinel-blue);color:var(--sentinel-paper)}
+.pdv-busca__lista {overflow:auto;min-height:200px;flex:1}
+.pdv-busca__lista table {width:100%}
+.pdv-busca__zerado td {opacity:.6}
+@media (max-width:900px) {
+    .pdv {grid-template-columns:minmax(0,1fr);grid-template-areas:"entrada" "cupom" "total"}
+    .pdv__total {position:static}
+    .pdv__linha {flex-direction:column}
+    .pdv__sugestoes li {grid-template-columns:52px 1fr auto}.pdv__meta {display:none}
+    .pdv-barra__dica {display:none}
+}
+
+/* Card de venda: preço e descontos compactos (01/12). Valor e símbolo (% ou R$) num campo só; dica pequena embaixo. */
+.card-campos.ajustes-venda {grid-template-columns:minmax(0,1fr);gap:10px}
+.ajustes-venda>legend {font-size:15px;font-weight:500;padding:0 0 4px}
+.ajuste-item {display:grid;gap:6px;padding:10px 12px;border:1px solid var(--sentinel-border);border-radius:var(--radius)}
+.ajuste-item__nome {font-size:.95rem}
+.ajuste-item__grade {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px;align-items:start}
+.ajuste-item__motivo {grid-column:1/-1}
+.ajuste-item__nota {opacity:.7;align-self:center}
+.valor-tipo {display:grid;gap:3px;min-width:0}
+.valor-tipo label {font-size:.85rem}
+.valor-tipo input,.valor-tipo select {min-height:36px;padding:6px 10px;box-sizing:border-box}
+.valor-tipo small {font-size:.78rem;opacity:.7;line-height:1.25}
+.valor-tipo__grupo {display:flex;min-width:0}
+.valor-tipo__grupo input {flex:1;min-width:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.valor-tipo__grupo select {width:64px;border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.ajustes-previa {display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;font-size:.9rem}
+.ajustes-previa p {margin:0}
+/* Janela do PIN, no meio da tela (só aparece ao confirmar o que exige PIN). */
+.modal-pin {width:min(440px,calc(100vw - 32px));padding:20px;border:1px solid var(--sentinel-border);border-radius:var(--radius);background:var(--sentinel-paper);color:var(--sentinel-ink)}
+.modal-pin::backdrop {background:rgba(0,0,0,.6)}
+.modal-pin h2 {margin:0 0 12px;font-size:1.15rem}
+.modal-pin form {display:grid;gap:12px}
+.modal-pin .acoes {display:flex;gap:8px;flex-wrap:wrap}
+/* Uma caixa só para os itens e o desconto geral (sem cara de parágrafo separado). */
+.ajustes-caixa {border:1px solid var(--sentinel-border);border-radius:var(--radius);display:grid}
+.ajustes-caixa>.ajuste-item {border:0;border-radius:0;padding:10px 12px}
+.ajustes-caixa>.ajuste-item+.ajuste-item {border-top:1px solid var(--sentinel-border)}
+
+/* Fechamento dentro da tela de venda (01/12). */
+.pdv__total {max-height:calc(100dvh - 32px);overflow:auto}
+.pdv__soma {display:grid;gap:2px}
+.pdv-pag {display:grid;gap:6px}
+.pdv-pag__chips {display:flex;flex-wrap:wrap;gap:6px}
+.pdv-pag__chips button {width:auto;min-height:40px;padding:6px 12px;border:1px solid var(--sentinel-border);border-radius:999px;background:transparent;color:inherit;cursor:pointer}
+.pdv-pag__chips button[aria-pressed=true] {background:var(--sentinel-blue);border-color:var(--sentinel-blue);color:var(--sentinel-paper)}
+.pdv-cliente {display:grid;gap:6px;padding:10px 12px;border:1px solid var(--sentinel-border);border-radius:var(--radius)}
+.pdv-cliente__topo {display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.pdv-cliente dl {display:grid;grid-template-columns:max-content 1fr;gap:2px 10px;margin:0;font-size:.9rem}
+.pdv-cliente dt {opacity:.7} .pdv-cliente dd {margin:0}
+.pdv-cliente__pets {display:grid;gap:4px;border:0;padding:0;margin:0}
+.pdv-cliente__pets legend {font-size:.85rem;opacity:.7;padding:0}
+.pdv-cliente__pets label {display:flex;gap:6px;align-items:center}
+.pdv-cliente__lista {list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:220px;overflow:auto}
+.pdv-cliente__lista button {width:100%;min-height:0;text-align:left;padding:8px 10px;border:1px solid var(--sentinel-border);border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.pdv-cliente__pets-linha {display:block;opacity:.7}
+.pdv__link {width:auto!important;min-height:0!important;padding:0!important;border:0!important;background:none!important;color:var(--sentinel-blue);text-decoration:underline;cursor:pointer;font-size:.8rem}
+.pdv__ajuste td {padding-top:0;background:transparent}
+.pdv__ajuste label {display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin-right:16px;font-size:.85rem}
+.pdv__ajuste input {min-height:34px}
+.valor-tipo__grupo--curto {width:130px}
+
+/* Campo que a recusa apontou: destacado (borda, brilho e frase junto dele) até a pessoa mexer nele. */
+.campo-invalido {border-color:#e5484d!important;box-shadow:0 0 0 3px rgba(229,72,77,.35)!important;background:rgba(229,72,77,.08)!important}
+.pdv-erro {color:#ff8a8f;font-weight:600;font-size:.82rem}
+.pdv-pag--erro .pdv-pag__chips {outline:2px solid #e5484d;outline-offset:4px;border-radius:12px}
+.pdv-cliente__doc {margin:0;font-size:1rem;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.pdv-cliente__doc strong {font-size:1.1rem;font-variant-numeric:tabular-nums}

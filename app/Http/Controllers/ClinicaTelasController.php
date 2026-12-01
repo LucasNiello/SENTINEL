@@ -200,7 +200,7 @@ class ClinicaTelasController extends Controller
             'intro' => 'Vendas avulsas da loja e da farmácia, com o total, o que já foi estornado e o líquido. O estorno abre o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
-            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Tutor', 'pet' => 'Pet', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
+            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Cliente', 'pet' => 'Pet', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
                 'liquido' => 'Líquido', 'status' => 'Situação', 'forma_pagamento' => 'Pagamento'],
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
@@ -230,6 +230,29 @@ class ClinicaTelasController extends Controller
         }
 
         return Front::tela('clinica.pet', 'Pet', $this->propsDoPet($dados));
+    }
+
+    /**
+     * 01/12: tela cheia de venda (só React). Só abre quem pode registrar venda; o catálogo vem preso ao setor do papel
+     * (consultar_catalogo) e o servidor decide preço, estoque e PIN no Revisar/Confirmar. Cliente e pet são opcionais.
+     */
+    public function novaVenda()
+    {
+        if ($desvio = $this->entrada('consultar_vendas')) {
+            return $desvio;
+        }
+        if (! Front::react() || ! $this->agente->podeExecutar('registrar_venda')) {
+            return redirect('/vendas');
+        }
+        $setores = match ($this->contexto->papel()) {
+            'recepcao', 'veterinario' => ['clinica'],
+            'atendente', 'vendedor' => ['petshop'],
+            default => ['clinica', 'petshop'],
+        };
+
+        return Front::tela('clinica.financeiro', 'NovaVenda', [
+            'categorias' => collect($setores)->flatMap(fn (string $s) => \App\Models\CatalogoItem::CATEGORIAS[$s])->unique()->values()->all(),
+        ]);
     }
 
     /** @return array<string, mixed> os dados da ficha do pet (a tela e o JSON do chat usam este); audita a abertura. */
