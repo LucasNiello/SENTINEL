@@ -8,7 +8,7 @@ import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao, { csrf, pedir } from '../Components/usarCartao';
 
 // Cadastros e Lixeira (mesma tela). Filtros, RBAC e tenant são conferidos de novo no /agente/consultar; toda gravação passa pelo card.
-export default function Consulta({ titulo, intro, entidades, cadastroInicial = null, podeArquivarPet = false, podeReativarPet = false, podeDarEntradaEstoque = false }) {
+export default function Consulta({ titulo, intro, entidades, cadastroInicial = null, podeArquivarPet = false, podeReativarPet = false, podeDarEntradaEstoque = false, podeAjustarEstoque = false, podeArquivarItem = false, podeReativarItem = false }) {
     const chaves = Object.keys(entidades);
     const [chave, setChave] = useState(cadastroInicial && entidades[cadastroInicial] ? cadastroInicial : chaves[0]);
     const entidade = entidades[chave];
@@ -49,6 +49,12 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         const extras = [];
         if (chave === 'catalogo' && podeDarEntradaEstoque && linha.tipo === 'produto' && linha.controla_estoque === true) {
             extras.push({ tool: 'dar_entrada_estoque', rotulo: 'Entrada de estoque' });
+        }
+        // 01/12: recontagem, arquivar e reativar item pedem o PIN do supervisor do setor (ou do dono) no card.
+        if (chave === 'catalogo') {
+            if (podeAjustarEstoque && !linha.inativado_em && linha.tipo === 'produto' && linha.controla_estoque === true) extras.push({ tool: 'ajustar_estoque', rotulo: 'Ajustar estoque' });
+            if (linha.inativado_em) { if (podeReativarItem) extras.push({ tool: 'reativar_item_catalogo', rotulo: 'Reativar' }); }
+            else if (podeArquivarItem) extras.push({ tool: 'arquivar_item_catalogo', rotulo: 'Arquivar' });
         }
         if (chave === 'pets') {
             if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar' }); }

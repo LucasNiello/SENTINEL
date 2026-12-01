@@ -6,7 +6,7 @@
 - **A contabilidade NÃO está mais no escopo.** Não é plano B, não é segundo tenant, não é "domínio antigo ainda suportado". O que sobrou no repositório é **código legado a remover**: models `Cliente`, `Fornecedor`, `Funcionario`, `NotaFiscal`; seus services e Form Requests; as 38 tools e o prompt contábeis em `AiAgentService`; a tela de cadastros contábeis; os papéis `leitura` e `operador`; e os testes que usam essas peças. `Lancamento` e `CategoriaLancamento` **ficam**: são as despesas da tela Resultados da clínica. A aba "Funcionários" do Painel do dono é a equipe do HarasVet (`users`), não o legado.
 - **Não mexer nesse código legado antes da apresentação (começa em 02/12/2026), nem para remover**, sem pedido explícito do Lucas. A limpeza fica para depois, em fases (testes primeiro, depois a remoção, com migration nova que solta as colunas `cliente_id`/`fornecedor_id`/`funcionario_id` de `lancamentos` antes de apagar as 4 tabelas; o tenant fora da lista da clínica deve passar a ficar **sem catálogo**, não cair no catálogo da clínica).
 - **Sem mistura de contextos** (exigência do Lucas): texto, vitrine, documentação, exemplos, testes novos, respostas e decisões falam só do HarasVet. Termo contábil que aparecer em código ou teste é legado, nunca "o outro domínio". Se um pedido misturar contextos, sinalizar em vez de seguir.
-- **Lixeira e arquivo (decisão do Lucas, 01/12/2026, ainda não implementada)**: arquivar esconde o cadastro das listas, sem prazo, e pode desarquivar; excluir manda para a lixeira, que destrói de vez após 90 dias. Substitui o ciclo antigo (lixeira → arquivado sem volta → excluir de vez). Hoje o código ainda tem o ciclo antigo.
+- **Lixeira e arquivo (decisão do Lucas, 01/12/2026)**: arquivar esconde o cadastro das listas, sem prazo, e pode desarquivar; excluir manda para a lixeira, que apaga de vez após 90 dias (sem estado "arquivado" no meio). **Feito (01/12):** o comando diário `sentinel:apagar-lixeira-expirada` (RF11: apagar o que venceu na lixeira; o nome antigo `sentinel:arquivar-expirados` é apelido, então o atalho do instalador segue valendo) apaga tutor, pet e item do catálogo vencidos e pula o que ainda tem vínculo (FK `restrictOnDelete`, nunca em cascata, prontuário protegido); restaurar da lixeira e "excluir de vez" (RF12) valem para qualquer item na lixeira, com senha de administrador; migration `2026_12_01_100000` devolve à lixeira, com 90 dias novos, quem estava "arquivado". A coluna `arquivado_em` continua no banco, sem uso. **Pendente:** arquivar/desarquivar existe só para o pet (`arquivar_pet`/`reativar_pet`, coluna `inativado_em`); falta o mesmo para o tutor (o item do catálogo foi feito em 01/12: `arquivar_item_catalogo`/`reativar_item_catalogo`, coluna `inativado_em`), e a tela da lixeira só tem o botão "Restaurar" (excluir de vez à mão só pelo chat).
 
 - **Stack**: 100% PHP/Laravel (Blade, Tailwind, JS vanilla). Nunca introduzir outra linguagem de programação neste projeto.
 - **Provedor de IA**: API da Anthropic (Messages API, `POST https://api.anthropic.com/v1/messages`, com `tools`/`tool_choice`), modelo `claude-haiku-5-5` (escolhido na bateria de 13/11; `claude-sonnet-5-5` como alternativa), em chamada HTTP REST única, stateless, sem SDK e sem pacote novo, pelo `Http` do Laravel. É o único provedor (decisão do Lucas, 13/11): o Azure foi removido, e `SENTINEL_IA_PROVEDOR` com qualquer valor diferente de `anthropic` falha fechado. Nunca usar Agent Service, Assistants API ou Managed Agents (threads, runs, polling). O provedor fica isolado em `app/Services/AiAgentService.php`, nunca chamado de outro lugar. A resposta da Anthropic é traduzida para o mesmo formato interno, e o motor (RBAC, tenant, Revisar → Confirmar, auditoria) não muda. Configuração: `ANTHROPIC_API_KEY` (só no .env), `ANTHROPIC_MODEL`, opcionais `ANTHROPIC_EFFORT` (padrão `low`), `ANTHROPIC_MAX_TOKENS` (8000) e `ANTHROPIC_VERSION` (`2026-10-21`). O `claude-sonnet-5-5` recusa `tool_choice` forçado: a tool solicitada vai com `tool_choice: auto`, só ela oferecida e uma instrução no system, e o servidor continua conferindo a divergência (AI_INTENT_MISMATCH).
@@ -71,8 +71,9 @@
     alguém gerar outro; "Revogar" zera. O dono gera e revoga o próprio PIN e o
     dos supervisores (não o de outro dono) e marca o supervisor do setor. O
     dono sem PIN não autoriza, e a senha de login dele não serve como PIN. O
-    Admin da clínica só gerencia PINs: nenhuma tool, sem auditoria, sem
-    autorizar a lixeira nem estorno.
+    Admin da clínica não tem tool do agente, não vê auditoria e não autoriza a
+    lixeira nem estorno. **Na `/supervisao`, desde 01/12 (decisão do Lucas),
+    dono e Administrador têm o mesmo poder** (ver "Equipe, catálogo e estoque").
   - O estorno (cobrança paga e venda paga) é por itens: `estornar_cobranca` e
     `estornar_venda`, modo `tudo` | `tudo_menos_prontuario` | `itens` (argumento
     `linhas`). Valor = preço copiado na linha × quantidade; a IA nunca informa
@@ -81,6 +82,34 @@
     `estorno_itens`. Autoriza o PIN do supervisor do setor ou do dono (a
     senha de login do dono não vale mais). O Revisar congela o plano mostrado
     no card. Cancelar cobrança/venda não paga continua sem PIN.
+- **Equipe, catálogo e estoque (decisões do Lucas, 01/12; detalhe em
+  `.claude/decisoes/2026-12-01.md`)**:
+  - **/supervisao**: dono e Administrador marcam setor de supervisor, geram e
+    revogam PIN, ligam e desligam conta, **cadastram funcionário** (senha
+    provisória mostrada uma vez, pede a senha de login de quem age), editam,
+    redefinem senha, arquivam (conta desligada e escondida, sem prazo),
+    excluem (lixeira de 90 dias, na própria tela: filtro Excluídos), restauram
+    e apagam de vez (só sem vínculo; o comando diário também apaga o vencido).
+    Travas: ninguém mexe na própria conta nem na do dono; a conta de um
+    Administrador, e a criação de um, é só do dono. `EquipeService`,
+    `SupervisaoController`; `users.arquivado_em` e `SoftDeletes` em `User`
+    (as relações `belongsTo(User)` usam `withTrashed()`).
+  - **Dois estoques, um por setor** (o `setor` do item; sem tabela nova). O setor
+    vem do papel (`CatalogoDaClinica::setoresDoCatalogo`): recepção e
+    veterinário = clínica; atendente e vendedor = petshop; dono = os dois;
+    Administrador = nenhum. Item de outro setor é "inexistente"
+    (`Agente/CatalogoDoSetor`). Funcionário do setor (sem PIN) cadastra,
+    altera (inclusive preço) e dá entrada de estoque. **Com PIN do supervisor
+    do setor do item ou do dono, digitado no card na conta do funcionário (como
+    o estorno): excluir item, arquivar/reativar (`catalogo_itens.inativado_em`)
+    e recontagem (`ajustar_estoque`: saldo contado, motivo obrigatório, saldo
+    antes na auditoria).** Mudar preço no cadastro não pede PIN; desconto e preço
+    editado na venda continuam com PIN. `tipo`/`setor`/`controla_estoque`/
+    `exige_receita` não mudam depois de cadastrado (decisão antiga mantida).
+  - **Tela "Nova venda"** em `/vendas` (só React): a equipe monta o carrinho e o
+    `/agente/formulario` abre o card de `registrar_venda` já com os itens
+    (`catalogo_item_id` e `quantidade`, nunca preço); o servidor decide preço,
+    setor, estoque e PIN no Revisar/Confirmar.
 - **[LEGADO da contabilidade, fora de escopo, sai na limpeza] RF03 — `conciliar_lancamentos_em_lote`** (marcar vários lançamentos pendentes como conciliados de uma vez, tudo ou nada; papel mínimo operador): período
   obrigatório e categoria opcional; status fixo pendente → conciliado.
   - O servidor resolve o filtro uma vez, no tenant; 0 itens responde em texto,

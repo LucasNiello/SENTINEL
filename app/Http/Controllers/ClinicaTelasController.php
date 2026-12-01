@@ -209,6 +209,8 @@ class ClinicaTelasController extends Controller
             'acoes' => array_filter([
                 'paga' => array_filter([$this->agente->podeExecutar('estornar_venda') ? ['tool' => 'estornar_venda', 'rotulo' => 'Estornar'] : null]),
             ]),
+            // 01/12: "Nova venda" na tela (só React); o servidor confere papel, setor e tenant de novo no /agente/formulario.
+            'podeNovaVenda' => $this->agente->podeExecutar('registrar_venda'),
         ]);
     }
 

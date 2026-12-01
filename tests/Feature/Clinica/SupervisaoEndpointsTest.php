@@ -244,7 +244,9 @@ class SupervisaoEndpointsTest extends TestCase
         $outro = $this->usuarioClinica('atendente');
 
         $lista = $this->getJson('/supervisao/supervisores')->assertOk()->json('usuarios');
-        $this->assertSame(['id', 'nome', 'papel', 'supervisor_setor', 'tem_pin', 'pode_pin', 'ativo', 'pode_ativar'], array_keys($lista[0]), 'sem e-mail nem hash');
+        // 01/12: o e-mail e o CRMV vão para o formulário de editar; continua sem hash, sem PIN e sem senha.
+        $this->assertSame(['id', 'nome', 'email', 'crmv', 'papel', 'supervisor_setor', 'tem_pin', 'pode_pin', 'ativo', 'arquivado', 'excluido_em', 'restaurar_ate', 'pode_ativar', 'pode_gerir'],
+            array_keys($lista[0]), 'sem hash nem PIN');
 
         $this->postJson("/supervisao/supervisores/{$outro->id}", ['setor' => 'petshop'])->assertOk();
         $this->assertSame('petshop', $outro->fresh()->supervisor_setor);
@@ -259,13 +261,17 @@ class SupervisaoEndpointsTest extends TestCase
         $this->assertSame([$dono->id], $logs->pluck('user_id')->unique()->values()->all());
     }
 
-    public function test_o_admin_nao_marca_supervisor(): void
+    public function test_o_admin_tambem_marca_supervisor_mas_nao_o_administrador_nem_o_dono(): void
     {
+        // 01/12 (decisão do Lucas): dono e Administrador têm o mesmo poder na /supervisao.
         $vet = $this->usuarioClinica('veterinario');
-        $this->admin();
+        $dono = $this->usuarioClinica('dono');
+        $admin = $this->admin();
 
-        $this->postJson("/supervisao/supervisores/{$vet->id}", ['setor' => 'clinica'])->assertStatus(403)->assertJsonPath('codigo', 'AI_FORBIDDEN');
-        $this->assertNull($vet->fresh()->supervisor_setor);
+        $this->postJson("/supervisao/supervisores/{$vet->id}", ['setor' => 'clinica'])->assertOk();
+        $this->assertSame('clinica', $vet->fresh()->supervisor_setor);
+        $this->postJson("/supervisao/supervisores/{$dono->id}", ['setor' => 'clinica'])->assertStatus(422);
+        $this->postJson("/supervisao/supervisores/{$admin->id}", ['setor' => 'clinica'])->assertStatus(422);
     }
 
     public function test_quem_nao_e_dono_nem_admin_e_negado(): void

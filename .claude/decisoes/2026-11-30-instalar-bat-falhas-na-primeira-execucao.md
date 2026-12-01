@@ -73,3 +73,13 @@ Calibragem do Lucas: prototipo sem dado sensivel; so a chave da Anthropic nao po
 - **Parar:** o painel acha o `artisan serve` pai (o que escuta e o filho `php -S`; `artisan serve` reinicia o filho quando o `.env` muda).
 - **Testado** nesta maquina com `SENTINEL_NONINTERACTIVE=1 SENTINEL_NO_BROWSER=1 SENTINEL_NO_PULL=1`: 13 etapas OK, sem avisos, 2a execucao idempotente, `.env` identico na 1a rodada. `pdo_sqlite`/`sqlite3` ativos no PHP portatil.
 - **Nao testado:** MySQL com o Laragon desligado; PC limpo (sem `.sentinel`).
+
+## 6. Emulador Android no instalador (01/12/2026, pedido do Lucas para a apresentacao)
+
+- **Etapa 12/14 "Emulador Android (opcional)"**: pergunta unica "Instalar? (S/N) [S]" (Enter = S; avisa 3 GB, ~20 min, e que aceita as licencas do Android SDK). A resposta fica em `.sentinel\state.json` (`emulador`). Modo automatico so instala com `SENTINEL_EMULADOR=1`; quem ja tem o emulador nao e perguntado.
+- Tudo em `%LOCALAPPDATA%\Android`, sem administrador: Java 17 portatil da Microsoft (assinatura conferida), cmdline-tools do Google (SHA-256 fixo, dominio `google.com` liberado em `Download`), `platform-tools`, `emulator`, Android 35 e imagem Google Play x86_64; celular virtual Pixel 6/7 com 4 GB e 4 nucleos (o padrao de 1,5 GB travava o Chrome no 1o boot).
+- Gera `abrir-sentinel-no-emulador.bat` (copia na Area de Trabalho): liga o emulador, espera o Android assentar, `adb reverse tcp:8000` e abre `http://localhost:8000` no Chrome (localhost e contexto seguro: o PWA instala sem HTTPS). No fim da instalacao o instalador chama esse atalho (nao abre com `SENTINEL_NO_BROWSER=1`).
+- Falha no emulador vira **aviso**, nunca derruba a instalacao. Sem aceleracao (WHPX) avisa como habilitar (admin + reinicio).
+- `SENTINEL_ANDROID_DIR` aponta para outra pasta (teste/avancado) e nao mexe no atalho da Area de Trabalho.
+- **Testado:** instalacao do zero numa pasta temporaria (119 s, 3,7 GB, apagada depois) e a rodada completa com abertura automatica no emulador, confirmada por captura de tela.
+- **Licao:** o script gerado por mim deixou `\r\r\n` em ~150 linhas do `.bat`; normalizado para CRLF unico. Ao editar o `.bat`, conferir fim de linha e a sintaxe do PowerShell (Parser).

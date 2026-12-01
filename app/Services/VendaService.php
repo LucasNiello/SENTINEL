@@ -583,6 +583,9 @@ class VendaService
             $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->find($id)
                 ?? throw new RegraDeNegocioException("Não encontrei o item do catálogo #{$id}.");
 
+            if ($item->inativado_em !== null) {
+                throw new RegraDeNegocioException("{$item->nome_comercial} está arquivado e não pode ser vendido. Reative o item antes.");
+            }
             if ($item->exige_receita) {
                 throw new RegraDeNegocioException("{$item->nome_comercial} exige receita e não pode ser vendido no balcão.");
             }

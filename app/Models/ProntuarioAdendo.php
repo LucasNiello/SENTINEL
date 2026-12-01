@@ -31,6 +31,6 @@ class ProntuarioAdendo extends Model
 
     public function autor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'autor_id');
+        return $this->belongsTo(User::class, 'autor_id')->withTrashed();
     }
 }

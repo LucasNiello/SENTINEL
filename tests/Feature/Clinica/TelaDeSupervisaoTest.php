@@ -129,7 +129,10 @@ class TelaDeSupervisaoTest extends TestCase
             $json = $this->getJson('/supervisao/supervisores')->assertOk()->getContent();
             $this->assertStringContainsString('"tem_pin":true', $json);
             $this->assertStringNotContainsString((string) $veterinario->fresh()->pin_autorizacao, $json);
-            $this->assertStringNotContainsString((string) $veterinario->email, $json);
+            // 01/12: o e-mail (login da equipe) vai para o formulário de editar; a senha, o hash e o PIN nunca.
+            $this->assertStringNotContainsString('"password"', $json);
+            $this->assertStringNotContainsString('pin_autorizacao', $json);
+            $this->assertStringNotContainsString((string) $veterinario->fresh()->password, $json);
         }
     }
 }

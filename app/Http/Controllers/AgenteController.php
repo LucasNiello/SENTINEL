@@ -979,7 +979,11 @@ class AgenteController extends Controller
      */
     public function formulario(Request $request)
     {
-        $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1']);
+        // 01/12 (tela Nova venda): "itens" (carrinho montado na tela) só vale para registrar_venda; o servidor refaz preço,
+        // setor e estoque no Revisar, então aqui só se confere o formato.
+        $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1',
+            'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
+            'itens.*.catalogo_item_id' => 'required|integer|min:1', 'itens.*.quantidade' => 'required|integer|min:1|max:100000']);
 
         if ($validador->fails()) {
             return response()->json(['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_VALIDATION_ERROR',
@@ -989,7 +993,7 @@ class AgenteController extends Controller
         $dados = $validador->validated();
 
         try {
-            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null);
+            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null, $dados['itens'] ?? null);
         } catch (\Illuminate\Auth\AuthenticationException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -1106,6 +1110,8 @@ class AgenteController extends Controller
         'criar_tutor' => 'consultar_tutores', 'atualizar_tutor' => 'consultar_tutores', 'cadastrar_cliente_com_pets' => 'consultar_tutores',
         'criar_pet' => 'consultar_pets', 'atualizar_pet' => 'consultar_pets', 'arquivar_pet' => 'consultar_pets', 'reativar_pet' => 'consultar_pets',
         'criar_item_catalogo' => 'consultar_catalogo', 'atualizar_item_catalogo' => 'consultar_catalogo',
+        'dar_entrada_estoque' => 'consultar_catalogo', 'ajustar_estoque' => 'consultar_catalogo',
+        'arquivar_item_catalogo' => 'consultar_catalogo', 'reativar_item_catalogo' => 'consultar_catalogo',
         'cobrar_atendimento' => 'consultar_cobrancas', 'receber_cobranca' => 'consultar_cobrancas', 'cancelar_cobranca' => 'consultar_cobrancas', 'estornar_cobranca' => 'consultar_cobrancas', 'editar_cobranca' => 'consultar_cobrancas',
         'registrar_venda' => 'consultar_vendas', 'estornar_venda' => 'consultar_vendas',
     ];

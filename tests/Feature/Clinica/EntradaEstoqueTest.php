@@ -80,7 +80,8 @@ class EntradaEstoqueTest extends TestCase
         $this->assertSame(10, $outro->fresh()->estoque);
         $item = $this->produto();
         $proposta = $this->comando('dar_entrada_estoque', ['id' => $item->id, 'quantidade' => 1])->assertOk()->json('proposta');
-        auth()->user()->forceFill(['papel' => 'vendedor'])->save();
+        // 01/12: a equipe dá entrada no estoque do seu setor; o Administrador continua sem tool nenhuma.
+        auth()->user()->forceFill(['papel' => 'admin'])->save();
         $this->postJson('/agente/confirmar', ['proposta' => $proposta])->assertForbidden();
         $this->assertSame(10, $item->fresh()->estoque);
         $this->assertTrue(AuditLog::where('tool', 'dar_entrada_estoque')->where('resultado', 'negado')->exists());
@@ -153,7 +154,8 @@ class EntradaEstoqueTest extends TestCase
         $this->get('/cadastros')->assertOk();
         config(['sentinel.front' => 'react']);
         $this->get('/cadastros')->assertOk()->assertInertia(fn ($p) => $p->component('Consulta', false)->where('podeDarEntradaEstoque', true));
+        // 01/12: o vendedor (equipe do petshop) também dá entrada, no estoque do seu setor.
         $this->logarComo('vendedor', self::T);
-        $this->get('/cadastros')->assertOk()->assertInertia(fn ($p) => $p->where('podeDarEntradaEstoque', false));
+        $this->get('/cadastros')->assertOk()->assertInertia(fn ($p) => $p->where('podeDarEntradaEstoque', true));
     }
 }

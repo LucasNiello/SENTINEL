@@ -89,8 +89,8 @@ svg {display:block;flex-shrink:0}
 .usuario {display:grid;gap:4px;overflow-wrap:anywhere;font-size:15px}
 .papel-tag {width:fit-content;font:12px var(--fonte-mono);text-transform:uppercase;letter-spacing:.1em;color:var(--sentinel-ice)}
 .sidebar-account form {grid-column:2;margin-top:0}
-.sidebar-account button {padding:0;min-height:44px;border:0;background:none;color:var(--sentinel-muted-dark);font-size:15px;text-align:left;display:flex;gap:12px;align-items:center}
-.sidebar-account button:hover {color:var(--sentinel-text-dark)}
+.sidebar-account button {padding:0 16px;min-height:44px;width:fit-content;border:1px solid var(--sentinel-ice);border-radius:8px;background:none;color:var(--sentinel-ice);font-size:15px;text-align:left;display:flex;gap:12px;align-items:center;cursor:pointer}
+.sidebar-account button:hover,.sidebar-account button:focus-visible {background:var(--sentinel-surface);color:var(--sentinel-text-dark);border-color:var(--sentinel-text-dark)}
 .sidebar-note {margin:32px 12px 24px;color:var(--sentinel-muted-dark);font:12px/1.7 var(--fonte-mono)}
 .workspace-main {margin-left:var(--sidebar);min-width:0;min-height:calc(100svh / var(--z,1));display:flex;flex-direction:column}
 .workspace-topbar {height:68px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 var(--gutter);border-bottom:1px solid var(--border-soft);background:rgb(255 254 250 / .38)}

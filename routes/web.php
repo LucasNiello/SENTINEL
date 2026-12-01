@@ -115,5 +115,15 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::post('/supervisao/pins/{id}/revogar', [SupervisaoController::class, 'revogarPin'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
         // 26/11: liga ou desliga a conta de um funcionário (só o Administrador/RH; o dono dá a ordem).
         Route::post('/supervisao/usuarios/{id}/ativo', [SupervisaoController::class, 'definirAtivo'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        // 01/12: cadastro e ciclo de vida da equipe (dono e Administrador, o mesmo poder): criar, editar, senha provisória,
+        // arquivar, excluir (lixeira de 90 dias), restaurar e excluir de vez. Ações sensíveis pedem a senha de login de quem age.
+        Route::post('/supervisao/usuarios', [SupervisaoController::class, 'criarUsuario'])->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}', [SupervisaoController::class, 'editarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/senha', [SupervisaoController::class, 'redefinirSenha'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/arquivar', [SupervisaoController::class, 'arquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/desarquivar', [SupervisaoController::class, 'desarquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir', [SupervisaoController::class, 'excluirUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/restaurar', [SupervisaoController::class, 'restaurarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir-definitivo', [SupervisaoController::class, 'excluirUsuarioDeVez'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
     });
 });

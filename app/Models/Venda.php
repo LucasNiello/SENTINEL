@@ -36,7 +36,7 @@ class Venda extends Model
 
     public function vendedor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'vendedor_id');
+        return $this->belongsTo(User::class, 'vendedor_id')->withTrashed();
     }
 
     public function tutor(): BelongsTo

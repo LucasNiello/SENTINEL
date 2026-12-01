@@ -58,6 +58,7 @@ class CatalogoItem extends Model
             'exige_receita' => 'boolean',
             'permite_desconto' => 'boolean',
             'arquivado_em' => 'datetime',
+            'inativado_em' => 'datetime',
         ];
     }
 }

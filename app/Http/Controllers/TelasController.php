@@ -48,6 +48,7 @@ class TelasController extends Controller
             'filtros' => [
                 ['campo' => 'setor', 'rotulo' => 'Setor', 'tipo' => 'lista', 'opcoes' => ['clinica' => 'Clínica', 'petshop' => 'Petshop']],
                 ['campo' => 'nome', 'rotulo' => 'Nome contém', 'tipo' => 'texto'],
+                ['campo' => 'situacao', 'rotulo' => 'Situação (sem escolher: só os ativos)', 'tipo' => 'lista', 'opcoes' => ['ativo' => 'Ativos', 'arquivado' => 'Arquivados']],
             ]],
     ];
 
@@ -95,6 +96,9 @@ class TelasController extends Controller
         $dados['entidades'] = array_combine(array_keys($entidades), $dados['entidades']);
         $dados['podeArquivarPet'] = $this->agente->podeExecutar('arquivar_pet');
         $dados['podeDarEntradaEstoque'] = $this->agente->podeExecutar('dar_entrada_estoque');
+        $dados['podeAjustarEstoque'] = $this->agente->podeExecutar('ajustar_estoque');
+        $dados['podeArquivarItem'] = $this->agente->podeExecutar('arquivar_item_catalogo');
+        $dados['podeReativarItem'] = $this->agente->podeExecutar('reativar_item_catalogo');
         $dados['podeReativarPet'] = $this->agente->podeExecutar('reativar_pet');
 
         return Front::tela('telas.consulta', 'Consulta', $dados);
@@ -106,10 +110,9 @@ class TelasController extends Controller
 
         return Front::tela('telas.consulta', 'Consulta', [
             'titulo' => 'Lixeira',
-            'intro' => 'Registros excluídos podem ser restaurados dentro do prazo; depois ficam arquivados. Restaurar e excluir de vez pedem a senha de um administrador.',
+            'intro' => 'Registros excluídos ficam aqui por 90 dias e podem ser restaurados; depois disso são apagados de vez, sem volta. Restaurar e excluir de vez pedem a senha de um administrador.',
             'entidades' => ['lixeira' => ['rotulo' => 'Lixeira', 'consultar' => 'consultar_lixeira', 'criar' => null, 'filtros' => [
                 ['campo' => 'tipo', 'rotulo' => 'Tipo de registro', 'tipo' => 'lista', 'opcoes' => $this->contexto->dominio() === 'clinica' ? self::TIPOS_LIXEIRA_CLINICA : self::TIPOS_LIXEIRA],
-                ['campo' => 'situacao', 'rotulo' => 'Situação', 'tipo' => 'lista', 'opcoes' => ['lixeira' => 'Na lixeira', 'arquivado' => 'Arquivado']],
             ]]],
         ]);
     }
@@ -145,7 +148,7 @@ class TelasController extends Controller
         }
 
         $dados = [
-            'usuarios' => User::query()->where('tenant_id', $this->contexto->tenantId())->orderBy('name')->pluck('name', 'id')->all(),
+            'usuarios' => User::withTrashed()->where('tenant_id', $this->contexto->tenantId())->orderBy('name')->pluck('name', 'id')->all(),
             'resultados' => ConsultaAuditoria::resultados(),
             'tools' => [...array_column(array_column($this->agente->tools(), 'function'), 'name'), ConsultaAuditoria::TOOL,
                 ...($this->contexto->dominio() === 'clinica' ? [ClinicaTelasController::TOOL_FICHA, ClinicaTelasController::TOOL_PRONTUARIO, ProntuarioController::TOOL_VER, ProntuarioController::TOOL_ABRIR, ProntuarioController::TOOL_ATUALIZAR, ProntuarioController::TOOL_ASSINAR, ProntuarioController::TOOL_ADENDAR, ClinicaTelasController::TOOL_FICHA_TUTOR, ClinicaTelasController::TOOL_RESULTADOS, PainelDonoController::TOOL_PAINEL, PainelDonoController::TOOL_SALVAR, PainelDonoController::TOOL_EMPRESA, ReciboController::TOOL_VER, ReciboController::TOOL_DOCUMENTO] : [])],

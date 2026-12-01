@@ -42,7 +42,7 @@ export default function usarCartao() {
     const montado = useRef(true);
     useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
 
-    async function abrir(tool, { id, tutor_id } = {}) {
+    async function abrir(tool, { id, tutor_id, itens } = {}) {
         if (trava.current) return;
         const controller = new AbortController();
         trava.current = controller;
@@ -56,7 +56,7 @@ export default function usarCartao() {
         setErro('');
         try {
             const dados = await pedir('/agente/formulario', { method: 'POST', signal: controller.signal,
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify({ tool, id, tutor_id }) });
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify({ tool, id, tutor_id, itens }) });
             if (!montado.current) return;
             if (dados?.tipo !== 'confirmacao_pendente' || typeof dados.proposta !== 'string') throw new Error('Não foi possível abrir o formulário. Tente novamente.');
             setCartao(dados);
