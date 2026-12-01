@@ -44,6 +44,7 @@ $script:stage='Detectando ambiente'
 $secrets=New-Object 'Collections.Generic.List[string]'
 $tmp=$null; $lockHandle=$null; $exitCode=1; $state=@{}
 $avisos=New-Object 'Collections.Generic.List[string]'
+$script:etapa=0; $inicio=Get-Date
 # Senha das contas da clinica na DEMO DA BANCA (decisao do Lucas, 30/11): so vale se o .env e a variavel DEMO_SENHA estiverem vazios.
 # Producao real nunca usa senha fixa em arquivo versionado.
 $senhaDemoPadrao='Sentinel@2026'
@@ -62,7 +63,7 @@ function Redact([string]$text) {
     return ($text -replace '(?i)(://)[^\s/@]+:[^\s/@]+@','$1[REDACTED]@')
 }
 function Log([string]$text) { [IO.File]::AppendAllText($log,('{0:s} [{1}] {2}' -f (Get-Date),$stage,(Redact $text))+"`r`n",$utf8) }
-function Step($name) { $script:stage=$name; Write-Host "`n[...] $name"; Log 'Inicio' }
+function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(13,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
 function Ok($text) { Write-Host "[OK] $text" -ForegroundColor Green; Log $text }
 function Aviso($text) { Write-Host "[AVISO] $text" -ForegroundColor Yellow; Log $text; $avisos.Add($text) }
 function Run($exe,[string[]]$arguments,[switch]$AllowFailure) {
@@ -237,7 +238,7 @@ function Ensure-Php {
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
     $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
-    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli')
+    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3')   # pdo_sqlite/sqlite3: a suite de testes roda em SQLite em memoria (sem MySQL nem Laragon)
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
     foreach ($package in @($lock.packages)+@($lock.'packages-dev')+@((Get-Content composer.json -Raw | ConvertFrom-Json))) {
         $required+=@($package.require.PSObject.Properties | Where-Object Name -like 'ext-*' | ForEach-Object { $_.Name.Substring(4) })
@@ -526,9 +527,13 @@ function Update-Codigo {
 }
 
 try {
-    Write-Host '====================================================='
-    Write-Host ' SENTINEL - Ambiente de Desenvolvimento'
-    Write-Host '====================================================='
+    Write-Host ''
+    Write-Host '        .          ' -ForegroundColor Cyan
+    Write-Host '       /^\         ' -ForegroundColor Cyan
+    Write-Host '      |[o]|    S E N T I N E L' -ForegroundColor Cyan
+    Write-Host '      |   |    Agente de IA com confirmacao humana' -ForegroundColor DarkCyan
+    Write-Host '     /_____\   Instalador do ambiente local' -ForegroundColor DarkCyan
+    Write-Host ''
     if (![Environment]::Is64BitOperatingSystem) { throw 'Os runtimes oficiais deste instalador exigem Windows de 64 bits.' }
     foreach ($dir in @($local,(Split-Path $log),'storage\framework\cache\data','storage\framework\sessions','storage\framework\views','bootstrap\cache')) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $lockHandle=[IO.File]::Open((Join-Path $local 'bootstrap.lock'),'OpenOrCreate','ReadWrite','None')
@@ -569,10 +574,8 @@ try {
     else {
         foreach ($key in $seguros.Keys) {
             if ($cfg[$key] -eq $seguros[$key]) { continue }
-            if ($key -eq 'APP_DEBUG' -and !$env:SENTINEL_NONINTERACTIVE) {
-                Write-Host "[AVISO] APP_DEBUG=$($cfg[$key]) no .env existente: erros detalhados ficam visiveis na apresentacao." -ForegroundColor Yellow
-                if ((Read-Host 'Trocar APP_DEBUG para false agora? (S/N)') -match '^\s*[sS]') { Set-Env @{APP_DEBUG='false'}; Ok 'APP_DEBUG=false'; continue }
-            }
+            if ($key -eq 'APP_DEBUG') { Set-Env @{APP_DEBUG='false'}; Ok 'APP_DEBUG=false (erros detalhados desligados para a apresentacao)'; continue }
+            if ($key -eq 'SESSION_ENCRYPT') { Set-Env @{SESSION_ENCRYPT='true'}; Ok 'SESSION_ENCRYPT=true (sessao criptografada)'; continue }
             Aviso "$key=$($cfg[$key]) no .env existente; para a apresentacao use $key=$($seguros[$key]). O instalador nao alterou o .env."
         }
     }
@@ -654,19 +657,18 @@ try {
     if ($tlsResult -like 'OK *') { Ok 'HTTPS ate a API da Anthropic (certificados do PHP)' }
     else { Aviso "O PHP nao conseguiu abrir HTTPS para api.anthropic.com ($tlsResult). O agente de IA nao vai responder: confira rede, proxy e curl.cainfo no php.ini." }
     Step 'Agendador (RF11)'
-    # Na entrada do usuario, sem admin: o arquivamento e idempotente e nao depende da maquina ligada a meia-noite.
+    # Sem administrador e sem pergunta: atalho na pasta Inicializar do usuario, que roda o arquivamento (idempotente) a cada entrada
+    # no Windows. Se alguem ja criou a tarefa SENTINEL-arquivar-expirados no Agendador, ela vale e nada e criado.
     $tarefa='SENTINEL-arquivar-expirados'
-    $acao='\"'+$php+'\" \"'+(Join-Path $root 'artisan')+'\" sentinel:arquivar-expirados'
-    $manual="schtasks /Create /SC ONLOGON /TN `"$tarefa`" /TR `"$acao`" /F"
-    if ((Run 'schtasks.exe' @('/Query','/TN',$tarefa) -AllowFailure).Code -eq 0) { Ok "Tarefa $tarefa ja existe" }
+    $atalho=Join-Path ([Environment]::GetFolderPath('Startup')) "$tarefa.lnk"
+    if ((Run 'schtasks.exe' @('/Query','/TN',$tarefa) -AllowFailure).Code -eq 0) { Ok "Tarefa $tarefa ja existe no Agendador" }
+    elseif (Test-Path -LiteralPath $atalho) { Ok 'Arquivamento da lixeira ja agendado (atalho em Inicializar)' }
     else {
-        $resposta='N'; if (!$env:SENTINEL_NONINTERACTIVE) { $resposta=Read-Host "Criar a tarefa '$tarefa' (arquiva a lixeira expirada a cada entrada no Windows)? (S/N)" }
-        $criada=$false
-        if ($resposta -match '^\s*[sS]') {
-            if ((Run 'schtasks.exe' @('/Create','/SC','ONLOGON','/TN',$tarefa,'/TR',$acao,'/F') -AllowFailure).Code -eq 0) { $criada=$true; Ok "Tarefa $tarefa criada" }
-            else { Aviso 'O Windows recusou criar a tarefa (detalhes no log).' }
-        }
-        if (!$criada) { Aviso "Para criar a tarefa do RF11 depois, no Prompt de Comando (cmd) aberto como administrador: $manual" }
+        try {
+            $link=(New-Object -ComObject WScript.Shell).CreateShortcut($atalho)
+            $link.TargetPath=$php; $link.Arguments='"'+(Join-Path $root 'artisan')+'" sentinel:arquivar-expirados'; $link.WorkingDirectory=$root; $link.WindowStyle=7; $link.Description='SENTINEL: arquiva a lixeira expirada'; $link.Save()
+            Ok 'Arquivamento da lixeira agendado a cada entrada no Windows (atalho em Inicializar, sem administrador)'
+        } catch { Aviso "Nao foi possivel criar o atalho de Inicializar ($($_.Exception.Message)). Rode a mao: php artisan sentinel:arquivar-expirados" }
     }
     Step 'Iniciando SENTINEL'
     if (!(Own-Server $port)) {
@@ -688,9 +690,35 @@ try {
         $file=$built.PSObject.Properties[$entry].Value.file
         if (!(Wait-Http "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry): $httpErro. Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
     }
-    Ok 'Health check /up: HTTP 200'; Write-Host "`nServidor: $url"
-    if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host 'Abrindo navegador...'; Start-Process $url }; Ok 'SENTINEL pronto'; $exitCode=0
-    Write-Host "`nContas da clinica (vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao): <login>@clinica.sentinel.br, senha = DEMO_SENHA do .env."
+    Ok 'Health check /up: HTTP 200'
+    $exitCode=0
+    $senhaMostrada=$cfg.DEMO_SENHA; if ($demo) { $senhaMostrada=$demo }
+    $senhaTexto='a DEMO_SENHA do seu .env'; if ($senhaMostrada -eq $senhaDemoPadrao) { $senhaTexto=$senhaDemoPadrao }
+    $iaOk=[bool]($cfg.ANTHROPIC_API_KEY -or $key)
+    $iaTexto='chave da Anthropic configurada'; $iaCor='Green'
+    if (!$iaOk) { $iaTexto='chave da Anthropic AUSENTE (o agente nao vai responder)'; $iaCor='Yellow' }
+    if ($tlsResult -notlike 'OK *') { $iaTexto+=' | sem HTTPS ate a API'; $iaCor='Yellow' }
+    $pidServidor=(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+    $minutos=[int]((Get-Date)-$inicio).TotalSeconds
+    Write-Host ''
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    Write-Host '   SENTINEL PRONTO' -ForegroundColor Green
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    Write-Host "   Endereco   $url"
+    Write-Host '   Contas     vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao'
+    Write-Host '              login: <conta>@clinica.sentinel.br'
+    Write-Host "              senha: $senhaTexto"
+    Write-Host "   IA         $iaTexto" -ForegroundColor $iaCor
+    if ($pidServidor) {
+        # O que escuta e o filho (php -S); o pai e o "artisan serve". Encerrar o pai com /T leva o filho junto.
+        $serve=@(Get-CimInstance Win32_Process -Filter "Name='php.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'artisan.+serve' -and $_.CommandLine -like "*$root*" })
+        $alvo=$pidServidor; if ($serve.Count) { $alvo=$serve[0].ProcessId }
+        Write-Host "   Parar      taskkill /PID $alvo /T /F"
+    }
+    Write-Host "   Tempo      $minutos s"
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host '   Abrindo o navegador...'; Start-Process $url }
+    Log 'SENTINEL pronto'
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
     if ($_.Exception.Message -eq 'SENTINEL_REINICIAR') { $exitCode=10 }

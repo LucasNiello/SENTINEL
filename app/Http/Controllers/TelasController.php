@@ -51,7 +51,7 @@ class TelasController extends Controller
             ]],
     ];
 
-    private const TIPOS_LIXEIRA_CLINICA = ['tutor' => 'Tutores', 'pet' => 'Pets', 'item_catalogo' => 'Itens do catálogo'];
+    private const TIPOS_LIXEIRA_CLINICA = ['pet' => 'Animais', 'tutor_cpf' => 'CPF', 'tutor_cnpj' => 'CNPJ', 'item_catalogo' => 'Itens do catálogo'];
 
     private const TIPOS_LIXEIRA = [
         'lancamento' => 'Lançamentos', 'cliente' => 'Clientes', 'fornecedor' => 'Fornecedores',

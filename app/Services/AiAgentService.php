@@ -2486,7 +2486,8 @@ class AiAgentService
             // DECISÃO PENDENTE (Lucas): papel mínimo da lixeira. Padrão do plano aprovado: operador (quem pede para restaurar).
             papeis: self::PAPEIS_OPERADOR,
             propriedades: [
-                'tipo' => ['type' => 'string', 'enum' => array_keys($lixeiras)],
+                // Clínica: "tutor_cpf" e "tutor_cnpj" separam clientes pessoa física e jurídica (filtro da tela Lixeira).
+                'tipo' => ['type' => 'string', 'enum' => [...array_keys($lixeiras), ...(isset($lixeiras['tutor']) ? ['tutor_cpf', 'tutor_cnpj'] : [])]],
                 'situacao' => ['type' => 'string', 'enum' => ['lixeira', 'arquivado']],
                 'nome' => ['type' => 'string', 'description' => 'Parte do nome (ou da descrição/número) do registro, quando o pedido cita um específico (ex.: "Fábio Rocha"). Sem isso, lista tudo.'],
             ],
@@ -2599,6 +2600,12 @@ class AiAgentService
     private function itensDaLixeira(array $lixeiras, array $filtros): array
     {
         $tipo = $filtros['tipo'] ?? null;
+        // Cliente pessoa física (CPF) ou jurídica (CNPJ): é o tutor, filtrado por tipo_pessoa (só na clínica).
+        $pessoa = null;
+        if (isset($lixeiras['tutor']) && in_array($tipo, ['tutor_cpf', 'tutor_cnpj'], true)) {
+            $pessoa = $tipo === 'tutor_cpf' ? 'fisica' : 'juridica';
+            $tipo = 'tutor';
+        }
         $situacao = $filtros['situacao'] ?? null;
         $nome = is_string($filtros['nome'] ?? null) ? trim($filtros['nome']) : '';
 
@@ -2613,6 +2620,7 @@ class AiAgentService
         foreach ($tipo === null ? $lixeiras : [$tipo => $lixeiras[$tipo]] as $sufixo => $lixeira) {
             $registros = ($situacao === null ? $lixeira['modelo']::onlyTrashed() : $lixeira['modelo']::query()->naSituacao($situacao))
                 ->where('tenant_id', (int) $filtros['tenant_id'])
+                ->when($pessoa !== null && $sufixo === 'tutor', fn ($consulta) => $consulta->where('tipo_pessoa', $pessoa))
                 // 23/11: "a lixeira do Fábio Rocha" filtra pelo nome (coluna fixa da entidade; %, _ e ! escapados, como nos services).
                 ->when($nome !== '', fn ($consulta) => $consulta->whereRaw($lixeira['coluna_rotulo']." like ? escape '!'",
                     ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $nome).'%']))

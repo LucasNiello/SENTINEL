@@ -55,3 +55,21 @@ não avisa que o cmd precisa ser "como administrador".
   alguma tela depende disso.
 - Pergunta do `APP_DEBUG=true` no `.env` existente funcionou como projetado (o usuário
   respondeu S).
+
+## 4. PHP portatil sem SQLite (corrigido em 30/11)
+
+**Sintoma.** `php artisan test` no `.sentinel/php-8.4.28` falhou em 59 de 59 testes: "could not find driver (sqlite, :memory:)". O `php -m` do portatil so tinha pdo, pdo_mysql e mysql.
+**Causa.** `tests/TestCase.php` usa SQLite em memoria e o instalador nao habilitava `pdo_sqlite`/`sqlite3`. O PHP do Laragon (8.4.27) tem as duas, por isso rodava la.
+**Correcao.** `pdo_sqlite` e `sqlite3` entraram na lista `$required` do `instalar.bat`: o instalador as habilita no `php.ini` do portatil. Vale para maquina sem Laragon. O app em si continua em MySQL.
+**Pendente.** Rodar `instalar.bat` de novo para o `php.ini` do `.sentinel` receber as extensoes (o `php.ini` atual nao foi tocado a mao).
+
+## 5. Instalador "de apresentacao" (30/11, plano aprovado pelo Lucas)
+
+Calibragem do Lucas: prototipo sem dado sensivel; so a chave da Anthropic nao pode vazar. Sem perguntas no caminho comum.
+
+- **Visual:** banner do farol, etapas numeradas `[n/13]`, painel final com URL, contas, senha da demo, status da IA (sem mostrar a chave), comando para parar o servidor e tempo total.
+- **Sem perguntas:** `APP_DEBUG` e `SESSION_ENCRYPT` existentes viram `false`/`true` automaticamente (antes: pergunta e aviso). Pergunta do Agendador removida.
+- **RF11 sem administrador:** atalho `SENTINEL-arquivar-expirados.lnk` na pasta Inicializar do usuario (descartado: `schtasks /SC ONLOGON`, que deu "Acesso negado"). Se a tarefa do Agendador ja existir, ela vale.
+- **Parar:** o painel acha o `artisan serve` pai (o que escuta e o filho `php -S`; `artisan serve` reinicia o filho quando o `.env` muda).
+- **Testado** nesta maquina com `SENTINEL_NONINTERACTIVE=1 SENTINEL_NO_BROWSER=1 SENTINEL_NO_PULL=1`: 13 etapas OK, sem avisos, 2a execucao idempotente, `.env` identico na 1a rodada. `pdo_sqlite`/`sqlite3` ativos no PHP portatil.
+- **Nao testado:** MySQL com o Laragon desligado; PC limpo (sem `.sentinel`).
