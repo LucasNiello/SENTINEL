@@ -1,20 +1,28 @@
 # SENTINEL — regras fixas do projeto
 
+## Escopo do produto: um único tenant, o HarasVet (decisão do Lucas, 01/12/2026)
+
+- O Sentinel tem **um único tenant ativo**: **HarasVet — hospital veterinário e petshop** (nome fictício; é o tenant 3, `SENTINEL_TENANTS_CLINICA`). Dois setores (clínica e petshop), um dono.
+- **A contabilidade NÃO está mais no escopo.** Não é plano B, não é segundo tenant, não é "domínio antigo ainda suportado". O que sobrou no repositório é **código legado a remover**: models `Cliente`, `Fornecedor`, `Funcionario`, `NotaFiscal`; seus services e Form Requests; as 38 tools e o prompt contábeis em `AiAgentService`; a tela de cadastros contábeis; os papéis `leitura` e `operador`; e os testes que usam essas peças. `Lancamento` e `CategoriaLancamento` **ficam**: são as despesas da tela Resultados da clínica. A aba "Funcionários" do Painel do dono é a equipe do HarasVet (`users`), não o legado.
+- **Não mexer nesse código legado antes da apresentação (começa em 02/12/2026), nem para remover**, sem pedido explícito do Lucas. A limpeza fica para depois, em fases (testes primeiro, depois a remoção, com migration nova que solta as colunas `cliente_id`/`fornecedor_id`/`funcionario_id` de `lancamentos` antes de apagar as 4 tabelas; o tenant fora da lista da clínica deve passar a ficar **sem catálogo**, não cair no catálogo da clínica).
+- **Sem mistura de contextos** (exigência do Lucas): texto, vitrine, documentação, exemplos, testes novos, respostas e decisões falam só do HarasVet. Termo contábil que aparecer em código ou teste é legado, nunca "o outro domínio". Se um pedido misturar contextos, sinalizar em vez de seguir.
+- **Lixeira e arquivo (decisão do Lucas, 01/12/2026)**: arquivar esconde o cadastro das listas, sem prazo, e pode desarquivar; excluir manda para a lixeira, que apaga de vez após 90 dias (sem estado "arquivado" no meio). **Feito (01/12):** o comando diário `sentinel:apagar-lixeira-expirada` (RF11: apagar o que venceu na lixeira; o nome antigo `sentinel:arquivar-expirados` é apelido, então o atalho do instalador segue valendo) apaga tutor, pet e item do catálogo vencidos e pula o que ainda tem vínculo (FK `restrictOnDelete`, nunca em cascata, prontuário protegido); restaurar da lixeira e "excluir de vez" (RF12) valem para qualquer item na lixeira, com senha de administrador; migration `2026_12_01_100000` devolve à lixeira, com 90 dias novos, quem estava "arquivado". A coluna `arquivado_em` continua no banco, sem uso. **Pendente:** arquivar/desarquivar existe só para o pet (`arquivar_pet`/`reativar_pet`, coluna `inativado_em`); falta o mesmo para o tutor (o item do catálogo foi feito em 01/12: `arquivar_item_catalogo`/`reativar_item_catalogo`, coluna `inativado_em`), e a tela da lixeira só tem o botão "Restaurar" (excluir de vez à mão só pelo chat).
+
 - **Stack**: 100% PHP/Laravel (Blade, Tailwind, JS vanilla). Nunca introduzir outra linguagem de programação neste projeto.
 - **Provedor de IA**: API da Anthropic (Messages API, `POST https://api.anthropic.com/v1/messages`, com `tools`/`tool_choice`), modelo `claude-haiku-5-5` (escolhido na bateria de 13/11; `claude-sonnet-5-5` como alternativa), em chamada HTTP REST única, stateless, sem SDK e sem pacote novo, pelo `Http` do Laravel. É o único provedor (decisão do Lucas, 13/11): o Azure foi removido, e `SENTINEL_IA_PROVEDOR` com qualquer valor diferente de `anthropic` falha fechado. Nunca usar Agent Service, Assistants API ou Managed Agents (threads, runs, polling). O provedor fica isolado em `app/Services/AiAgentService.php`, nunca chamado de outro lugar. A resposta da Anthropic é traduzida para o mesmo formato interno, e o motor (RBAC, tenant, Revisar → Confirmar, auditoria) não muda. Configuração: `ANTHROPIC_API_KEY` (só no .env), `ANTHROPIC_MODEL`, opcionais `ANTHROPIC_EFFORT` (padrão `low`), `ANTHROPIC_MAX_TOKENS` (8000) e `ANTHROPIC_VERSION` (`2026-10-21`). O `claude-sonnet-5-5` recusa `tool_choice` forçado: a tool solicitada vai com `tool_choice: auto`, só ela oferecida e uma instrução no system, e o servidor continua conferindo a divergência (AI_INTENT_MISMATCH).
 - **Git**: Claude Code nunca executa `git add`, `git commit`, `git push` ou qualquer comando que altere o histórico. Apenas sugere mensagem de commit como texto.
-- **Arquitetura**: já está fechada e documentada no Notion (workspace "SENTINEL", página "Arquitetura") e em `documentacao/Documentacao-Sentinel1.2.docx` (Documentação 1.2, de 04/11/2026, vigente — arquivos anteriores em `documentacao/versoes-antigas/`, ex.: `Sentinel_0.x.docx`, `Sentinel_Doc_0.5.docx`, estão desatualizados). Não decidir ou alterar decisão de arquitetura autonomamente — se um conflito aparecer entre uma instrução e o que está documentado, sinalizar e perguntar, nunca escolher sozinho.
-- **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2; ver "Dados de contato e documento" abaixo para o que a equipe vê em claro). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
-- **Branches**: a `main` é a clínica (fast-forward em 15/11, commit `44f4a1f`). A contabilidade ficou na tag `contabilidade-plano-b` (aponta para `03b8505`); não é mais "plano B na main" e a clínica não está mais pendente de merge.
+- **Arquitetura**: já está fechada e documentada no Notion (workspace "SENTINEL", página "Arquitetura") e em `documentacao/Documentacao-Sentinel1.4.docx` (Documentação 1.4, de 29/11/2026, vigente — a 1.2 e a 1.3 e os arquivos em `documentacao/versoes-antigas/` estão desatualizados; a 1.4 ainda diz que PIN errado encerra a proposta e que CPF é mascarado em todo lugar, o que o CLAUDE.md corrige: ver "Fluxo de escrita do agente"). Não decidir ou alterar decisão de arquitetura autonomamente — se um conflito aparecer entre uma instrução e o que está documentado, sinalizar e perguntar, nunca escolher sozinho.
+- **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. Calibragem do Lucas (30/11): não há dado sensível no protótipo; o único segredo que não pode vazar é a chave da Anthropic (que tem limite de gasto). Segurança proporcional, sem travar o trabalho. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2; ver "Dados de contato e documento" abaixo para o que a equipe vê em claro). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
+- **Branches**: a `main` é a clínica (fast-forward em 15/11, commit `44f4a1f`). A contabilidade (fora de escopo, ver "Escopo do produto") ficou na tag `contabilidade-plano-b` (aponta para `03b8505`); não é mais "plano B na main" e a clínica não está mais pendente de merge.
 - Não instalar `laravel/boost` nem qualquer pacote sugerido automaticamente por templates padrão do Laravel sem autorização explícita a cada vez.
 
 ## Pendências conhecidas (não resolver sem pedido explícito)
 
-- `tenant_id` está sem foreign key em **todas as 6 tabelas de domínio**: `lancamentos`, `categorias_lancamento`, `clientes`, `fornecedores`, `funcionarios`, `notas_fiscais` (ver comentário em cada migration `create_*_table`), e também em `users` (migration `add_papel_e_tenant_id_to_users_table`, RF10). Motivo: a tabela de tenants/empresas ainda não existe. **Criar a FK em todas quando a entidade de tenants/empresas for implementada.**
+- `tenant_id` está sem foreign key em **todas as 6 tabelas de domínio** (hoje só `lancamentos` e `categorias_lancamento` servem à clínica, como despesas; `clientes`, `fornecedores`, `funcionarios` e `notas_fiscais` são legado da contabilidade e serão apagadas): `lancamentos`, `categorias_lancamento`, `clientes`, `fornecedores`, `funcionarios`, `notas_fiscais` (ver comentário em cada migration `create_*_table`), e também em `users` (migration `add_papel_e_tenant_id_to_users_table`, RF10). Motivo: a tabela de tenants/empresas ainda não existe. **Criar a FK em todas quando a entidade de tenants/empresas for implementada.**
 - **RF10 (autenticação e restauração da lixeira com senha de administrador)**: autenticação implementada na Fase 3 (23/09), só com o que o Laravel traz: login/logout por sessão (`AutenticacaoController`, `Auth::attempt`, `session()->regenerate()`/`invalidate()`), throttle de 5 tentativas/min por e-mail + IP, rotas do agente atrás do middleware `auth`. Papel e tenant vêm do usuário logado (`users.papel`/`users.tenant_id`) via `App\Services\ContextoUsuario`, que falha fechado (lança `AuthenticationException` sem usuário, papel ou tenant; não há fallback em `config/sentinel.php`). A auditoria grava o `user_id` real. A reautenticação existe como mecanismo (`App\Services\ReautenticacaoAdmin::confirmar($email, $senha)`: admin do mesmo tenant + `Hash::check`), e o `bool` dela é o que deve alimentar `restaurarDaLixeira(..., $reautenticadoComoAdmin)`. **Pendente para a Fase 4: expor a restauração da lixeira (tela ou tool do agente) chamando `ReautenticacaoAdmin` antes de restaurar** — hoje nenhum código de produção chama `restaurarDaLixeira`. Sem cadastro público, recuperação de senha, verificação de e-mail, 2FA ou "lembrar de mim" (usuários locais vêm do seeder ou de `sentinel:preparar-acesso`; novas senhas aleatórias são exibidas somente na criação, sem gravação em logs).
-- **RF11 — agendamento do arquivamento**: `sentinel:arquivar-expirados` está agendado (`daily`) em `routes/console.php`, mas nada dispara `php artisan schedule:run` nesta máquina. É infra do SO (ex.: Agendador de Tarefas do Windows chamando `schedule:run` a cada minuto), fora do alcance do código. Sem isso o arquivamento só acontece se o comando for rodado à mão.
+- **RF11 — agendamento do arquivamento**: `sentinel:arquivar-expirados` está agendado (`daily`) em `routes/console.php`, mas nada dispara `php artisan schedule:run` nesta máquina. É infra do SO (ex.: Agendador de Tarefas do Windows chamando `schedule:run` a cada minuto), fora do alcance do código. Desde 30/11 o `instalar.bat` cria, sem administrador e sem pergunta, um atalho em Inicializar do usuário que roda `sentinel:arquivar-expirados` a cada entrada no Windows (o `schtasks /SC ONLOGON` foi recusado por falta de administrador); sem esse atalho ou a tarefa, o arquivamento só acontece se o comando for rodado à mão.
 - **Banco: MySQL local (Laragon) no TCC. pgsql e Supabase estão fora de escopo.** Decisão de 10/11/2026: o banco fica em MySQL local (Laragon) no TCC, porque não foi possível conectar a servidores de banco externos (Supabase/pgsql) a partir do ambiente de desenvolvimento (teste de 23/09, na rede do SENAI: o handshake TCP completa, mas os pacotes do protocolo Postgres são descartados — porta 5432 do Session pooler). Nuvem só se o projeto virar produto. Enquanto for TCC, pgsql e Supabase não são pendência: nada é compilado, testado nem adaptado para eles. Só como referência, para o caso de o projeto virar produto (o destino pensado em 10/09 era Supabase Postgres, sa-east-1, por LGPD e portabilidade), a migração pediria: (1) `DB_CONNECTION=pgsql` + `DB_URL` no `.env` (template comentado em `.env.example`), usando a string do **Session pooler** — a Direct connection do Supabase só tem endereço IPv6 e não funciona em rede sem IPv6; (2) extensões `pdo_pgsql`/`pgsql` ativas no `php.ini` (o `instalar.bat` habilita `zip`, `openssl`, `mbstring`, `curl`, `pdo_mysql`, `mysqli` e `fileinfo`, mas não as de Postgres); (3) trocar `like` por `ilike` nos `buscarPorFiltro($nome)` de Cliente, Fornecedor e Funcionario (no Postgres `LIKE` diferencia maiúsculas); (4) adaptar o `instalar.bat`, que hoje grava `DB_CONNECTION=mysql` no `.env` e deixa o `php artisan migrate --force` criar o banco (a senha, `DB_PASSWORD`, é preenchida manualmente — o script não grava senha) — uma versão já adaptada para Supabase (sem Laragon) está no commit `32a7cac`; (5) `migrate:fresh --seed` no Supabase. Onde a verificação parou: as 13 primeiras migrations foram compiladas com o grammar `pgsql` em modo `pretend`, sem erros (as 11 primeiras antes de 23/09, 42 statements; a 12ª, `add_papel_e_permitido_to_audit_logs`, e a 13ª, `add_papel_e_tenant_id_to_users`, em 23/09). As que vieram depois não foram compiladas e não serão no TCC: a 14ª (`add_proposto_autorizacao_tempo_e_origem_to_audit_logs`), a 15ª (`add_valores_anteriores_to_audit_logs`), a 16ª (`add_lote_id_to_audit_logs`, UUID indexado) e as 15 da clínica veterinária (`2026_11_09_100000` a `100014`).
-- **`NotaFiscalRequest` sem escopo de tenant no próprio arquivo** — as regras
+- **[LEGADO da contabilidade, sai na limpeza] `NotaFiscalRequest` sem escopo de tenant no próprio arquivo** — as regras
   `exists:clientes,id`/`exists:fornecedores,id`/`exists:lancamentos,id` não
   filtram por tenant. Hoje sem risco: `AiAgentService::validar()` reescreve
   toda regra `exists:` via `escoparPorTenant()` antes de validar, então o
@@ -63,8 +71,9 @@
     alguém gerar outro; "Revogar" zera. O dono gera e revoga o próprio PIN e o
     dos supervisores (não o de outro dono) e marca o supervisor do setor. O
     dono sem PIN não autoriza, e a senha de login dele não serve como PIN. O
-    Admin da clínica só gerencia PINs: nenhuma tool, sem auditoria, sem
-    autorizar a lixeira nem estorno.
+    Admin da clínica não tem tool do agente, não vê auditoria e não autoriza a
+    lixeira nem estorno. **Na `/supervisao`, desde 01/12 (decisão do Lucas),
+    dono e Administrador têm o mesmo poder** (ver "Equipe, catálogo e estoque").
   - O estorno (cobrança paga e venda paga) é por itens: `estornar_cobranca` e
     `estornar_venda`, modo `tudo` | `tudo_menos_prontuario` | `itens` (argumento
     `linhas`). Valor = preço copiado na linha × quantidade; a IA nunca informa
@@ -73,7 +82,35 @@
     `estorno_itens`. Autoriza o PIN do supervisor do setor ou do dono (a
     senha de login do dono não vale mais). O Revisar congela o plano mostrado
     no card. Cancelar cobrança/venda não paga continua sem PIN.
-- **RF03 — `conciliar_lancamentos_em_lote`** (papel mínimo operador): período
+- **Equipe, catálogo e estoque (decisões do Lucas, 01/12; detalhe em
+  `.claude/decisoes/2026-12-01.md`)**:
+  - **/supervisao**: dono e Administrador marcam setor de supervisor, geram e
+    revogam PIN, ligam e desligam conta, **cadastram funcionário** (senha
+    provisória mostrada uma vez, pede a senha de login de quem age), editam,
+    redefinem senha, arquivam (conta desligada e escondida, sem prazo),
+    excluem (lixeira de 90 dias, na própria tela: filtro Excluídos), restauram
+    e apagam de vez (só sem vínculo; o comando diário também apaga o vencido).
+    Travas: ninguém mexe na própria conta nem na do dono; a conta de um
+    Administrador, e a criação de um, é só do dono. `EquipeService`,
+    `SupervisaoController`; `users.arquivado_em` e `SoftDeletes` em `User`
+    (as relações `belongsTo(User)` usam `withTrashed()`).
+  - **Dois estoques, um por setor** (o `setor` do item; sem tabela nova). O setor
+    vem do papel (`CatalogoDaClinica::setoresDoCatalogo`): recepção e
+    veterinário = clínica; atendente e vendedor = petshop; dono = os dois;
+    Administrador = nenhum. Item de outro setor é "inexistente"
+    (`Agente/CatalogoDoSetor`). Funcionário do setor (sem PIN) cadastra,
+    altera (inclusive preço) e dá entrada de estoque. **Com PIN do supervisor
+    do setor do item ou do dono, digitado no card na conta do funcionário (como
+    o estorno): excluir item, arquivar/reativar (`catalogo_itens.inativado_em`)
+    e recontagem (`ajustar_estoque`: saldo contado, motivo obrigatório, saldo
+    antes na auditoria).** Mudar preço no cadastro não pede PIN; desconto e preço
+    editado na venda continuam com PIN. `tipo`/`setor`/`controla_estoque`/
+    `exige_receita` não mudam depois de cadastrado (decisão antiga mantida).
+  - **Tela "Nova venda"** em `/vendas` (só React): a equipe monta o carrinho e o
+    `/agente/formulario` abre o card de `registrar_venda` já com os itens
+    (`catalogo_item_id` e `quantidade`, nunca preço); o servidor decide preço,
+    setor, estoque e PIN no Revisar/Confirmar.
+- **[LEGADO da contabilidade, fora de escopo, sai na limpeza] RF03 — `conciliar_lancamentos_em_lote`** (marcar vários lançamentos pendentes como conciliados de uma vez, tudo ou nada; papel mínimo operador): período
   obrigatório e categoria opcional; status fixo pendente → conciliado.
   - O servidor resolve o filtro uma vez, no tenant; 0 itens responde em texto,
     mais de 25 recusa pedindo para restringir o filtro (nunca trunca).
@@ -105,7 +142,7 @@ Notion, quando todas as fases/etapas do projeto estiverem concluídas.
 - Autonomia: com o plano aprovado, siga até o fim do bloco sem parar.
 - Suposição não confirmada ou decisão de implementação, escopo, UX ou
   comportamento do agente: decida pela opção mais simples e coerente com a
-  Documentação 1.2, registre em `.claude/decisoes/AAAA-MM-DD.md` (o que
+  Documentação 1.4, registre em `.claude/decisoes/AAAA-MM-DD.md` (o que
   decidiu, a alternativa descartada, por quê) e siga.
 - Pare só em: (1) ação irreversível (perda de dado que os seeders não
   recriam, apagar arquivo fora da tarefa); (2) conflito com decisão de

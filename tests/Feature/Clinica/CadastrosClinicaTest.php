@@ -92,8 +92,6 @@ class CadastrosClinicaTest extends TestCase
         $dono = $this->usuarioClinica('dono');
         $tutor = $this->tutor();
         $tutores->excluir($tutor->id, self::T);
-        $this->travel((int) config('sentinel.retencao_lixeira_dias') + 1)->days();
-        $this->artisan('sentinel:arquivar-expirados')->assertSuccessful();
 
         $this->assertFalse($tutores->excluirDefinitivo($tutor->id, self::T, $admin->id)['excluido']);
         $this->assertSame(1, Tutor::withTrashed()->whereKey($tutor->id)->count());
@@ -104,7 +102,7 @@ class CadastrosClinicaTest extends TestCase
         $this->assertSame(['admin' => $dono->id], $reautenticacao->autorizar($dono->email, 'password'), 'o dono continua autorizando a lixeira');
     }
 
-    public function test_tutor_pet_e_item_vao_da_lixeira_ao_arquivo_e_sao_excluidos_de_vez(): void
+    public function test_tutor_pet_e_item_vao_para_a_lixeira_e_tutor_e_pet_sao_excluidos_de_vez(): void
     {
         $tutores = app(TutorService::class);
         $pets = app(PetService::class);
@@ -117,13 +115,10 @@ class CadastrosClinicaTest extends TestCase
         $pets->excluir($pet->id, self::T);
         $item->delete();
 
-        $this->travel((int) config('sentinel.retencao_lixeira_dias') + 1)->days();
-        $this->artisan('sentinel:arquivar-expirados')->assertSuccessful();
-
         // Tutor e pet têm dependentes sem lixeira (vendas, mensagens, agendamentos, prontuários): antes, quebrava.
         $this->assertTrue($tutores->excluirDefinitivo($tutor->id, self::T, $dono->id)['excluido']);
         $this->assertTrue($pets->excluirDefinitivo($pet->id, self::T, $dono->id)['excluido']);
-        $this->assertNotNull($item->fresh()->arquivado_em);
+        $this->assertNotNull(\App\Models\CatalogoItem::onlyTrashed()->find($item->id), 'o item segue na lixeira, sem estado arquivado');
         $this->assertSame(0, Tutor::withTrashed()->whereKey($tutor->id)->count() + Pet::withTrashed()->whereKey($pet->id)->count());
     }
 

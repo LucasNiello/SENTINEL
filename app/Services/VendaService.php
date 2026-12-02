@@ -49,15 +49,16 @@ class VendaService
      * @param  array{tipo?: mixed, valor?: mixed, motivo?: mixed}|null  $geral  desconto geral (tipo reais|percentual, valor digitado, motivo)
      */
     public function registrar(array $itens, int $vendedorId, ?int $tutorId, ?string $formaPagamento, int $tenantId, ?int $petId = null, ?int $agendamentoId = null,
-        array $ajustes = [], ?array $geral = null, ?int $autorizadorId = null, bool $emPrevia = false): Venda
+        array $ajustes = [], ?array $geral = null, ?int $autorizadorId = null, bool $emPrevia = false, ?string $documento = null): Venda
     {
-        return DB::transaction(function () use ($itens, $vendedorId, $tutorId, $formaPagamento, $tenantId, $petId, $agendamentoId, $ajustes, $geral, $autorizadorId, $emPrevia) {
+        return DB::transaction(function () use ($itens, $vendedorId, $tutorId, $formaPagamento, $tenantId, $petId, $agendamentoId, $ajustes, $geral, $autorizadorId, $emPrevia, $documento) {
             $vendedor = $this->doTenant(User::class, $vendedorId, $tenantId, 'o vendedor');
             if ($formaPagamento !== null && ! in_array($formaPagamento, ['dinheiro', 'pix', 'cartao'], true)) {
                 throw new RegraDeNegocioException('A forma de pagamento deve ser dinheiro, pix ou cartao.');
             }
             ['tutor_id' => $tutorId, 'pet_id' => $petId, 'agendamento_id' => $agendamentoId] = $this->vinculos($tutorId, $petId, $agendamentoId, $tenantId);
 
+            $documentoNota = $this->documentoDaNota($documento);
             $linhas = $this->conferirItens($itens, $tenantId);
             $setor = $linhas[0]['item']->setor;
 
@@ -79,6 +80,7 @@ class VendaService
                 'pago_em' => $formaPagamento === null ? null : now(),
                 'tenant_id' => $tenantId,
             ]);
+            $this->gravarDocumento($venda, $documentoNota, $tutorId, $tenantId);
 
             // 29/11: ajustes por item do catálogo (nunca por posição: itens repetidos viram uma linha só).
             $ajustesPorItem = [];
@@ -123,13 +125,13 @@ class VendaService
      *
      * @return array{setor: string, linhas: array<int, array{descricao: string, quantidade: int, subtotal_centavos: int}>, total_centavos: int, avisos: string[]}
      */
-    public function previa(array $itens, int $vendedorId, ?int $tutorId, int $tenantId, ?int $petId = null, ?int $agendamentoId = null, array $ajustes = [], ?array $geral = null): array
+    public function previa(array $itens, int $vendedorId, ?int $tutorId, int $tenantId, ?int $petId = null, ?int $agendamentoId = null, array $ajustes = [], ?array $geral = null, ?string $documento = null): array
     {
         DB::beginTransaction();
 
         try {
             // Em prévia o PIN não é cobrado (nada é gravado); a pergunta "precisa de PIN?" é exigePinNaVenda.
-            $venda = $this->registrar($itens, $vendedorId, $tutorId, null, $tenantId, $petId, $agendamentoId, $ajustes, $geral, null, true);
+            $venda = $this->registrar($itens, $vendedorId, $tutorId, null, $tenantId, $petId, $agendamentoId, $ajustes, $geral, null, true, $documento);
             $linhas = $venda->itens()->orderBy('id')->get();
             $descontoLinhas = (int) $linhas->sum('desconto_centavos');
 
@@ -350,6 +352,39 @@ class VendaService
         return false;
     }
 
+
+    /** CPF/CNPJ digitado na tela de venda: vazio = nenhum; o que veio é conferido pelos dígitos e fica formatado. */
+    private function documentoDaNota(?string $documento): ?string
+    {
+        $documento = $documento === null ? '' : trim($documento);
+        if ($documento === '') {
+            return null;
+        }
+        if (\App\Support\Documento::tipo($documento) === null) {
+            throw new RegraDeNegocioException('O CPF ou CNPJ não confere: confira os dígitos.');
+        }
+
+        return \App\Support\Documento::formatar($documento);
+    }
+
+    /**
+     * 01/12: o documento vai para a nota (documento_recibo). Só com cliente cadastrado E sem documento no cadastro ele também é salvo
+     * lá, para as próximas vendas; sem cliente, nunca (cliente aleatório). Cadastro que já tem documento não é alterado.
+     */
+    private function gravarDocumento(Venda $venda, ?string $documento, ?int $tutorId, int $tenantId): void
+    {
+        if ($documento === null) {
+            return;
+        }
+        $venda->forceFill(['documento_recibo' => $documento])->save();
+        if ($tutorId === null) {
+            return;
+        }
+        $tutor = Tutor::query()->where('tenant_id', $tenantId)->find($tutorId);
+        if ($tutor !== null && trim((string) $tutor->documento) === '') {
+            $tutor->forceFill(['documento' => $documento, 'tipo_pessoa' => \App\Support\Documento::tipo($documento) === 'cnpj' ? 'juridica' : 'fisica'])->save();
+        }
+    }
 
     /**
      * Tutor, pet e agendamento da venda: todos do tenant e coerentes entre si (o pet é o do agendamento e o do
@@ -583,6 +618,9 @@ class VendaService
             $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->find($id)
                 ?? throw new RegraDeNegocioException("Não encontrei o item do catálogo #{$id}.");
 
+            if ($item->inativado_em !== null) {
+                throw new RegraDeNegocioException("{$item->nome_comercial} está arquivado e não pode ser vendido. Reative o item antes.");
+            }
             if ($item->exige_receita) {
                 throw new RegraDeNegocioException("{$item->nome_comercial} exige receita e não pode ser vendido no balcão.");
             }

@@ -1399,7 +1399,7 @@ class AiAgentService
      * tenant da proposta pelo agente; registro de outro tenant ou na lixeira responde
      * igual a inexistente.
      */
-    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null): array
+    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null, ?array $itens = null): array
     {
         $definicao = $this->catalogo()[$tool] ?? null;
 
@@ -1431,6 +1431,15 @@ class AiAgentService
         // registros do tenant, e o Revisar valida o vínculo de novo).
         if ($tutorId !== null && $tool === 'criar_pet' && $definicao['localizar'] === null) {
             $argumentos['tutor_id'] = $tutorId;
+        }
+
+        // 01/12: a tela Nova venda abre o card já com o carrinho (só catalogo_item_id e quantidade, nunca preço).
+        if ($tool === 'registrar_venda') {
+            if ($itens === null || $itens === []) {
+                return ['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_VALIDATION_ERROR',
+                    'http_status' => 422, 'mensagem' => 'Escolha ao menos um item para a venda.'];
+            }
+            $argumentos['itens'] = array_values(array_map(fn (array $i) => ['catalogo_item_id' => (int) $i['catalogo_item_id'], 'quantidade' => (int) $i['quantidade']], $itens));
         }
 
         if ($definicao['preparar'] !== null) {
@@ -2468,8 +2477,8 @@ class AiAgentService
 
     /**
      * As tools da lixeira: consultar_lixeira e, por entidade, excluir_* (vai para a lixeira se
-     * nada depender dele, RF08/RF09), restaurar_* (RF10) e excluir_definitivo_* (só arquivado,
-     * RF12). Restaurar e excluir de vez pedem a senha de um admin no card ("reautenticar").
+     * nada depender dele, RF08/RF09), restaurar_* (RF10) e excluir_definitivo_* (só o que está na
+     * lixeira, RF12; depois de 90 dias o comando diário apaga sozinho, RF11). Restaurar e excluir de vez pedem a senha de um admin no card ("reautenticar").
      * As regras de dependência e de "pai" ficam nos services; aqui, só o vínculo.
      *
      * @return array<int, array<string, mixed>>
@@ -2478,7 +2487,7 @@ class AiAgentService
     {
         $tools = [$this->definirTool(
             nome: 'consultar_lixeira',
-            descricao: 'Lista o que está na lixeira (excluído, ainda dá para restaurar) e o que já foi arquivado, opcionalmente por tipo de registro e por situação. Ação de leitura — não exige confirmação.',
+            descricao: 'Lista o que está na lixeira (excluído, ainda dá para restaurar; depois de 90 dias é apagado de vez), opcionalmente por tipo de registro. Ação de leitura — não exige confirmação.',
             tipo: 'leitura',
             risco: 'leitura',
             acao: 'consultar',
@@ -2486,8 +2495,9 @@ class AiAgentService
             // DECISÃO PENDENTE (Lucas): papel mínimo da lixeira. Padrão do plano aprovado: operador (quem pede para restaurar).
             papeis: self::PAPEIS_OPERADOR,
             propriedades: [
-                'tipo' => ['type' => 'string', 'enum' => array_keys($lixeiras)],
-                'situacao' => ['type' => 'string', 'enum' => ['lixeira', 'arquivado']],
+                // Clínica: "tutor_cpf" e "tutor_cnpj" separam clientes pessoa física e jurídica (filtro da tela Lixeira).
+                'tipo' => ['type' => 'string', 'enum' => [...array_keys($lixeiras), ...(isset($lixeiras['tutor']) ? ['tutor_cpf', 'tutor_cnpj'] : [])]],
+                'situacao' => ['type' => 'string', 'enum' => ['lixeira']],
                 'nome' => ['type' => 'string', 'description' => 'Parte do nome (ou da descrição/número) do registro, quando o pedido cita um específico (ex.: "Fábio Rocha"). Sem isso, lista tudo.'],
             ],
             obrigatorios: [],
@@ -2516,10 +2526,10 @@ class AiAgentService
                     fn (int $id, int $t) => $servico->restaurarDaLixeira($id, $t, $this->autorizadoPor() !== null),
                     "Restaurar {$nome}", Str::ucfirst($nome)." restaurad{$o} da lixeira", 'Restaurar', "restaurad{$o}",
                     "Restaura {$rotulo} que está na lixeira, achado pelo id ou por {$buscaPor}. Exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de escrita — exige confirmação humana antes de ser executada."],
-                ["excluir_definitivo_{$sufixo}", 'exclusao', 'excluir_definitivo', self::PAPEIS_ADMIN, 'arquivado', ' entre os arquivados', 'motivoParaNaoExcluirDeVez',
+                ["excluir_definitivo_{$sufixo}", 'exclusao', 'excluir_definitivo', self::PAPEIS_ADMIN, 'lixeira', ' na lixeira', 'motivoParaNaoExcluirDeVez',
                     fn (int $id, int $t) => $servico->excluirDefinitivo($id, $t, $this->autorizadoPor()),
                     "Excluir de vez: {$nome}", Str::ucfirst($nome)." excluíd{$o} de vez", 'Excluir de vez', "excluíd{$o} de vez",
-                    "Exclui de vez, sem volta, {$rotulo} que já foi arquivado (passou do prazo da lixeira), achado pelo id ou por {$buscaPor}. Só administrador; exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de exclusão — exige confirmação humana antes de ser executada."],
+                    "Exclui de vez, sem volta, {$rotulo} que está na lixeira, achado pelo id ou por {$buscaPor}. Só administrador; exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de exclusão — exige confirmação humana antes de ser executada."],
             ] as [$tool, $risco, $acao, $papeis, $situacao, $onde, $motivo, $operacao, $titulo, $sucesso, $botao, $feito, $descricao]) {
                 $localizar = $localizarEm($situacao);
                 $naoEncontrei = 'Não encontrei '.$rotulo;
@@ -2534,7 +2544,7 @@ class AiAgentService
                     // DECISÃO PENDENTE (Lucas): papéis da lixeira. Padrão fechado do plano aprovado: excluir e
                     // excluir de vez só admin; restaurar com o "papeis" da lixeira de cada domínio + senha de admin
                     // (contabilidade: o papel de criar/alterar a entidade; clínica: só o dono, item C de 12/11).
-                    papeis: $papeis,
+                    papeis: $acao === 'excluir' ? ($lixeira['papeis_excluir'] ?? $papeis) : $papeis,
                     propriedades: $propriedades,
                     obrigatorios: [],
                     executar: fn (array $a) => $this->executarNaLixeira($a, $naoEncontrei, $onde, $operacao),
@@ -2554,7 +2564,8 @@ class AiAgentService
                         return $frase === null ? null : ['campo' => 'id', 'motivo' => $frase];
                     },
                     resumo: $lixeira['colunas'],
-                    reautenticar: $acao !== 'excluir',
+                    // 01/12: excluir item do catálogo pede o PIN do supervisor do setor (ou do dono), na conta do funcionário.
+                    reautenticar: $acao !== 'excluir' ? true : (($lixeira['excluir_com_pin'] ?? false) ? 'estorno' : false),
                     feito: $feito,
                     onde: $onde,
                     rotuloAcao: $botao,
@@ -2567,7 +2578,7 @@ class AiAgentService
 
     /**
      * Executor das tools da lixeira: chama o service pelo id da proposta e traduz o "não deu"
-     * em recusa com a frase dele (dependência, pai na lixeira, não arquivado, sem senha).
+     * em recusa com a frase dele (dependência, pai na lixeira, fora da lixeira, sem senha).
      * Registro que sumiu, mudou de situação ou é de outro tenant: "Não encontrei…".
      *
      * @param  Closure(int, int): array  $operacao
@@ -2590,20 +2601,26 @@ class AiAgentService
     }
 
     /**
-     * consultar_lixeira: o que está na lixeira e o que foi arquivado, do tenant, dos mais
+     * consultar_lixeira: o que está na lixeira, do tenant, dos mais
      * recentes para os mais antigos. Cada linha leva a ação que o papel atual pode abrir
-     * sem IA: "Restaurar" (na lixeira) ou "Excluir de vez" (arquivado).
+     * sem IA: "Restaurar".
      *
      * @return array<int, array<string, mixed>>
      */
     private function itensDaLixeira(array $lixeiras, array $filtros): array
     {
         $tipo = $filtros['tipo'] ?? null;
+        // Cliente pessoa física (CPF) ou jurídica (CNPJ): é o tutor, filtrado por tipo_pessoa (só na clínica).
+        $pessoa = null;
+        if (isset($lixeiras['tutor']) && in_array($tipo, ['tutor_cpf', 'tutor_cnpj'], true)) {
+            $pessoa = $tipo === 'tutor_cpf' ? 'fisica' : 'juridica';
+            $tipo = 'tutor';
+        }
         $situacao = $filtros['situacao'] ?? null;
         $nome = is_string($filtros['nome'] ?? null) ? trim($filtros['nome']) : '';
 
         // Filtro fora da lista (a IA não segue o enum à risca): nada, como numa consulta com filtro que não casa.
-        if (($tipo !== null && ! array_key_exists($tipo, $lixeiras)) || ! in_array($situacao, [null, 'lixeira', 'arquivado'], true)) {
+        if (($tipo !== null && ! array_key_exists($tipo, $lixeiras)) || ! in_array($situacao, [null, 'lixeira'], true)) {
             return [];
         }
 
@@ -2613,6 +2630,7 @@ class AiAgentService
         foreach ($tipo === null ? $lixeiras : [$tipo => $lixeiras[$tipo]] as $sufixo => $lixeira) {
             $registros = ($situacao === null ? $lixeira['modelo']::onlyTrashed() : $lixeira['modelo']::query()->naSituacao($situacao))
                 ->where('tenant_id', (int) $filtros['tenant_id'])
+                ->when($pessoa !== null && $sufixo === 'tutor', fn ($consulta) => $consulta->where('tipo_pessoa', $pessoa))
                 // 23/11: "a lixeira do Fábio Rocha" filtra pelo nome (coluna fixa da entidade; %, _ e ! escapados, como nos services).
                 ->when($nome !== '', fn ($consulta) => $consulta->whereRaw($lixeira['coluna_rotulo']." like ? escape '!'",
                     ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $nome).'%']))
@@ -2621,17 +2639,16 @@ class AiAgentService
                 ->get();
 
             foreach ($registros as $registro) {
-                $arquivado = $registro->arquivado_em !== null;
-                $acao = $arquivado ? "excluir_definitivo_{$sufixo}" : "restaurar_{$sufixo}";
+                $acao = "restaurar_{$sufixo}";
 
                 $itens[] = [
                     'tipo' => Str::ucfirst(FormularioTool::semArtigo($lixeira['rotulo'])),
                     'id' => (int) $registro->getKey(),
                     'nome' => $registro->getAttribute($lixeira['coluna_rotulo']),
-                    'situacao' => $arquivado ? 'Arquivado' : 'Na lixeira',
+                    'situacao' => 'Na lixeira',
                     'excluido_em' => $registro->deleted_at?->format('Y-m-d'),
-                    'restaurar_ate' => $arquivado ? null : $registro->deleted_at?->copy()->addDays($dias)->format('Y-m-d'),
-                    ...($this->podeEditar($acao) ? ['acao' => ['tool' => $acao, 'rotulo' => $arquivado ? 'Excluir de vez' : 'Restaurar']] : []),
+                    'restaurar_ate' => $registro->deleted_at?->copy()->addDays($dias)->format('Y-m-d'),
+                    ...($this->podeEditar($acao) ? ['acao' => ['tool' => $acao, 'rotulo' => 'Restaurar']] : []),
                     '_ordem' => $registro->deleted_at?->getTimestamp() ?? 0,
                 ];
             }

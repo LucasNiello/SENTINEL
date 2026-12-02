@@ -63,12 +63,11 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::get('/agenda', [ClinicaTelasController::class, 'agenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/cobrancas', [ClinicaTelasController::class, 'cobrancas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/vendas', [ClinicaTelasController::class, 'vendas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::get('/vendas/nova', [ClinicaTelasController::class, 'novaVenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 29/11: recibo (comprovante sem valor fiscal) de cobrança e venda PAGAS; documento do cliente só se ele pedir. O controller
         // confere domínio, tenant, papel e setor; o recibo lê tudo do servidor.
         Route::get('/cobrancas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'cobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
         Route::get('/vendas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'venda'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
-        Route::post('/cobrancas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoCobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
-        Route::post('/vendas/{id}/recibo/documento', [\App\Http\Controllers\ReciboController::class, 'documentoVenda'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,recibo-documento');
         // Até 18 dígitos: número maior não cabe em inteiro e daria erro em vez de 404.
         // 29/11: a ficha do pet em JSON para o card do cadastro no chat.
         Route::get('/pets/{id}/ficha', [ClinicaTelasController::class, 'petJson'])->where('id', '[0-9]{1,18}')->middleware('throttle:120,1,ficha-chat');
@@ -115,5 +114,15 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::post('/supervisao/pins/{id}/revogar', [SupervisaoController::class, 'revogarPin'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
         // 26/11: liga ou desliga a conta de um funcionário (só o Administrador/RH; o dono dá a ordem).
         Route::post('/supervisao/usuarios/{id}/ativo', [SupervisaoController::class, 'definirAtivo'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        // 01/12: cadastro e ciclo de vida da equipe (dono e Administrador, o mesmo poder): criar, editar, senha provisória,
+        // arquivar, excluir (lixeira de 90 dias), restaurar e excluir de vez. Ações sensíveis pedem a senha de login de quem age.
+        Route::post('/supervisao/usuarios', [SupervisaoController::class, 'criarUsuario'])->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}', [SupervisaoController::class, 'editarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/senha', [SupervisaoController::class, 'redefinirSenha'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/arquivar', [SupervisaoController::class, 'arquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/desarquivar', [SupervisaoController::class, 'desarquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir', [SupervisaoController::class, 'excluirUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/restaurar', [SupervisaoController::class, 'restaurarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir-definitivo', [SupervisaoController::class, 'excluirUsuarioDeVez'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
     });
 });

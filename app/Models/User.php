@@ -7,6 +7,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -16,7 +17,9 @@ use Illuminate\Notifications\Notifiable;
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable;
+    // SoftDeletes (01/12): funcionário excluído vai para a lixeira de 90 dias e some do login e das listas; o histórico
+    // (agenda, prontuário, vendas, auditoria) mostra o nome dele pelas relações com withTrashed().
+    use HasFactory, Notifiable, SoftDeletes;
 
     protected static function booted(): void
     {
@@ -54,6 +57,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'tenant_id' => 'integer',
             'ativo' => 'boolean',
+            'arquivado_em' => 'datetime',
         ];
     }
 }

@@ -44,6 +44,7 @@ $script:stage='Detectando ambiente'
 $secrets=New-Object 'Collections.Generic.List[string]'
 $tmp=$null; $lockHandle=$null; $exitCode=1; $state=@{}
 $avisos=New-Object 'Collections.Generic.List[string]'
+$script:etapa=0; $inicio=Get-Date
 # Senha das contas da clinica na DEMO DA BANCA (decisao do Lucas, 30/11): so vale se o .env e a variavel DEMO_SENHA estiverem vazios.
 # Producao real nunca usa senha fixa em arquivo versionado.
 $senhaDemoPadrao='Sentinel@2026'
@@ -62,7 +63,7 @@ function Redact([string]$text) {
     return ($text -replace '(?i)(://)[^\s/@]+:[^\s/@]+@','$1[REDACTED]@')
 }
 function Log([string]$text) { [IO.File]::AppendAllText($log,('{0:s} [{1}] {2}' -f (Get-Date),$stage,(Redact $text))+"`r`n",$utf8) }
-function Step($name) { $script:stage=$name; Write-Host "`n[...] $name"; Log 'Inicio' }
+function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(14,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
 function Ok($text) { Write-Host "[OK] $text" -ForegroundColor Green; Log $text }
 function Aviso($text) { Write-Host "[AVISO] $text" -ForegroundColor Yellow; Log $text; $avisos.Add($text) }
 function Run($exe,[string[]]$arguments,[switch]$AllowFailure) {
@@ -97,7 +98,7 @@ function New-Password {
 }
 function Download($url,$destination,$hash='',$algorithm='SHA256') {
     $uri=[uri]$url
-    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se)$') { throw 'Origem de download nao autorizada.' }
+    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com)$') { throw 'Origem de download nao autorizada.' }
     for ($attempt=1; $attempt -le 3; $attempt++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300
@@ -237,7 +238,7 @@ function Ensure-Php {
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
     $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
-    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli')
+    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3')   # pdo_sqlite/sqlite3: a suite de testes roda em SQLite em memoria (sem MySQL nem Laragon)
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
     foreach ($package in @($lock.packages)+@($lock.'packages-dev')+@((Get-Content composer.json -Raw | ConvertFrom-Json))) {
         $required+=@($package.require.PSObject.Properties | Where-Object Name -like 'ext-*' | ForEach-Object { $_.Name.Substring(4) })
@@ -482,7 +483,9 @@ function Ensure-MySql {
     $database=Db 'database'; if (!$database.ok) { throw "CREATE DATABASE/conexao recusada (codigo $($database.code)). Conceda acesso ao banco configurado." }
     Ok ('Banco '+$cfg.DB_DATABASE)
 }
-function Http-Ok($url) { try { return (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3).StatusCode -eq 200 } catch { return $false } }
+function Http-Ok($url,[int]$timeout=3) { try { $script:httpErro=''; $status=(Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec $timeout).StatusCode; if ($status -ne 200) { $script:httpErro="HTTP $status" }; return $status -eq 200 } catch { $script:httpErro=$_.Exception.Message; return $false } }
+# O 1o GET depois do optimize:clear compila views e abre a sessao: pode passar de 3 s no servidor de uma thread so. Tenta por ate 60 s.
+function Wait-Http($url) { $limite=(Get-Date).AddSeconds(60); while ($true) { if (Http-Ok $url 15) { return $true }; if ((Get-Date) -ge $limite) { return $false }; Start-Sleep -Seconds 1 } }
 function Own-Server([int]$port) {
     foreach ($listener in @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {
         $process=Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
@@ -523,10 +526,167 @@ function Update-Codigo {
     } finally { $env:GIT_TERMINAL_PROMPT=$oldPrompt; $env:GCM_INTERACTIVE=$oldGcm }
 }
 
+function Install-Emulador {
+    # Etapa opcional (01/12/2026): emulador Android para apresentar o Sentinel na tela de um celular. Tudo no perfil do usuario
+    # (%LOCALAPPDATA%\Android, sem administrador). Qualquer falha aqui vira aviso: nunca derruba a instalacao do Sentinel.
+    Step 'Emulador Android (opcional)'
+    $androidDir=$env:SENTINEL_ANDROID_DIR; if (!$androidDir) { $androidDir=Join-Path $env:LOCALAPPDATA 'Android' }
+    $sdk=Join-Path $androidDir 'Sdk'; $jdk=Join-Path $androidDir 'jdk-17'; $avd='Sentinel_Pixel7'
+    $avdHome=Join-Path $env:USERPROFILE '.android\avd'; $avdHomeCustom=$false
+    if ($env:SENTINEL_ANDROID_DIR) { $avdHome=Join-Path $androidDir 'avd'; $avdHomeCustom=$true }
+    $emu=Join-Path $sdk 'emulator\emulator.exe'; $adbExe=Join-Path $sdk 'platform-tools\adb.exe'
+    $imagem=Join-Path $sdk 'system-images\android-35\google_apis_playstore\x86_64\system.img'
+    $sm=Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'; $am=Join-Path $sdk 'cmdline-tools\latest\bin\avdmanager.bat'
+    $pronto=(Test-Path -LiteralPath $emu) -and (Test-Path -LiteralPath $adbExe) -and (Test-Path -LiteralPath $imagem) -and (Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))
+    if ($pronto) { }
+    elseif ($env:SENTINEL_EMULADOR -eq '1') { }
+    elseif ($env:SENTINEL_NONINTERACTIVE) { Ok 'Emulador Android pulado (modo automatico). Para instalar: SENTINEL_EMULADOR=1'; return }
+    elseif ($state.emulador -eq 'nao') { Ok 'Emulador Android pulado (voce recusou antes; apague .sentinel\state.json ou use SENTINEL_EMULADOR=1 para mudar)'; return }
+    else {
+        Write-Host '  Instalar tambem o emulador Android, para apresentar o Sentinel na tela de um celular?'
+        Write-Host '  Baixa cerca de 3 GB (uns 20 minutos), instala em %LOCALAPPDATA%\Android sem administrador'
+        Write-Host '  e aceita os termos de licenca do Android SDK em seu nome.'
+        $resposta=Read-Host '  Instalar? (S/N) [S]'
+        if ($resposta -and $resposta -notmatch '^\s*[sS]') { $state.emulador='nao'; Save-State; Ok 'Emulador Android pulado'; return }
+        $state.emulador='sim'; Save-State
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path $androidDir,$sdk | Out-Null
+        function Invoke-Sdk([string]$file,[string[]]$argumentos,[string]$entrada,[int]$minutos) {
+            # Start-Process com entrada redirecionada: responde "y" as licencas sem depender de aspas do cmd.
+            $saida=Join-Path $tmp ('sdk-'+[guid]::NewGuid().ToString('N')+'.txt')
+            $filho=Start-Process -FilePath $file -ArgumentList $argumentos -RedirectStandardInput $entrada -RedirectStandardOutput $saida -RedirectStandardError ($saida+'.err') -WindowStyle Hidden -PassThru
+            if (!$filho.WaitForExit($minutos*60000)) { try { $filho.Kill() } catch {}; throw "Tempo esgotado em $(Split-Path $file -Leaf)." }
+            $filho.WaitForExit()
+            $texto=[IO.File]::ReadAllText($saida)+[IO.File]::ReadAllText($saida+'.err')
+            Log ($texto.Substring([Math]::Max(0,$texto.Length-1500)))
+            return @{Code=$filho.ExitCode;Text=$texto}
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
+            Write-Host '  Baixando o Java 17 (Microsoft)...'
+            $zip=Join-Path $tmp 'jdk.zip'; Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip
+            $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+            $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
+            if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
+            Move-Item -LiteralPath $pasta.FullName -Destination $jdk
+            if ((Get-AuthenticodeSignature (Join-Path $jdk 'bin\java.exe')).Status -ne 'Valid') { Remove-Item -LiteralPath $jdk -Recurse -Force; throw 'Assinatura do Java invalida.' }
+        }
+        $env:JAVA_HOME=$jdk; $env:ANDROID_SDK_ROOT=$sdk; $env:ANDROID_HOME=$sdk
+        if ($avdHomeCustom) { New-Item -ItemType Directory -Force -Path $avdHome | Out-Null; $env:ANDROID_AVD_HOME=$avdHome }
+        if (!(Test-Path -LiteralPath $sm)) {
+            Write-Host '  Baixando as ferramentas do Android (Google)...'
+            $zip=Join-Path $tmp 'cmdline.zip'
+            Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862'
+            $dest=Join-Path $tmp 'cmdline-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+            New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'cmdline-tools') | Out-Null
+            if (Test-Path -LiteralPath (Join-Path $sdk 'cmdline-tools\latest')) { Remove-Item -LiteralPath (Join-Path $sdk 'cmdline-tools\latest') -Recurse -Force }
+            Move-Item -LiteralPath (Join-Path $dest 'cmdline-tools') -Destination (Join-Path $sdk 'cmdline-tools\latest')
+        }
+        $sim=Join-Path $tmp 'yes.txt'; Write-Utf8 $sim ((1..80 | ForEach-Object { 'y' }) -join "`r`n")
+        $nao=Join-Path $tmp 'no.txt'; Write-Utf8 $nao 'no'
+        if (!(Test-Path -LiteralPath $imagem) -or !(Test-Path -LiteralPath $emu) -or !(Test-Path -LiteralPath $adbExe) -or !(Test-Path -LiteralPath (Join-Path $sdk 'platforms\android-35'))) {
+            Write-Host '  Aceitando as licencas do Android SDK e baixando o emulador (cerca de 3 GB, aguarde)...'
+            $null=Invoke-Sdk $sm @('--licenses') $sim 10
+            $r=Invoke-Sdk $sm @('platform-tools','emulator','platforms;android-35','system-images;android-35;google_apis_playstore;x86_64') $sim 60
+            if (!(Test-Path -LiteralPath $imagem)) { throw "O sdkmanager nao instalou a imagem do Android (codigo $($r.Code)). Consulte o log." }
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))) {
+            Write-Host '  Criando o celular virtual (Pixel)...'
+            $lista=(Invoke-Sdk $am @('list','device','-c') $nao 3).Text
+            $aparelho='pixel'; foreach ($candidato in @('pixel_6','pixel_7')) { if ($lista -match "(?m)^$candidato\s*$") { $aparelho=$candidato } }
+            $null=Invoke-Sdk $am @('create','avd','-n',$avd,'-k','system-images;android-35;google_apis_playstore;x86_64','-d',$aparelho,'--force') $nao 5
+            if (!(Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))) { throw 'O avdmanager nao criou o celular virtual. Consulte o log.' }
+        }
+        # O padrao do avdmanager (1,5 GB) deixa o Android lento no primeiro boot e o Chrome trava: 4 GB e 4 nucleos.
+        $cfg=Join-Path $avdHome "$avd.avd\config.ini"
+        if (Test-Path -LiteralPath $cfg) {
+            $c=[IO.File]::ReadAllText($cfg)
+            $c=[regex]::Replace($c,'(?m)^hw\.ramSize\s*=.*$','hw.ramSize = 4096M'); $c=[regex]::Replace($c,'(?m)^hw\.cpu\.ncore\s*=.*$','hw.cpu.ncore = 4')
+            [IO.File]::WriteAllText($cfg,$c,$utf8)
+        }
+        $acel=(Run $emu @('-accel-check') -AllowFailure).Text
+        if ($acel -notmatch 'is installed and usable') {
+            Aviso 'O emulador nao tem aceleracao (WHPX): sem ela fica muito lento. Habilite "Plataforma de Hipervisor do Windows" (PowerShell como administrador: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform) e reinicie o PC.'
+        }
+        $linhaAvd=''; if ($avdHomeCustom) { $linhaAvd='set "ANDROID_AVD_HOME='+$avdHome+'"' }
+        $modelo=@'
+@echo off
+setlocal
+REM Abre o Sentinel (rodando neste PC em 127.0.0.1:8000) dentro do emulador Android, para apresentar na tela do celular.
+REM Pre-requisito: o Sentinel precisa estar no ar (rode o instalar.bat do projeto antes).
+set "SDK=@@SDK@@"
+@@AVDHOMELINE@@
+set "ADB=%SDK%\platform-tools\adb.exe"
+set "EMU=%SDK%\emulator\emulator.exe"
+set "AVD=@@AVD@@"
+set "URL=http://localhost:8000"
+
+echo.
+echo  SENTINEL no emulador Android
+echo  ----------------------------
+
+powershell.exe -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/up' -TimeoutSec 5).StatusCode | Out-Null; exit 0 } catch { exit 1 }"
+if errorlevel 1 (
+    echo  [ERRO] O Sentinel nao esta respondendo em http://127.0.0.1:8000
+    echo         Rode o instalar.bat do projeto primeiro e tente de novo.
+    pause
+    exit /b 1
+)
+echo  [OK] Sentinel no ar neste PC.
+
+"%ADB%" start-server >nul 2>&1
+"%ADB%" devices | findstr /R /C:"emulator-.*device$" >nul
+if errorlevel 1 (
+    echo  Ligando o emulador %AVD% ^(a primeira vez demora alguns minutos^)...
+    start "" "%EMU%" -avd %AVD% -gpu host -no-boot-anim -no-audio
+)
+
+echo  Esperando o Android iniciar...
+"%ADB%" wait-for-device
+:esperar
+for /f "delims=" %%b in ('"%ADB%" shell getprop sys.boot_completed 2^>nul') do set "BOOT=%%b"
+if not "%BOOT%"=="1" (
+    timeout /t 3 /nobreak >nul
+    goto esperar
+)
+echo  [OK] Android pronto.
+
+"%ADB%" reverse tcp:8000 tcp:8000 >nul
+echo  [OK] Ponte ligada: localhost:8000 do celular = Sentinel deste PC.
+
+REM Depois do boot, o Google Play ainda se atualiza por alguns minutos e deixa o Android lento: espera a carga baixar.
+echo  Esperando o Android assentar ^(ate 2 minutos^)...
+powershell.exe -NoProfile -Command "for ($i=0; $i -lt 12; $i++) { $l=[double](((& '%ADB%' shell cat /proc/loadavg) -split ' ')[0] -replace ',','.'); if ($l -lt 4) { break }; Start-Sleep 10 }"
+
+"%ADB%" shell am start -a android.intent.action.VIEW -d %URL% -n com.android.chrome/com.google.android.apps.chrome.Main >nul 2>&1
+echo  [OK] Abrindo %URL% no Chrome do emulador.
+echo.
+echo  Login: vet1@clinica.sentinel.br   Senha: Sentinel@2026
+echo.
+endlocal
+'@
+        $texto=$modelo.Replace('@@SDK@@',$sdk).Replace('@@AVD@@',$avd).Replace('@@AVDHOMELINE@@',$linhaAvd) -replace "`r?`n","`r`n"
+        $launcher=Join-Path $androidDir 'abrir-sentinel-no-emulador.bat'
+        Write-Utf8 $launcher $texto
+        if ($env:SENTINEL_ANDROID_DIR) { $script:emuInfo=$launcher }   # pasta personalizada (avancado/teste): nao mexe no atalho da Area de Trabalho
+        else {
+            Copy-Item -LiteralPath $launcher -Destination (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Abrir Sentinel no emulador.bat') -Force
+            $script:emuInfo='Abrir Sentinel no emulador.bat (Area de Trabalho)'; $script:emuLauncher=$launcher
+        }
+        Ok 'Emulador Android pronto (Pixel, Android 35 com Google Play, 4 GB)'
+    } catch {
+        Aviso "Nao foi possivel preparar o emulador Android: $($_.Exception.Message) O Sentinel nao foi afetado; rode o instalar.bat de novo para tentar outra vez."
+    }
+}
+
 try {
-    Write-Host '====================================================='
-    Write-Host ' SENTINEL - Ambiente de Desenvolvimento'
-    Write-Host '====================================================='
+    Write-Host ''
+    Write-Host '        .          ' -ForegroundColor Cyan
+    Write-Host '       /^\         ' -ForegroundColor Cyan
+    Write-Host '      |[o]|    S E N T I N E L' -ForegroundColor Cyan
+    Write-Host '      |   |    Agente de IA com confirmacao humana' -ForegroundColor DarkCyan
+    Write-Host '     /_____\   Instalador do ambiente local' -ForegroundColor DarkCyan
+    Write-Host ''
     if (![Environment]::Is64BitOperatingSystem) { throw 'Os runtimes oficiais deste instalador exigem Windows de 64 bits.' }
     foreach ($dir in @($local,(Split-Path $log),'storage\framework\cache\data','storage\framework\sessions','storage\framework\views','bootstrap\cache')) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $lockHandle=[IO.File]::Open((Join-Path $local 'bootstrap.lock'),'OpenOrCreate','ReadWrite','None')
@@ -567,10 +727,8 @@ try {
     else {
         foreach ($key in $seguros.Keys) {
             if ($cfg[$key] -eq $seguros[$key]) { continue }
-            if ($key -eq 'APP_DEBUG' -and !$env:SENTINEL_NONINTERACTIVE) {
-                Write-Host "[AVISO] APP_DEBUG=$($cfg[$key]) no .env existente: erros detalhados ficam visiveis na apresentacao." -ForegroundColor Yellow
-                if ((Read-Host 'Trocar APP_DEBUG para false agora? (S/N)') -match '^\s*[sS]') { Set-Env @{APP_DEBUG='false'}; Ok 'APP_DEBUG=false'; continue }
-            }
+            if ($key -eq 'APP_DEBUG') { Set-Env @{APP_DEBUG='false'}; Ok 'APP_DEBUG=false (erros detalhados desligados para a apresentacao)'; continue }
+            if ($key -eq 'SESSION_ENCRYPT') { Set-Env @{SESSION_ENCRYPT='true'}; Ok 'SESSION_ENCRYPT=true (sessao criptografada)'; continue }
             Aviso "$key=$($cfg[$key]) no .env existente; para a apresentacao use $key=$($seguros[$key]). O instalador nao alterou o .env."
         }
     }
@@ -651,20 +809,20 @@ try {
     $tlsResult=(Run $php @($tls) -AllowFailure).Text.Trim()
     if ($tlsResult -like 'OK *') { Ok 'HTTPS ate a API da Anthropic (certificados do PHP)' }
     else { Aviso "O PHP nao conseguiu abrir HTTPS para api.anthropic.com ($tlsResult). O agente de IA nao vai responder: confira rede, proxy e curl.cainfo no php.ini." }
+    Install-Emulador
     Step 'Agendador (RF11)'
-    # Na entrada do usuario, sem admin: o arquivamento e idempotente e nao depende da maquina ligada a meia-noite.
+    # Sem administrador e sem pergunta: atalho na pasta Inicializar do usuario, que roda o arquivamento (idempotente) a cada entrada
+    # no Windows. Se alguem ja criou a tarefa SENTINEL-arquivar-expirados no Agendador, ela vale e nada e criado.
     $tarefa='SENTINEL-arquivar-expirados'
-    $acao='\"'+$php+'\" \"'+(Join-Path $root 'artisan')+'\" sentinel:arquivar-expirados'
-    $manual="schtasks /Create /SC ONLOGON /TN `"$tarefa`" /TR `"$acao`" /F"
-    if ((Run 'schtasks.exe' @('/Query','/TN',$tarefa) -AllowFailure).Code -eq 0) { Ok "Tarefa $tarefa ja existe" }
+    $atalho=Join-Path ([Environment]::GetFolderPath('Startup')) "$tarefa.lnk"
+    if ((Run 'schtasks.exe' @('/Query','/TN',$tarefa) -AllowFailure).Code -eq 0) { Ok "Tarefa $tarefa ja existe no Agendador" }
+    elseif (Test-Path -LiteralPath $atalho) { Ok 'Arquivamento da lixeira ja agendado (atalho em Inicializar)' }
     else {
-        $resposta='N'; if (!$env:SENTINEL_NONINTERACTIVE) { $resposta=Read-Host "Criar a tarefa '$tarefa' (arquiva a lixeira expirada a cada entrada no Windows)? (S/N)" }
-        $criada=$false
-        if ($resposta -match '^\s*[sS]') {
-            if ((Run 'schtasks.exe' @('/Create','/SC','ONLOGON','/TN',$tarefa,'/TR',$acao,'/F') -AllowFailure).Code -eq 0) { $criada=$true; Ok "Tarefa $tarefa criada" }
-            else { Aviso 'O Windows recusou criar a tarefa (detalhes no log).' }
-        }
-        if (!$criada) { Aviso "Para criar a tarefa do RF11 depois, no Prompt de Comando (cmd): $manual" }
+        try {
+            $link=(New-Object -ComObject WScript.Shell).CreateShortcut($atalho)
+            $link.TargetPath=$php; $link.Arguments='"'+(Join-Path $root 'artisan')+'" sentinel:arquivar-expirados'; $link.WorkingDirectory=$root; $link.WindowStyle=7; $link.Description='SENTINEL: arquiva a lixeira expirada'; $link.Save()
+            Ok 'Arquivamento da lixeira agendado a cada entrada no Windows (atalho em Inicializar, sem administrador)'
+        } catch { Aviso "Nao foi possivel criar o atalho de Inicializar ($($_.Exception.Message)). Rode a mao: php artisan sentinel:arquivar-expirados" }
     }
     Step 'Iniciando SENTINEL'
     if (!(Own-Server $port)) {
@@ -679,16 +837,47 @@ try {
     }
     $deadline=(Get-Date).AddSeconds(30)
     while (!(Http-Ok "$url/up")) { if ((Get-Date) -ge $deadline) { throw 'HTTP /up nao retornou 200 em 30 segundos. Confira a janela Laravel e storage/logs/laravel.log.' }; Start-Sleep -Milliseconds 500 }
-    foreach ($path in @('/','/login','/agente')) { if (!(Http-Ok ($url+$path))) { throw "HTTP $path falhou. Consulte o log Laravel." }; Ok "GET $path" }
+    foreach ($path in @('/','/login','/agente')) { if (!(Wait-Http ($url+$path))) { throw "HTTP $path falhou apos 60 s ($httpErro). Consulte storage/logs/laravel.log e a janela do servidor." }; Ok "GET $path" }
     # O JS do login (farol e meteoros) e o do app React precisam ser servidos de verdade, nao so existir em disco.
     $built=Get-Content -LiteralPath (Join-Path $root 'public\build\manifest.json') -Raw | ConvertFrom-Json
     foreach ($entry in @('resources/js/login.js','resources/js/react/app.jsx')) {
         $file=$built.PSObject.Properties[$entry].Value.file
-        if (!(Http-Ok "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry). Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
+        if (!(Wait-Http "$url/build/$file")) { throw "O servidor nao entregou /build/$file ($entry): $httpErro. Rode de novo ou consulte o log Laravel." }; Ok "GET /build/$file"
     }
-    Ok 'Health check /up: HTTP 200'; Write-Host "`nServidor: $url"
-    if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host 'Abrindo navegador...'; Start-Process $url }; Ok 'SENTINEL pronto'; $exitCode=0
-    Write-Host "`nContas da clinica (vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao): <login>@clinica.sentinel.br, senha = DEMO_SENHA do .env."
+    Ok 'Health check /up: HTTP 200'
+    $exitCode=0
+    $senhaMostrada=$cfg.DEMO_SENHA; if ($demo) { $senhaMostrada=$demo }
+    $senhaTexto='a DEMO_SENHA do seu .env'; if ($senhaMostrada -eq $senhaDemoPadrao) { $senhaTexto=$senhaDemoPadrao }
+    $iaOk=[bool]($cfg.ANTHROPIC_API_KEY -or $key)
+    $iaTexto='chave da Anthropic configurada'; $iaCor='Green'
+    if (!$iaOk) { $iaTexto='chave da Anthropic AUSENTE (o agente nao vai responder)'; $iaCor='Yellow' }
+    if ($tlsResult -notlike 'OK *') { $iaTexto+=' | sem HTTPS ate a API'; $iaCor='Yellow' }
+    $pidServidor=(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+    $minutos=[int]((Get-Date)-$inicio).TotalSeconds
+    Write-Host ''
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    Write-Host '   SENTINEL PRONTO' -ForegroundColor Green
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    Write-Host "   Endereco   $url"
+    Write-Host '   Contas     vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao'
+    Write-Host '              login: <conta>@clinica.sentinel.br'
+    Write-Host "              senha: $senhaTexto"
+    Write-Host "   IA         $iaTexto" -ForegroundColor $iaCor
+    if ($script:emuInfo) { Write-Host "   Emulador   $($script:emuInfo)" }
+    if ($pidServidor) {
+        # O que escuta e o filho (php -S); o pai e o "artisan serve". Encerrar o pai com /T leva o filho junto.
+        $serve=@(Get-CimInstance Win32_Process -Filter "Name='php.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'artisan.+serve' -and $_.CommandLine -like "*$root*" })
+        $alvo=$pidServidor; if ($serve.Count) { $alvo=$serve[0].ProcessId }
+        Write-Host "   Parar      taskkill /PID $alvo /T /F"
+    }
+    Write-Host "   Tempo      $minutos s"
+    Write-Host '  =====================================================' -ForegroundColor Cyan
+    if ($env:SENTINEL_NO_BROWSER -ne '1') { Write-Host '   Abrindo o navegador...'; Start-Process $url }
+    if ($script:emuLauncher -and $env:SENTINEL_NO_BROWSER -ne '1') {
+        Write-Host '   Abrindo o emulador com o Sentinel (a primeira vez leva alguns minutos; a janela do emulador abre sozinha)...'
+        Start-Process -FilePath 'cmd.exe' -ArgumentList '/c',('"'+$script:emuLauncher+'"')
+    }
+    Log 'SENTINEL pronto'
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
     if ($_.Exception.Message -eq 'SENTINEL_REINICIAR') { $exitCode=10 }

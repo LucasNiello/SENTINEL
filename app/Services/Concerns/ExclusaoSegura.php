@@ -12,8 +12,9 @@ use Illuminate\Support\Str;
 /**
  * Mecânica de exclusão segura compartilhada pelos services de domínio
  * (RF08-RF12): bloqueio por dependência ativa, mover pra lixeira (soft
- * delete), restaurar e excluir de vez um registro arquivado. O arquivamento
- * por prazo expirado é feito pelo comando ArquivarLixeiraExpirada, não por aqui.
+ * delete), restaurar e excluir de vez um registro que está na lixeira. A destruição
+ * automática, depois do prazo da lixeira, é feita pelo comando ApagarLixeiraExpirada
+ * (01/12/2026: não existe mais o estado "arquivado" no meio do caminho).
  *
  * Quem usa declara DEPENDENTES (relações cujos registros impedem excluir) e PAIS
  * (relações que precisam estar ativas para o registro voltar da lixeira).
@@ -59,12 +60,6 @@ trait ExclusaoSegura
             return ['bloqueado' => true, 'motivo' => $motivo];
         }
 
-        // Uma marca de arquivado que sobrou (ex.: o arquivamento rodou enquanto o registro era restaurado)
-        // faria ele cair direto em "arquivado" e pular o prazo da lixeira (RF09/RF11).
-        if ($registro->arquivado_em !== null) {
-            $registro->forceFill(['arquivado_em' => null])->save(); // o delete() do SoftDeletes só grava deleted_at
-        }
-
         $registro->delete();
 
         return ['bloqueado' => false, 'registro' => $registro];
@@ -95,9 +90,9 @@ trait ExclusaoSegura
     }
 
     /**
-     * RF12: exclusão física, sempre manual (nenhuma rotina chama isto), só de registro
-     * ARQUIVADO e com a senha de um admin. Dependente em qualquer estado (ativo, na
-     * lixeira ou arquivado) bloqueia: a chave estrangeira (restrictOnDelete) recusaria.
+     * RF12: exclusão física manual (a destruição automática é o comando diário, que não passa por aqui),
+     * só de registro que está NA LIXEIRA e com a senha de um admin. Dependente em qualquer estado
+     * (ativo ou na lixeira) bloqueia: a chave estrangeira (restrictOnDelete) recusaria.
      * $autorizadoPor: o admin cuja senha foi conferida (ReautenticacaoAdmin); o service confere de novo
      * que ele é admin do tenant do registro — não basta quem chama dizer "sim".
      *
@@ -142,16 +137,11 @@ trait ExclusaoSegura
     }
 
     /**
-     * Só leitura: o motivo de não poder voltar da lixeira, ou null. Registro arquivado não
-     * volta; "pai" na lixeira ou arquivado também impede (o registro voltaria apontando para
-     * algo excluído), e a frase diz qual é o pai.
+     * Só leitura: o motivo de não poder voltar da lixeira, ou null. "Pai" na lixeira também
+     * impede (o registro voltaria apontando para algo excluído), e a frase diz qual é o pai.
      */
     public function motivoParaNaoRestaurar(Model $registro): ?string
     {
-        if ($registro->arquivado_em !== null) {
-            return 'Este registro já foi arquivado e não pode mais ser restaurado.';
-        }
-
         foreach (self::PAIS as $relacao) {
             $pai = $registro->{$relacao}()->withTrashed()->first();
 
@@ -163,9 +153,7 @@ trait ExclusaoSegura
             $nome = $pai->nome ?? $pai->descricao ?? $pai->numero ?? null;
             $quem = $rotulo.' #'.$pai->getKey().($nome !== null ? " ({$nome})" : '');
 
-            return $pai->arquivado_em !== null
-                ? "Não é possível restaurar: {$quem} está ".(str_starts_with($rotulo, 'a ') ? 'arquivada' : 'arquivado').'.'
-                : "Não é possível restaurar: {$quem} está na lixeira. Restaure primeiro {$rotulo}.";
+            return "Não é possível restaurar: {$quem} está na lixeira. Restaure primeiro {$rotulo}.";
         }
 
         return null;
@@ -174,8 +162,8 @@ trait ExclusaoSegura
     /** RF12, só leitura: o motivo de não poder excluir de vez, ou null. */
     public function motivoParaNaoExcluirDeVez(Model $registro): ?string
     {
-        if (! $registro->trashed() || $registro->arquivado_em === null) {
-            return 'Só dá para excluir de vez um registro arquivado.';
+        if (! $registro->trashed()) {
+            return 'Só dá para excluir de vez um registro que está na lixeira.';
         }
 
         foreach (self::DEPENDENTES as $relacao) {
@@ -188,7 +176,7 @@ trait ExclusaoSegura
             if ($dependentes->exists()) {
                 $rotulo = self::ROTULOS_RELACAO[$relacao] ?? 'registros vinculados';
 
-                return "Não é possível excluir de vez: existem {$rotulo} a este registro, incluindo itens na lixeira ou arquivados.";
+                return "Não é possível excluir de vez: existem {$rotulo} a este registro, incluindo itens na lixeira.";
             }
         }
 

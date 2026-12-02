@@ -93,7 +93,7 @@ class Prontuario extends Model
 
     public function veterinario(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'veterinario_id');
+        return $this->belongsTo(User::class, 'veterinario_id')->withTrashed();
     }
 
     public function agendamento(): BelongsTo

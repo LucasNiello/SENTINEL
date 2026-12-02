@@ -96,7 +96,7 @@ class LixeiraTest extends TestCase
             ->assertJsonMissingPath('formulario.reautenticar');
         $resumo = collect($resposta->json('formulario.resumo'))->pluck('valor', 'rotulo');
         $this->assertSame('Mercado Central', $resumo['Nome']);
-        $this->assertSame('123.***.**9-01', $resumo['Documento'], 'LGPD: o card só mostra a máscara do CPF');
+        $this->assertSame('123.456.789-01', $resumo['Documento'], 'decisão de 29/11: a equipe vê o CPF em claro no card; só a auditoria mascara');
         $this->assertNotNull(Cliente::find($cliente->id), 'propor não exclui nada');
 
         $token = $this->revisar($resposta->json('proposta'))->assertOk()->json('token');
@@ -292,7 +292,7 @@ class LixeiraTest extends TestCase
 
         $this->confirmarComSenha($token)
             ->assertStatus(422)
-            ->assertJsonPath('mensagem', "Não é possível restaurar: a categoria #{$categoria->id} (Aluguel) está arquivada.");
+            ->assertJsonPath('mensagem', "Não é possível restaurar: a categoria #{$categoria->id} (Aluguel) está na lixeira. Restaure primeiro a categoria.");
 
         $this->assertNull(Lancamento::find($lancamento->id));
     }
@@ -301,13 +301,15 @@ class LixeiraTest extends TestCase
     {
         $ativo = $this->cliente('Ativo');
         $alheio = $this->naLixeira($this->cliente('Alheio', tenant: 2));
-        $arquivado = $this->arquivado($this->cliente('Arquivado'));
+        $comMarcaAntiga = $this->arquivado($this->cliente('Com marca antiga'));
 
-        foreach ([$ativo, $alheio, $arquivado] as $cliente) {
+        foreach ([$ativo, $alheio] as $cliente) {
             $this->comando('restaurar_cliente', ['id' => $cliente->id])
                 ->assertStatus(422)
                 ->assertJsonPath('mensagem', 'Não encontrei o cliente com esse número na lixeira.');
         }
+        // 01/12/2026: não existe mais "arquivado sem volta"; quem está excluído está na lixeira e pode voltar.
+        $this->comando('restaurar_cliente', ['id' => $comMarcaAntiga->id])->assertOk();
     }
 
     public function test_lista_de_escolha_da_lixeira_traz_a_acao_em_cada_linha(): void
@@ -349,28 +351,30 @@ class LixeiraTest extends TestCase
         $this->assertTrue(Cliente::withTrashed()->whereKey($cliente->id)->exists());
     }
 
-    public function test_excluir_de_vez_so_vale_para_arquivado_e_pede_a_senha(): void
+    public function test_excluir_de_vez_vale_para_o_que_esta_na_lixeira_e_pede_a_senha(): void
     {
         $supervisor = $this->supervisor();
-        $naLixeira = $this->naLixeira($this->cliente('Recente'));
-        $arquivado = $this->arquivado($this->cliente('Antigo'));
+        $outro = $this->naLixeira($this->cliente('Outro'));
+        $alvo = $this->naLixeira($this->cliente('Alvo'));
+        $ativo = $this->cliente('Ativo');
 
-        $this->comando('excluir_definitivo_cliente', ['id' => $naLixeira->id])
+        $this->comando('excluir_definitivo_cliente', ['id' => $ativo->id])
             ->assertStatus(422)
-            ->assertJsonPath('mensagem', 'Não encontrei o cliente com esse número entre os arquivados.');
+            ->assertJsonPath('mensagem', 'Não encontrei o cliente com esse número na lixeira.');
 
-        $resposta = $this->comando('excluir_definitivo_cliente', ['id' => $arquivado->id])
+        $resposta = $this->comando('excluir_definitivo_cliente', ['id' => $alvo->id])
             ->assertOk()
             ->assertJsonPath('risco', 'exclusao')
-            ->assertJsonPath('formulario.titulo', "Excluir de vez: cliente #{$arquivado->id}")
+            ->assertJsonPath('formulario.titulo', "Excluir de vez: cliente #{$alvo->id}")
             ->assertJsonPath('formulario.reautenticar', true);
         $token = $this->revisar($resposta->json('proposta'))->assertOk()->json('token');
         $this->confirmarComSenha($token)->assertOk()->assertJsonPath('mensagem', 'Cliente excluído de vez.');
 
-        $this->assertFalse(DB::table('clientes')->where('id', $arquivado->id)->exists(), 'RF12: saiu fisicamente');
-        $this->assertTrue(Cliente::withTrashed()->whereKey($naLixeira->id)->exists());
+        $this->assertFalse(DB::table('clientes')->where('id', $alvo->id)->exists(), 'RF12: saiu fisicamente');
+        $this->assertTrue(Cliente::withTrashed()->whereKey($outro->id)->exists());
+        $this->assertTrue(Cliente::query()->whereKey($ativo->id)->exists(), 'o ativo não foi tocado');
         $log = AuditLog::query()->where('resultado', 'sucesso')->sole();
-        $this->assertSame(['excluir_definitivo', $arquivado->id, $supervisor->id], [$log->acao, $log->entidade_id, $log->autorizado_por]);
+        $this->assertSame(['excluir_definitivo', $alvo->id, $supervisor->id], [$log->acao, $log->entidade_id, $log->autorizado_por]);
     }
 
     public function test_dependente_mesmo_arquivado_bloqueia_a_exclusao_de_vez(): void
@@ -382,12 +386,12 @@ class LixeiraTest extends TestCase
 
         $this->revisar($proposta)
             ->assertStatus(422)
-            ->assertJsonPath('mensagem', 'Não é possível excluir de vez: existem lançamentos vinculados a este registro, incluindo itens na lixeira ou arquivados.');
+            ->assertJsonPath('mensagem', 'Não é possível excluir de vez: existem lançamentos vinculados a este registro, incluindo itens na lixeira.');
 
         $this->assertTrue(DB::table('clientes')->where('id', $cliente->id)->exists());
     }
 
-    public function test_service_so_exclui_de_vez_arquivado_e_autorizado_por_admin_do_tenant(): void
+    public function test_service_so_exclui_de_vez_o_da_lixeira_e_autorizado_por_admin_do_tenant(): void
     {
         $admin = $this->supervisor();
         $operador = $this->supervisor(1, 'operador@sentinel.local', 'operador');
@@ -396,8 +400,13 @@ class LixeiraTest extends TestCase
         $servico = app(\App\Services\NotaFiscalService::class);
         $this->naLixeira($nota);
 
-        $this->assertSame('Só dá para excluir de vez um registro arquivado.', $servico->excluirDefinitivo($nota->id, 1, $admin->id)['motivo']);
-        $nota->arquivar();
+        $ativa = NotaFiscal::create(['numero' => 'NF-2', 'tipo' => 'entrada', 'valor' => 1, 'data_emissao' => '2026-01-01', 'tenant_id' => 1]);
+        try {
+            $servico->excluirDefinitivo($ativa->id, 1, $admin->id);
+            $this->fail('registro ativo não pode ser excluído de vez');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $this->assertTrue(DB::table('notas_fiscais')->where('id', $ativa->id)->exists(), 'o ativo continua lá');
+        }
         // Não basta quem chama dizer que houve senha: o service confere quem autorizou.
         foreach ([null, $operador->id, $adminDeOutroTenant->id, 999] as $autorizadoPor) {
             $this->assertSame('Para excluir de vez, é preciso a senha de um administrador.',
@@ -416,7 +425,7 @@ class LixeiraTest extends TestCase
 
         $this->comando('excluir_definitivo_cliente', ['id' => $alheio->id])
             ->assertStatus(422)
-            ->assertJsonPath('mensagem', 'Não encontrei o cliente com esse número entre os arquivados.');
+            ->assertJsonPath('mensagem', 'Não encontrei o cliente com esse número na lixeira.');
         $this->postJson('/agente/formulario', ['tool' => 'excluir_definitivo_cliente', 'id' => $alheio->id])
             ->assertStatus(422)
             ->assertJsonMissingPath('formulario');
@@ -427,47 +436,23 @@ class LixeiraTest extends TestCase
         $this->assertTrue(DB::table('clientes')->where('id', $alheio->id)->exists());
     }
 
-    public function test_excluir_limpa_marca_de_arquivado_que_sobrou(): void
+    public function test_exclusao_fisica_so_no_service_e_no_comando_da_lixeira(): void
     {
-        // Estado que uma corrida antiga com o arquivamento podia deixar: ativo, mas com a marca de arquivado.
-        $cliente = $this->cliente();
-        DB::table('clientes')->where('id', $cliente->id)->update(['arquivado_em' => now()]);
-
-        $this->confirmar($this->propor(['id' => $cliente->id], 'excluir_cliente'))->assertOk();
-
-        $this->assertTrue(Cliente::naLixeira()->whereKey($cliente->id)->exists(), 'vai para a lixeira (restaurável), não direto para arquivado');
-    }
-
-    public function test_arquivamento_nao_marca_registro_restaurado_depois_da_lista(): void
-    {
-        $vencido = $this->naLixeira($this->cliente('Vencido'));
-        DB::table('clientes')->where('id', $vencido->id)->update(['deleted_at' => now()->subDays((int) config('sentinel.retencao_lixeira_dias') + 1)]);
-        // Corrida: alguém restaura o registro logo depois de o comando montar a lista.
-        Cliente::retrieved(fn (Cliente $c) => DB::table('clientes')->where('id', $c->id)->update(['deleted_at' => null]));
-
-        Artisan::call('sentinel:arquivar-expirados');
-
-        $this->assertNull(DB::table('clientes')->where('id', $vencido->id)->value('arquivado_em'));
-    }
-
-    public function test_exclusao_fisica_nunca_e_automatica(): void
-    {
-        $arquivado = $this->arquivado($this->cliente('Antigo'));
-        $vencido = $this->naLixeira($this->cliente('Vencido'));
-        DB::table('clientes')->where('id', $vencido->id)->update(['deleted_at' => now()->subDays((int) config('sentinel.retencao_lixeira_dias') + 1)]);
-
-        Artisan::call('sentinel:arquivar-expirados');
-        Artisan::call('sentinel:arquivar-expirados');
-
-        $this->assertSame(2, DB::table('clientes')->count(), 'a rotina só arquiva; nada sai fisicamente');
-        $this->assertNotNull(Cliente::withTrashed()->find($arquivado->id)->arquivado_em);
-
-        // Em todo o app, o único forceDelete é o da exclusão manual (ExclusaoSegura::excluirDeVez), e nenhum comando a chama.
+        // Em todo o app, só três lugares apagam de vez: a exclusão manual (ExclusaoSegura::excluirDeVez, com senha de
+        // administrador), o comando diário da lixeira vencida (RF11, 01/12/2026) e a lixeira dos funcionários
+        // (EquipeService::excluirDeVez, tela Supervisão, com a senha de login de quem age). Nenhum outro comando.
         $comForceDelete = collect(File::allFiles(app_path()))
             ->filter(fn ($arquivo) => str_contains($arquivo->getContents(), 'forceDelete('))
-            ->map(fn ($arquivo) => $arquivo->getRelativePathname())->values()->all();
-        $this->assertSame(['Services'.DIRECTORY_SEPARATOR.'Concerns'.DIRECTORY_SEPARATOR.'ExclusaoSegura.php'], $comForceDelete);
+            ->map(fn ($arquivo) => $arquivo->getRelativePathname())->sort()->values()->all();
+        $this->assertSame([
+            'Console'.DIRECTORY_SEPARATOR.'Commands'.DIRECTORY_SEPARATOR.'ApagarLixeiraExpirada.php',
+            'Services'.DIRECTORY_SEPARATOR.'Concerns'.DIRECTORY_SEPARATOR.'ExclusaoSegura.php',
+            'Services'.DIRECTORY_SEPARATOR.'EquipeService.php',
+        ], $comForceDelete);
         foreach (File::allFiles(app_path('Console')) as $comando) {
+            if ($comando->getFilename() === 'ApagarLixeiraExpirada.php') {
+                continue;
+            }
             $this->assertDoesNotMatchRegularExpression('/excluirDefinitivo|excluirDeVez|forceDelete/', $comando->getContents(), $comando->getFilename());
         }
     }
@@ -489,13 +474,13 @@ class LixeiraTest extends TestCase
         $this->assertEqualsCanonicalizing(['Na lixeira', 'Lançamento antigo'], $linhas->keys()->all());
         $this->assertSame(['Cliente', $naLixeira->id, 'Na lixeira'], [$linhas['Na lixeira']['tipo'], $linhas['Na lixeira']['id'], $linhas['Na lixeira']['situacao']]);
         $this->assertSame(['tool' => 'restaurar_cliente', 'rotulo' => 'Restaurar'], $linhas['Na lixeira']['acao']);
-        $this->assertSame('Arquivado', $linhas['Lançamento antigo']['situacao']);
-        $this->assertArrayNotHasKey('acao', $linhas['Lançamento antigo'], 'operador não exclui de vez');
+        $this->assertSame('Na lixeira', $linhas['Lançamento antigo']['situacao'], 'não existe mais o estado arquivado');
+        $this->assertSame(['tool' => 'restaurar_lancamento', 'rotulo' => 'Restaurar'], $linhas['Lançamento antigo']['acao']);
 
         $this->logarComo('admin');
-        $arquivadoParaAdmin = collect($this->comando('consultar_lixeira', ['situacao' => 'arquivado'])->json('resultado'))->sole();
-        $this->assertSame(['tool' => 'excluir_definitivo_lancamento', 'rotulo' => 'Excluir de vez'], $arquivadoParaAdmin['acao']);
-        $this->assertSame($arquivado->id, $arquivadoParaAdmin['id']);
+        $daLixeira = collect($this->comando('consultar_lixeira', ['situacao' => 'lixeira'])->json('resultado'))->keyBy('nome');
+        $this->assertSame($arquivado->id, $daLixeira['Lançamento antigo']['id']);
+        $this->assertSame([], $this->comando('consultar_lixeira', ['situacao' => 'arquivado'])->json('resultado'), 'situação que não existe mais não vira consulta ampla');
 
         $this->assertSame([], $this->comando('consultar_lixeira', ['tipo' => 'fornecedor'])->json('resultado'));
         $this->assertSame([], $this->comando('consultar_lixeira', ['tipo' => 'tudo'])->json('resultado'), 'filtro fora da lista não vira consulta ampla');

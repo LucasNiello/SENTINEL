@@ -68,14 +68,28 @@ class CatalogoService
         return $item;
     }
 
-    public function buscarPorFiltro(?string $setor, ?string $categoria, ?string $nome, int $tenantId, ?int $id = null): Collection
+    public function buscarPorFiltro(?string $setor, ?string $categoria, ?string $nome, int $tenantId, ?int $id = null, string $situacao = 'ativo'): Collection
     {
         return CatalogoItem::query()
             ->where('tenant_id', $tenantId)
+            // 01/12: item arquivado sai da lista padrão (e da venda); "arquivado" mostra só os arquivados.
+            ->when($id === null, fn ($query) => $situacao === 'arquivado' ? $query->whereNotNull('inativado_em') : $query->whereNull('inativado_em'))
             ->when($id, fn ($query) => $query->whereKey($id))
             ->when($setor, fn ($query) => $query->where('setor', $setor))
             ->when($categoria, fn ($query) => $query->where('categoria', $categoria))
-            ->when($nome, fn ($query) => $this->nomeContem($query, $nome, 'nome_comercial'))
+            // 01/12: a busca "nome" também acha pelo código (tela de venda).
+            // Palavras soltas, sem acento/maiúscula/hífen ("anti inflamatorio" acha "Anti-inflamatório"); ou o código.
+            ->when($nome, fn ($query) => $query->where(function ($w) use ($nome) {
+                $w->where(function ($p) use ($nome) {
+                    foreach (explode(' ', CatalogoItem::normalizarBusca($nome)) as $palavra) {
+                        if ($palavra !== '') {
+                            $p->whereRaw("busca like ? escape '!'", ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $palavra).'%']);
+                        }
+                    }
+                });
+                $termo = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($nome));
+                $w->orWhereRaw("codigo like ? escape '!'", ["{$termo}%"]);
+            }))
             ->orderBy('nome_comercial')
             ->get();
     }
@@ -157,6 +171,73 @@ class CatalogoService
 
             return $item->refresh();
         });
+    }
+
+    /**
+     * Recontagem manual (01/12): o saldo passa a ser o contado na prateleira, para mais ou para menos. Só o supervisor do
+     * setor ou o dono autoriza (o PIN é conferido no Confirmar); o motivo é obrigatório e o saldo de antes vai para a auditoria.
+     */
+    public function ajustarEstoque(int $id, int $novoSaldo, string $motivo, int $tenantId): CatalogoItem
+    {
+        return DB::transaction(function () use ($id, $novoSaldo, $motivo, $tenantId) {
+            $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+
+            if (! $item->controla_estoque || $item->tipo !== 'produto') {
+                throw new RegraDeNegocioException("O item {$item->nome_comercial} não controla estoque.");
+            }
+            if ($novoSaldo < 0 || $novoSaldo > self::QUANTIDADE_MAXIMA) {
+                throw new RegraDeNegocioException('O saldo contado deve ficar entre 0 e '.self::QUANTIDADE_MAXIMA.'.');
+            }
+            if (trim($motivo) === '') {
+                throw new RegraDeNegocioException('Informe o motivo da recontagem.');
+            }
+            if ((int) $item->estoque === $novoSaldo) {
+                throw new RegraDeNegocioException("O saldo de {$item->nome_comercial} já é {$novoSaldo}: nada a ajustar.");
+            }
+
+            app(DetalhesAuditoria::class)->anotar('valores_anteriores', ['estoque' => $item->estoque]);
+            $item->forceFill(['estoque' => $novoSaldo])->save();
+
+            return $item;
+        });
+    }
+
+    /** Arquiva o item (esconde das listas e da venda; o histórico fica). Sem prazo; reativar traz de volta. */
+    public function arquivarCadastro(int $id, int $tenantId): CatalogoItem
+    {
+        return DB::transaction(function () use ($id, $tenantId) {
+            $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            if ($item->inativado_em !== null) {
+                throw new RegraDeNegocioException("O item {$item->nome_comercial} já está arquivado.");
+            }
+            $item->forceFill(['inativado_em' => now()])->save();
+
+            return $item;
+        });
+    }
+
+    public function reativarCadastro(int $id, int $tenantId): CatalogoItem
+    {
+        return DB::transaction(function () use ($id, $tenantId) {
+            $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            if ($item->inativado_em === null) {
+                throw new RegraDeNegocioException("O item {$item->nome_comercial} não está arquivado.");
+            }
+            $item->forceFill(['inativado_em' => null])->save();
+
+            return $item;
+        });
+    }
+
+    /** Acha o item por id ou nome, só no tenant, na situação pedida (arquivado ou não). Até 6. */
+    public function localizarPorCadastro(?int $id, ?string $busca, int $tenantId, bool $arquivados): Collection
+    {
+        return CatalogoItem::query()
+            ->where('tenant_id', $tenantId)
+            ->when($arquivados, fn ($q) => $q->whereNotNull('inativado_em'), fn ($q) => $q->whereNull('inativado_em'))
+            ->when($id, fn ($query) => $query->whereKey($id), fn ($query) => $this->nomeContem($query, (string) $busca, 'nome_comercial'))
+            ->limit(6)
+            ->get();
     }
 
     /**

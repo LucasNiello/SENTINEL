@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\AuditoriaService;
 use App\Services\ContextoUsuario;
 use App\Services\DetalhesAuditoria;
+use App\Services\EquipeService;
 use App\Services\SupervisaoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,10 +35,15 @@ class SupervisaoController extends Controller
 
     private const SO_QUEM_GERE_PIN = 'Só o dono e o Administrador geram e revogam PIN.';
 
+    private const SO_QUEM_GERE_PIN_E_CONTAS = 'Só o dono e o Administrador ligam e desligam contas.';
+
+    private const SO_QUEM_CUIDA_DA_EQUIPE = 'Só o dono e o Administrador cuidam da equipe.';
+
     public function __construct(
         private ContextoUsuario $contexto,
         private SupervisaoService $supervisao,
         private AuditoriaService $auditoria,
+        private EquipeService $equipe,
     ) {
     }
 
@@ -45,29 +51,219 @@ class SupervisaoController extends Controller
      * GET /supervisao/supervisores: para o dono, os usuários do tenant (para marcar o setor); para o Administrador, só
      * quem pode ter PIN (o dono e os supervisores). Nunca o hash nem o e-mail; só se tem PIN.
      */
-    public function listar(): JsonResponse
+    public function listar(Request $request): JsonResponse
     {
         if ($resposta = $this->barrar('listar_supervisores', 'consultar', null, ['dono', 'admin'])) {
             return $resposta;
         }
 
-        // 26/11: o Administrador/RH agora vê a equipe toda (para ligar e desligar contas); o PIN continua só de quem pode
+        // 01/12: a lista tem três situações (ativos, arquivados, excluídos = lixeira); fora delas vale "ativos".
+        $situacao = in_array($request->query('situacao'), EquipeService::SITUACOES, true) ? (string) $request->query('situacao') : 'ativos';
+
+        // 26/11: o Administrador/RH vê a equipe toda (para ligar e desligar contas); o PIN continua só de quem pode
         // ter ("pode_pin"). "ativo" e "pode_ativar" dizem o estado da conta e se este usuário pode ser ligado/desligado.
-        $eu = (int) $this->contexto->usuario()->id;
-        $usuarios = User::query()->where('tenant_id', $this->contexto->tenantId())->orderBy('name')->get()
-            ->map(fn (User $u) => ['id' => $u->id, 'nome' => $u->name, 'papel' => $u->papel,
+        // 01/12: "pode_gerir" diz se o gestor pode editar, arquivar e excluir a pessoa (nunca a si, nem o dono; admin só o dono).
+        $eu = $this->contexto->usuario();
+        $usuarios = $this->equipe->listar($situacao, $this->contexto->tenantId())
+            ->map(fn (User $u) => ['id' => $u->id, 'nome' => $u->name, 'email' => $u->email, 'crmv' => $u->crmv, 'papel' => $u->papel,
                 'supervisor_setor' => $u->supervisor_setor, 'tem_pin' => $u->pin_autorizacao !== null,
                 'pode_pin' => SupervisaoService::podeTerPin($u), 'ativo' => $u->ativo !== false,
-                'pode_ativar' => $u->papel !== 'dono' && (int) $u->id !== $eu])
+                'arquivado' => $u->arquivado_em !== null, 'excluido_em' => $u->deleted_at?->format('Y-m-d'),
+                'restaurar_ate' => $u->deleted_at?->copy()->addDays((int) config('sentinel.retencao_lixeira_dias'))->format('Y-m-d'),
+                'pode_ativar' => $u->papel !== 'dono' && (int) $u->id !== (int) $eu->id && ($u->papel !== 'admin' || $eu->papel === 'dono'),
+                'pode_gerir' => $u->papel !== 'dono' && (int) $u->id !== (int) $eu->id && ($u->papel !== 'admin' || $eu->papel === 'dono')])
             ->values()->all();
 
-        return response()->json(['tipo' => 'lista', 'usuarios' => $usuarios]);
+        return response()->json(['tipo' => 'lista', 'situacao' => $situacao, 'usuarios' => $usuarios,
+            'papeis_cadastraveis' => $this->equipe->papeisDoGestor($eu)]);
+    }
+
+    /**
+     * POST /supervisao/usuarios {name, email, papel, crmv?, senha_atual}: cadastra um funcionário. A senha provisória sai UMA
+     * vez na resposta (no-store); o tenant e quem cadastra vêm do servidor. Só o dono cria Administrador.
+     */
+    public function criarUsuario(Request $request): JsonResponse
+    {
+        if ($resposta = $this->barrar('criar_usuario', 'criar', null, ['dono', 'admin'], self::SO_QUEM_CUIDA_DA_EQUIPE)) {
+            return $resposta;
+        }
+        $validador = Validator::make($request->all(), [
+            'name' => 'required|string|max:120', 'email' => 'required|string|max:190', 'papel' => 'required|string|max:20',
+            'crmv' => 'nullable|string|max:20', 'senha_atual' => 'required|string|max:255',
+        ], ['*' => 'Preencha nome, e-mail e papel, e informe a sua senha de login.']);
+        if ($validador->fails()) {
+            return $this->erro(422, 'AI_VALIDATION_ERROR', 'validation_error', $validador->errors()->first());
+        }
+        $dados = $validador->validated();
+        if ($resposta = $this->conferirSenhaDoGestor('criar_usuario', null, $dados['senha_atual'])) {
+            return $resposta;
+        }
+
+        $gestor = $this->contexto->usuario();
+        $criado = null;
+        $resposta = $this->executar('criar_usuario', null, ['papel' => $dados['papel']], function () use (&$criado) {
+            return 'Funcionário '.$criado['usuario']->name.' cadastrado.';
+        }, function () use ($dados, $gestor, &$criado) {
+            $criado = $this->equipe->criar($dados, $gestor->id, $this->contexto->tenantId());
+
+            return (int) $criado['usuario']->id;
+        });
+
+        return $this->comSenhaProvisoria($resposta, $criado);
+    }
+
+    /**
+     * POST /supervisao/usuarios/{id} {name, email, papel, crmv?, senha_atual}: altera nome, e-mail (o login), papel e CRMV. Pede a senha
+     * de login de quem age (trocar o e-mail muda quem entra na conta). Trocar o papel zera o setor e o PIN. A auditoria guarda o antes.
+     */
+    public function editarUsuario(Request $request, int $id): JsonResponse
+    {
+        if ($resposta = $this->barrar('editar_usuario', 'atualizar', $id, ['dono', 'admin'], self::SO_QUEM_CUIDA_DA_EQUIPE)) {
+            return $resposta;
+        }
+        $validador = Validator::make($request->all(), [
+            'name' => 'required|string|max:120', 'email' => 'required|string|max:190', 'papel' => 'required|string|max:20', 'crmv' => 'nullable|string|max:20',
+            'senha_atual' => 'required|string|max:255',
+        ], ['*' => 'Preencha nome, e-mail e papel, e informe a sua senha de login.']);
+        if ($validador->fails()) {
+            return $this->erro(422, 'AI_VALIDATION_ERROR', 'validation_error', $validador->errors()->first());
+        }
+        $dados = $validador->validated();
+        if ($resposta = $this->conferirSenhaDoGestor('editar_usuario', $id, $dados['senha_atual'])) {
+            return $resposta;
+        }
+        $gestor = $this->contexto->usuario();
+        $antes = User::query()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->first(['name', 'email', 'papel', 'crmv']);
+
+        return $this->executar('editar_usuario', $id,
+            ['papel' => $dados['papel'], 'papel_anterior' => $antes?->papel, 'nome_anterior' => $antes?->name, 'email_anterior' => $antes?->email, 'crmv_anterior' => $antes?->crmv],
+            fn () => $this->nome($id).': cadastro atualizado.',
+            fn () => $this->equipe->editar($id, $dados, $gestor->id, $this->contexto->tenantId()));
+    }
+
+    /** POST /supervisao/usuarios/{id}/senha {senha_atual}: senha provisória nova (uma vez) e derruba as sessões da pessoa. */
+    public function redefinirSenha(Request $request, int $id): JsonResponse
+    {
+        if ($resposta = $this->barrar('redefinir_senha_usuario', 'atualizar', $id, ['dono', 'admin'], self::SO_QUEM_CUIDA_DA_EQUIPE)) {
+            return $resposta;
+        }
+        if ($resposta = $this->exigirSenha($request, 'redefinir_senha_usuario', $id)) {
+            return $resposta;
+        }
+
+        $gestor = $this->contexto->usuario();
+        $criado = null;
+        $resposta = $this->executar('redefinir_senha_usuario', $id, [], fn () => 'Senha provisória gerada para '.$this->nome($id).'.',
+            function () use ($id, $gestor, &$criado) {
+                $criado = $this->equipe->redefinirSenha($id, $gestor->id, $this->contexto->tenantId());
+            });
+
+        return $this->comSenhaProvisoria($resposta, $criado);
+    }
+
+    public function arquivarUsuario(int $id): JsonResponse
+    {
+        return $this->acaoNaEquipe('arquivar_usuario', 'arquivar', $id, null, 'foi arquivado e perdeu o acesso.',
+            fn (int $gestorId, int $tenant) => $this->equipe->arquivar($id, $gestorId, $tenant));
+    }
+
+    public function desarquivarUsuario(int $id): JsonResponse
+    {
+        return $this->acaoNaEquipe('desarquivar_usuario', 'atualizar', $id, null, 'voltou à lista com a conta desligada; ligue a conta quando for o caso.',
+            fn (int $gestorId, int $tenant) => $this->equipe->desarquivar($id, $gestorId, $tenant));
+    }
+
+    /** POST /supervisao/usuarios/{id}/excluir {senha_atual}: vai para a lixeira (90 dias). */
+    public function excluirUsuario(Request $request, int $id): JsonResponse
+    {
+        return $this->acaoNaEquipe('excluir_usuario', 'excluir', $id, $request, 'foi para a lixeira e perdeu o acesso (dá para restaurar em 90 dias).',
+            fn (int $gestorId, int $tenant) => $this->equipe->excluir($id, $gestorId, $tenant));
+    }
+
+    public function restaurarUsuario(Request $request, int $id): JsonResponse
+    {
+        return $this->acaoNaEquipe('restaurar_usuario', 'restaurar', $id, $request, 'foi restaurado com a conta desligada.',
+            fn (int $gestorId, int $tenant) => $this->equipe->restaurar($id, $gestorId, $tenant), true);
+    }
+
+    public function excluirUsuarioDeVez(Request $request, int $id): JsonResponse
+    {
+        $nome = User::onlyTrashed()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->value('name');
+
+        return $this->acaoNaEquipe('excluir_definitivo_usuario', 'excluir_definitivo', $id, $request, 'foi apagado de vez.',
+            fn (int $gestorId, int $tenant) => $this->equipe->excluirDeVez($id, $gestorId, $tenant), true, $nome);
+    }
+
+    /**
+     * Ações sobre uma pessoa da equipe: barra quem não é dono/Administrador, pede a senha de login de quem age (quando $request
+     * vem), executa e audita na mesma transação. $naLixeira: o nome vem da lixeira (excluir de vez, restaurar).
+     */
+    private function acaoNaEquipe(string $tool, string $acao, int $id, ?Request $request, string $fim, callable $operacao, bool $naLixeira = false, ?string $nomeFixo = null): JsonResponse
+    {
+        if ($resposta = $this->barrar($tool, $acao, $id, ['dono', 'admin'], self::SO_QUEM_CUIDA_DA_EQUIPE)) {
+            return $resposta;
+        }
+        if ($request !== null && ($resposta = $this->exigirSenha($request, $tool, $id))) {
+            return $resposta;
+        }
+        $gestor = $this->contexto->usuario();
+        $nome = $nomeFixo ?? $this->nome($id, $naLixeira);
+
+        return $this->executar($tool, $id, [], fn () => $nome.' '.$fim, fn () => $operacao($gestor->id, $this->contexto->tenantId()));
+    }
+
+    /** Valida o campo "senha_atual" do corpo e confere com a senha de login de quem age (com o mesmo teto de tentativas do PIN). */
+    private function exigirSenha(Request $request, string $tool, ?int $id): ?JsonResponse
+    {
+        $validador = Validator::make($request->all(), ['senha_atual' => 'required|string|max:255'], ['senha_atual.*' => 'Informe a sua senha de login.']);
+        if ($validador->fails()) {
+            return $this->erro(422, 'AI_VALIDATION_ERROR', 'validation_error', $validador->errors()->first());
+        }
+
+        return $this->conferirSenhaDoGestor($tool, $id, $validador->validated()['senha_atual']);
+    }
+
+    /**
+     * Quem pegou a sessão aberta não faz nada sensível sem a senha. A tentativa conta ANTES de conferir (incremento atômico, como
+     * no ReautenticacaoAdmin): rajadas em paralelo não passam do teto. Barrada ou acertada, devolve. A chave mantém o nome antigo
+     * ("pin-admin"), mas o contador é por pessoa: vale para o Administrador e para o dono, em todas as ações que pedem a senha.
+     */
+    private function conferirSenhaDoGestor(string $tool, ?int $id, string $senha): ?JsonResponse
+    {
+        $gestor = $this->contexto->usuario();
+        $chave = 'pin-admin:'.$gestor->id;
+        if (RateLimiter::hit($chave, self::JANELA_PIN_S) > self::LIMITE_PIN) {
+            $this->devolverTentativa($chave);
+            $this->auditar($tool, $id, [], 'negado', 'Muitas tentativas de senha: ação bloqueada por alguns minutos.', false);
+
+            return $this->erro(429, 'AI_RATE_LIMIT', 'rate_limit', 'Muitas tentativas. Aguarde alguns minutos.');
+        }
+
+        if (! Hash::check($senha, (string) $gestor->password)) {
+            $this->auditar($tool, $id, [], 'negado', 'Senha de login de quem age não confere.', false);
+
+            return $this->erro(403, 'AI_REAUTH_FAILED', 'authorization_error', 'A senha de login não confere.');
+        }
+        $this->devolverTentativa($chave);
+
+        return null;
+    }
+
+    /** Entrega a senha provisória só se a gravação e a auditoria foram confirmadas; nunca em log, auditoria ou outra resposta. */
+    private function comSenhaProvisoria(JsonResponse $resposta, ?array $criado): JsonResponse
+    {
+        if ($criado === null || $resposta->getStatusCode() !== 200) {
+            return $resposta;
+        }
+
+        return response()->json(['tipo' => 'sucesso', 'mensagem' => $resposta->getData(true)['mensagem'], 'senha_provisoria' => $criado['senha'], 'para' => $criado['usuario']->name])
+            ->header('Cache-Control', 'no-store');
     }
 
     /** POST /supervisao/supervisores/{id} {setor: clinica|petshop|null}: null desmarca (e zera o PIN, no service). Só o dono. */
     public function marcar(Request $request, int $id): JsonResponse
     {
-        if ($resposta = $this->barrar('marcar_supervisor', 'atualizar', $id, ['dono'])) {
+        if ($resposta = $this->barrar('marcar_supervisor', 'atualizar', $id, ['dono', 'admin'])) {
             return $resposta;
         }
 
@@ -105,22 +301,9 @@ class SupervisaoController extends Controller
             return $this->erro(422, 'AI_VALIDATION_ERROR', 'validation_error', $validador->errors()->first());
         }
 
-        // Quem pegou a sessão aberta não gera PIN sem a senha. A tentativa conta ANTES de conferir (incremento atômico,
-        // como no ReautenticacaoAdmin): rajadas em paralelo não passam do teto. Barrada ou acertada, devolve.
-        // A chave mantém o nome antigo ("pin-admin"), mas o contador é por pessoa: vale para o Administrador e para o dono.
-        $chave = 'pin-admin:'.$gestor->id;
-        if (RateLimiter::hit($chave, self::JANELA_PIN_S) > self::LIMITE_PIN) {
-            $this->devolverTentativa($chave);
-
-            return $this->erro(429, 'AI_RATE_LIMIT', 'rate_limit', 'Muitas tentativas. Aguarde alguns minutos.');
+        if ($resposta = $this->conferirSenhaDoGestor('gerar_pin', $id, $validador->validated()['senha_atual'])) {
+            return $resposta;
         }
-
-        if (! Hash::check($validador->validated()['senha_atual'], (string) $gestor->password)) {
-            $this->auditar('gerar_pin', $id, [], 'negado', 'Senha de login de quem gera o PIN não confere.', false);
-
-            return $this->erro(403, 'AI_REAUTH_FAILED', 'authorization_error', 'A senha de login não confere.');
-        }
-        $this->devolverTentativa($chave);
 
         $codigo = null;
         $resposta = $this->executar('gerar_pin', $id, [], fn () => 'PIN gerado para '.$this->nome($id).' por '.$gestor->name.'.',
@@ -155,7 +338,7 @@ class SupervisaoController extends Controller
      */
     public function definirAtivo(Request $request, int $id): JsonResponse
     {
-        if ($resposta = $this->barrar('alterar_ativo_usuario', 'atualizar', $id, ['admin'], 'Só o Administrador liga ou desliga contas.')) {
+        if ($resposta = $this->barrar('alterar_ativo_usuario', 'atualizar', $id, ['dono', 'admin'], self::SO_QUEM_GERE_PIN_E_CONTAS)) {
             return $resposta;
         }
 
@@ -182,9 +365,11 @@ class SupervisaoController extends Controller
     }
 
     /** Nome de um usuário do tenant, para a frase da auditoria (fora do tenant: só o número). */
-    private function nome(int $id): string
+    private function nome(int $id, bool $naLixeira = false): string
     {
-        return (string) (User::query()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->value('name') ?? '#'.$id);
+        $consulta = $naLixeira ? User::onlyTrashed() : User::query();
+
+        return (string) ($consulta->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->value('name') ?? '#'.$id);
     }
 
     private function devolverTentativa(string $chave): void
@@ -224,13 +409,14 @@ class SupervisaoController extends Controller
     }
 
     /** @param  string|\Closure(): string  $sucesso  a frase do sucesso (calculada depois da ação, dentro da transação) */
-    private function executar(string $tool, int $id, array $parametros, string|\Closure $sucesso, callable $acao): JsonResponse
+    private function executar(string $tool, ?int $id, array $parametros, string|\Closure $sucesso, callable $acao): JsonResponse
     {
         try {
             $mensagem = DB::transaction(function () use ($tool, $id, $parametros, $sucesso, $acao) {
-                $acao();
+                // A ação pode devolver o id do registro criado (cadastro): é o que a auditoria grava como entidade.
+                $retorno = $acao();
                 $mensagem = is_string($sucesso) ? $sucesso : $sucesso();
-                $this->auditar($tool, $id, $parametros, 'sucesso', $mensagem, true);
+                $this->auditar($tool, is_int($retorno) ? $retorno : $id, $parametros, 'sucesso', $mensagem, true);
 
                 return $mensagem;
             });
@@ -238,6 +424,23 @@ class SupervisaoController extends Controller
             $this->auditar($tool, $id, $parametros, 'recusado', $e->getMessage(), true);
 
             return $this->erro(422, 'AI_BUSINESS_RULE', 'business_rule', $e->getMessage());
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Só o cadastro e a edição têm índice único em jogo (e-mail e CRMV): a corrida de dois cadastros iguais vira recusa
+            // auditada, sem 500 nem corpo da requisição. Qualquer outro erro do banco (deadlock, coluna faltando) é reportado
+            // e não ganha uma explicação falsa.
+            $duplicidade = in_array($tool, ['criar_usuario', 'editar_usuario'], true)
+                && (str_contains($e->getMessage(), 'Duplicate entry') || str_contains($e->getMessage(), 'UNIQUE constraint failed'));
+            if ($duplicidade) {
+                $mensagem = 'Não consegui gravar: já existe uma conta com este e-mail ou CRMV. Nada foi gravado.';
+                $this->auditar($tool, $id, $parametros, 'recusado', $mensagem, true);
+
+                return $this->erro(422, 'AI_BUSINESS_RULE', 'business_rule', $mensagem);
+            }
+            report($e);
+            $mensagem = 'Não consegui gravar. Nada foi gravado.';
+            $this->auditar($tool, $id, $parametros, 'erro', $mensagem, true);
+
+            return $this->erro(500, 'AI_INTERNAL_ERROR', 'internal_error', $mensagem);
         }
 
         return response()->json(['tipo' => 'sucesso', 'mensagem' => $mensagem]);

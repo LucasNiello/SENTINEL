@@ -13,7 +13,7 @@ const PAGAMENTOS = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão' };
 const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido'];
 const vazio = (v) => v === '' || v === null || v === undefined;
 
-export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes }) {
+export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes, podeNovaVenda = false }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     // 29/11: depois de receber com o menor preço aplicado, o aviso diz o que mudou e a linha da cobrança fica destacada (a mesma
@@ -32,6 +32,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
             <p className="eyebrow">Financeiro</p>
             <h1>{titulo}</h1>
             <p className="intro">{intro}</p>
+            {podeNovaVenda && <div className="painel__acoes"><a className="botao botao-principal" href="/vendas/nova">Nova venda</a></div>}
         </header>
 
         <form className="painel" method="GET" action={rota} aria-label="Filtros">

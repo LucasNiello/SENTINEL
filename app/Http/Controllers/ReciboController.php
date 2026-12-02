@@ -17,8 +17,8 @@ use Illuminate\Http\Request;
 /**
  * Recibo (29/11): comprovante SEM VALOR FISCAL de uma cobrança ou venda PAGA. Cabeçalho = a empresa do setor (cadastrada pelo
  * dono), nunca o Sentinel. Por linha: valor bruto, desconto (R$ e %) e líquido; total; forma de pagamento; data e hora;
- * estorno, se houve. O motivo de mudança de preço NÃO aparece (fica na auditoria). Documento do cliente só se ele pedir: o
- * do cadastro ou outro digitado, validado pelos dígitos e gravado na cobrança/venda; completo só aqui, mascarado na auditoria.
+ * estorno, se houve. O motivo de mudança de preço NÃO aparece (fica na auditoria). 01/12: o documento é definido na tela de venda (digitado ou do cadastro do
+ * cliente) e o recibo só o mostra; o recibo não pergunta nem altera documento. Completo só aqui, mascarado na auditoria.
  * Acesso pela regra de setor (recepção: clínica; atendente e vendedor: petshop; dono: os dois); fora disso, "não encontrado".
  * Tudo é lido do servidor: o navegador só escolhe o número.
  */
@@ -44,16 +44,6 @@ class ReciboController extends Controller
     public function venda(int $id)
     {
         return $this->mostrar('venda', $id);
-    }
-
-    public function documentoCobranca(Request $request, int $id)
-    {
-        return $this->gravarDocumento($request, 'cobranca', $id);
-    }
-
-    public function documentoVenda(Request $request, int $id)
-    {
-        return $this->gravarDocumento($request, 'venda', $id);
     }
 
     /** @return string[] setores que o papel logado enxerga (a regra B); vazio = nenhum. */
@@ -89,40 +79,6 @@ class ReciboController extends Controller
         return view('recibo', $this->dados($tipo, $registro));
     }
 
-    private function gravarDocumento(Request $request, string $tipo, int $id)
-    {
-        abort_unless($this->contexto->dominio() === 'clinica', 404);
-        $registro = $this->registro($tipo, $id);
-        if ($registro === null) {
-            $this->auditar($tipo, $id, 'negado', 'Documento do recibo: registro não encontrado ou fora do setor.', false, self::TOOL_DOCUMENTO);
-            abort(404);
-        }
-        $base = $tipo === 'cobranca' ? '/cobrancas/' : '/vendas/';
-        $escolha = is_string($request->input('documento_de')) ? $request->input('documento_de') : '';
-        $novo = null;
-        if ($escolha === 'cadastro') {
-            $tutor = $this->tutorDe($tipo, $registro);
-            $novo = $tutor === null ? null : trim((string) $tutor->documento);
-            if ($novo === null || Documento::tipo($novo) === null) {
-                return redirect($base.$id.'/recibo')->withErrors(['documento' => 'O cliente não tem CPF ou CNPJ válido no cadastro. Digite o documento.']);
-            }
-        } elseif ($escolha === 'digitado') {
-            $novo = is_string($request->input('documento')) ? trim($request->input('documento')) : '';
-            if (Documento::tipo($novo) === null) {
-                return redirect($base.$id.'/recibo')->withErrors(['documento' => 'O CPF ou CNPJ não confere: confira os dígitos.'])->withInput();
-            }
-        } elseif ($escolha !== 'remover') {
-            abort(422);
-        }
-        $anterior = $registro->documento_recibo;
-        $registro->forceFill(['documento_recibo' => $novo === null ? null : Documento::formatar($novo)])->save();
-        // Só o documento MASCARADO vai para a auditoria.
-        $this->detalhes->com(['valores_anteriores' => ['documento_recibo' => Documento::mascarar($anterior)]],
-            fn () => $this->auditar($tipo, $id, 'sucesso', $novo === null ? 'Documento tirado do recibo.' : 'Documento do cliente incluído no recibo ('.Documento::mascarar($novo).').', true, self::TOOL_DOCUMENTO, 'atualizar'));
-
-        return redirect($base.$id.'/recibo');
-    }
-
     private function tutorDe(string $tipo, Cobranca|Venda $registro)
     {
         return $tipo === 'cobranca' ? $registro->agendamento?->pet?->tutor : ($registro->tutor ?? $registro->pet?->tutor);
@@ -154,7 +110,11 @@ class ReciboController extends Controller
         $tutor = $this->tutorDe($tipo, $r);
         $atendeu = $tipo === 'cobranca' ? $r->agendamento?->profissional?->name : $r->vendedor?->name;
         $fuso = (string) config('app.timezone');
-        $doc = (string) $r->documento_recibo;
+        // 01/12: com cliente cadastrado, o CPF/CNPJ do cadastro já vem na nota; só some se o atendente tirar (grava '').
+        $gravado = $r->documento_recibo;
+        $docCadastro = $tutor !== null && Documento::tipo((string) $tutor->documento) !== null ? Documento::formatar($tutor->documento) : '';
+        $doc = $gravado === null ? $docCadastro : (string) $gravado;
+        $origem = $doc === '' ? null : ($gravado === null || Documento::digitos($doc) === Documento::digitos($docCadastro) ? 'cadastro' : 'digitado');
 
         return [
             'empresa' => $this->empresas->doSetor((int) $r->tenant_id, (string) $r->setor),
@@ -164,15 +124,13 @@ class ReciboController extends Controller
             'forma' => (string) $r->forma_pagamento,
             'cliente' => $tutor?->nome, 'pet' => $tipo === 'cobranca' ? $r->agendamento?->pet?->nome : $r->pet?->nome,
             'atendeu' => $atendeu,
-            'documento' => $doc === '' ? null : ['numero' => $doc, 'rotulo' => Documento::tipo($doc) === 'cnpj' ? 'CNPJ' : 'CPF'],
-            'documento_cadastro_valido' => $tutor !== null && Documento::tipo((string) $tutor->documento) !== null,
+            'documento' => $doc === '' ? null : ['numero' => $doc, 'rotulo' => Documento::tipo($doc) === 'cnpj' ? 'CNPJ' : 'CPF', 'origem' => $origem],
             'linhas' => $linhas,
             'bruto' => ResultadosClinica::reais($bruto), 'desconto_total' => ResultadosClinica::reais($descontoTotal),
             'desconto_total_pct' => $descontoTotal > 0 && $bruto > 0 ? number_format(intdiv($descontoTotal * 10000, $bruto) / 100, 2, ',', '.').'%' : null,
             'total' => ResultadosClinica::reais((int) $r->total_centavos),
             'estornado' => $estornado > 0 ? ResultadosClinica::reais($estornado) : null,
             'liquido_final' => $estornado > 0 ? ResultadosClinica::reais((int) $r->total_centavos - $estornado) : null,
-            'acao_documento' => ($tipo === 'cobranca' ? '/cobrancas/' : '/vendas/').$r->id.'/recibo/documento',
         ];
     }
 

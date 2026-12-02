@@ -197,10 +197,13 @@ class EstornoCobrancaTest extends TestCase
         $alvo = $this->usuarioClinica('recepcao');
         $admin = $this->usuarioClinica('admin');
 
-        foreach (['veterinario', 'recepcao', 'atendente', 'vendedor', 'admin'] as $papel) {
+        // 01/12 (decisão do Lucas): na /supervisao o Administrador marca supervisor como o dono; os outros papéis continuam recusados.
+        foreach (['veterinario', 'recepcao', 'atendente', 'vendedor'] as $papel) {
             $outro = $this->usuarioClinica($papel);
             $this->recusa(fn () => $this->supervisao->marcarSupervisor($alvo->id, 'clinica', $outro->id, self::T), 'Só o dono');
         }
+        $this->assertSame('clinica', $this->supervisao->marcarSupervisor($alvo->id, 'clinica', $admin->id, self::T)->supervisor_setor, 'o Administrador também marca');
+        $this->supervisao->marcarSupervisor($alvo->id, null, $admin->id, self::T);
         foreach (['veterinario', 'recepcao', 'atendente', 'vendedor'] as $papel) {
             $outro = $this->usuarioClinica($papel);
             $this->recusa(fn () => $this->supervisao->gerarPin($this->dono->id, $outro->id, self::T), 'Só o dono e o Administrador');

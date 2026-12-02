@@ -52,7 +52,25 @@ class TelasDaClinicaTest extends TestCase
 
         $this->logarComo('dono', 3);
         $filtros = $this->get('/lixeira')->assertOk()->viewData('entidades')['lixeira']['filtros'];
-        $this->assertSame(['tutor' => 'Tutores', 'pet' => 'Pets', 'item_catalogo' => 'Itens do catálogo'], $filtros[0]['opcoes']);
+        $this->assertSame(['pet' => 'Animais', 'tutor_cpf' => 'CPF', 'tutor_cnpj' => 'CNPJ', 'item_catalogo' => 'Itens do catálogo'], $filtros[0]['opcoes']);
+    }
+
+    public function test_lixeira_filtra_clientes_por_cpf_cnpj_e_animais_e_nao_vaza_outro_tenant(): void
+    {
+        $this->logarComo('dono', 3);
+        $pf = Tutor::create(['nome' => 'Ana Física', 'tenant_id' => 3, 'tipo_pessoa' => 'fisica']);
+        $pj = Tutor::create(['nome' => 'Haras Jurídico', 'tenant_id' => 3, 'tipo_pessoa' => 'juridica']);
+        $fora = Tutor::create(['nome' => 'Outro Tenant', 'tenant_id' => 4, 'tipo_pessoa' => 'juridica']);
+        $pf->delete();
+        $pj->delete();
+        $fora->delete();
+
+        $nomes = fn (string $tipo) => collect($this->postJson('/agente/consultar', ['tool' => 'consultar_lixeira', 'filtros' => ['tipo' => $tipo]])
+            ->assertOk()->json('resultado'))->pluck('nome')->all();
+
+        $this->assertSame(['Ana Física'], $nomes('tutor_cpf'));
+        $this->assertSame(['Haras Jurídico'], $nomes('tutor_cnpj'));
+        $this->assertSame([], $nomes('pet'));
     }
 
     public function test_o_chat_tem_o_botao_pedir_ao_agente_e_a_tela_sem_chat_nao(): void

@@ -28,6 +28,30 @@ class CatalogoItem extends Model
 
     protected $table = 'catalogo_itens';
 
+    /** Código da tela de venda: gerado ao cadastrar (id com 4 dígitos), nunca digitado nem vindo da IA. */
+    /** "Anti-inflamatório (uso vet.)" → "anti inflamatorio uso vet": a busca ignora maiúscula, acento e pontuação. */
+    public static function normalizarBusca(string $texto): string
+    {
+        $ascii = \Illuminate\Support\Str::ascii(mb_strtolower($texto));
+
+        return trim(preg_replace('/[^a-z0-9]+/', ' ', $ascii));
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $item) {
+            if ($item->isDirty('nome_comercial') || $item->busca === null) {
+                $item->busca = self::normalizarBusca((string) $item->nome_comercial);
+            }
+        });
+
+        static::created(function (self $item) {
+            if ($item->codigo === null) {
+                $item->forceFill(['codigo' => str_pad((string) $item->id, 4, '0', STR_PAD_LEFT)])->saveQuietly();
+            }
+        });
+    }
+
     public function agendamentos(): HasMany
     {
         return $this->hasMany(Agendamento::class);
@@ -58,6 +82,7 @@ class CatalogoItem extends Model
             'exige_receita' => 'boolean',
             'permite_desconto' => 'boolean',
             'arquivado_em' => 'datetime',
+            'inativado_em' => 'datetime',
         ];
     }
 }

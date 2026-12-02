@@ -38,7 +38,7 @@ class Agendamento extends Model
 
     public function profissional(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'profissional_id');
+        return $this->belongsTo(User::class, 'profissional_id')->withTrashed();
     }
 
     public function servico(): BelongsTo

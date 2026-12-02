@@ -5,6 +5,7 @@ namespace App\Services\Agente;
 use App\Http\Requests\AgendarRequest;
 use App\Http\Requests\AlterarServicoAgendamentoRequest;
 use App\Http\Requests\AlterarStatusAgendamentoRequest;
+use App\Http\Requests\AjustarEstoqueRequest;
 use App\Http\Requests\CatalogoItemAtualizacaoRequest;
 use App\Http\Requests\CatalogoItemRequest;
 use App\Http\Requests\EntradaEstoqueRequest;
@@ -75,6 +76,8 @@ trait CatalogoDaClinica
         $tutores = app(TutorService::class);
         $pets = app(PetService::class);
         $catalogo = app(CatalogoService::class);
+        // 01/12: catálogo e estoque são dois (clínica e petshop); o item de outro setor é "inexistente" para quem não o atende.
+        $doSetor = new CatalogoDoSetor($catalogo, fn () => $this->setoresDoCatalogo());
 
         return [
             ...$this->definirCadastro(
@@ -231,7 +234,7 @@ trait CatalogoDaClinica
                 plural: 'catalogo',
                 rotulo: 'o item do catálogo',
                 rotuloPlural: 'itens do catálogo',
-                servico: $catalogo,
+                servico: $doSetor,
                 requestCriar: CatalogoItemRequest::class,
                 propriedadesCriar: [
                     'tipo' => ['type' => 'string', 'enum' => CatalogoItem::TIPOS],
@@ -257,18 +260,23 @@ trait CatalogoDaClinica
                     'categoria' => ['type' => 'string'],
                     'nome' => ['type' => 'string', 'description' => 'Parte do nome comercial.'],
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
+                    'situacao' => ['type' => 'string', 'enum' => ['ativo', 'arquivado'], 'description' => 'Padrão: só os ativos. "arquivado" lista os itens arquivados.'],
                 ],
-                buscar: fn (array $a) => $catalogo->buscarPorFiltro($a['setor'] ?? null, $a['categoria'] ?? null, $a['nome'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                buscar: fn (array $a) => $catalogo->buscarPorFiltro($a['setor'] ?? null, $a['categoria'] ?? null, $a['nome'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, (string) ($a['situacao'] ?? 'ativo'))
+                    ->filter(fn (CatalogoItem $i) => $doSetor->vale($i->setor))
+                    ->values()
                     ->map(function (CatalogoItem $i) {
                         $negativo = $i->controla_estoque && $i->estoque < 0;
 
                         return [
-                            ...$i->only(['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto']),
+                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em']),
                             'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : null,
                             ...($negativo ? ['destaque' => 'aviso'] : []),
                         ];
                     })->all(),
                 gravar: fn (array $dados, int $tenantId) => $catalogo->criar([
+                    // 01/12: só se cadastra no estoque do próprio setor (o dono, nos dois).
+                    ...(! $doSetor->vale($dados['setor'] ?? null) ? throw new \App\Exceptions\RegraDeNegocioException('Você cadastra só itens do seu setor ('.implode(' e ', $this->setoresDoCatalogo()).').') : []),
                     ...$dados,
                     // O formulário e a IA falam "sim"/"nao"; o service guarda verdadeiro/falso.
                     // Obrigatórios e já validados (sem padrão); só o estoque inicial tem padrão (0, falha segura).
@@ -276,10 +284,11 @@ trait CatalogoDaClinica
                     'exige_receita' => $dados['exige_receita'] === 'sim',
                     'estoque' => $dados['estoque'] ?? 0,
                 ], $tenantId),
-                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'alerta'],
+                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em', 'alerta'],
                 colunaRotulo: 'nome_comercial',
+                // 01/12: cadastrar, alterar (inclusive preço) e dar entrada é da equipe, no seu setor; excluir, arquivar e recontar pedem PIN.
                 papeisLeitura: self::PAPEIS_EQUIPE,
-                papeisEscrita: self::PAPEIS_DO_DONO,
+                papeisEscrita: self::PAPEIS_EQUIPE,
                 tituloCriar: 'Cadastrar item do catálogo',
                 sucessoCriar: 'Item do catálogo cadastrado',
                 tituloAtualizar: 'Alterar item do catálogo',
@@ -291,24 +300,29 @@ trait CatalogoDaClinica
                 descricao: 'Dá entrada de unidades de um produto com controle de estoque, somando ao saldo atual. Localize pelo ID ou nome comercial. Quantidade inteira de 1 a 100000; motivo opcional de até 200 caracteres. Nunca substitui o saldo.',
                 acao: 'entrada_estoque',
                 entidade: 'CatalogoItem',
-                papeis: self::PAPEIS_DO_DONO,
+                // 01/12: quem recebe a mercadoria dá a entrada, no estoque do seu setor (sem PIN; o motivo fica na auditoria).
+                papeis: self::PAPEIS_EQUIPE,
                 propriedades: [
                     'quantidade' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100000],
                     'motivo' => ['type' => 'string', 'maxLength' => 200],
                 ],
                 obrigatorios: ['quantidade'],
                 formRequest: EntradaEstoqueRequest::class,
-                executar: fn (array $d, int $tenantId) => $catalogo->entradaDeEstoque($d['id'], $d['quantidade'], $tenantId),
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->entradaDeEstoque($d['id'], $d['quantidade'], $tenantId);
+                },
                 mensagemErro: 'Não consegui registrar a entrada de estoque. Nada foi gravado.',
                 titulo: 'Entrada de estoque',
                 sucesso: 'Entrada de estoque registrada',
-                conferir: function (array $a): ?array {
+                conferir: function (array $a) use ($doSetor): ?array {
                     $item = CatalogoItem::where('tenant_id', $a['tenant_id'])->find($a['id'] ?? 0);
 
-                    return $item !== null && $item->tipo === 'produto' && $item->controla_estoque
-                        ? null : ['campo' => 'id', 'motivo' => 'A entrada exige um produto deste tenant com controle de estoque.'];
+                    return $item !== null && $doSetor->vale($item->setor) && $item->tipo === 'produto' && $item->controla_estoque
+                        ? null : ['campo' => 'id', 'motivo' => 'A entrada exige um produto do seu setor com controle de estoque.'];
                 },
-                localizar: $catalogo->localizar(...),
+                localizar: $doSetor->localizar(...),
                 rotulo: 'o produto',
                 buscaPor: 'nome comercial',
                 colunaRotulo: 'nome_comercial',
@@ -319,6 +333,103 @@ trait CatalogoDaClinica
 
                     return [['rotulo' => 'Produto', 'valor' => $item->nome_comercial], ['rotulo' => 'Saldo atual', 'valor' => $item->estoque]];
                 },
+            ),
+            // 01/12: recontagem manual do estoque (para mais ou para menos). A equipe do setor propõe; só o PIN do supervisor do
+            // setor ou do dono autoriza, na própria conta (como o estorno). Risco "exclusao": segurar 2 s.
+            $this->definirAcao(
+                nome: 'ajustar_estoque',
+                descricao: 'Recontagem manual: define o saldo de um produto com controle de estoque como o número contado na prateleira (substitui o saldo do sistema, para mais ou para menos). Exige o motivo. Só o supervisor do setor ou o dono autoriza, com o PIN no card. Localize pelo ID ou nome comercial.',
+                acao: 'ajustar_estoque',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [
+                    'novo_saldo' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 100000, 'description' => 'O saldo CONTADO (não a diferença).'],
+                    'motivo' => ['type' => 'string', 'maxLength' => 200, 'description' => 'Por que o saldo muda (contagem, perda, vencimento, quebra).'],
+                ],
+                obrigatorios: ['novo_saldo', 'motivo'],
+                formRequest: AjustarEstoqueRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->ajustarEstoque((int) $d['id'], (int) $d['novo_saldo'], (string) $d['motivo'], $tenantId);
+                },
+                mensagemErro: 'Não consegui ajustar o estoque. Nada foi gravado.',
+                titulo: 'Recontagem de estoque',
+                sucesso: 'Estoque ajustado',
+                conferir: function (array $a) use ($doSetor): ?array {
+                    $item = CatalogoItem::where('tenant_id', $a['tenant_id'])->find($a['id'] ?? 0);
+
+                    return $item !== null && $doSetor->vale($item->setor) && $item->tipo === 'produto' && $item->controla_estoque
+                        ? null : ['campo' => 'id', 'motivo' => 'A recontagem exige um produto do seu setor com controle de estoque.'];
+                },
+                risco: 'exclusao',
+                localizar: $doSetor->localizar(...),
+                rotulo: 'o produto',
+                buscaPor: 'nome comercial',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Ajustar estoque',
+                campos: ['novo_saldo', 'motivo'],
+                resumir: function (array $v, int $tenantId): array {
+                    $item = CatalogoItem::where('tenant_id', $tenantId)->findOrFail($v['id']);
+
+                    return [['rotulo' => 'Produto', 'valor' => $item->nome_comercial], ['rotulo' => 'Saldo atual no sistema', 'valor' => $item->estoque]];
+                },
+                reautenticar: 'estorno',
+            ),
+            // 01/12: arquivar item do catálogo (some das listas e da venda; o histórico fica; reativar traz de volta). PIN do
+            // supervisor do setor ou do dono, na conta do funcionário.
+            $this->definirAcao(
+                nome: 'arquivar_item_catalogo',
+                descricao: 'Arquiva um item do catálogo: ele sai das listas e da venda, sem apagar nada. Exige o PIN do supervisor do setor ou do dono, no card. Achado pelo id ou pelo nome comercial.',
+                acao: 'arquivar',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [],
+                obrigatorios: [],
+                formRequest: RegistroIdRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->arquivarCadastro((int) $d['id'], $tenantId);
+                },
+                mensagemErro: 'Não consegui arquivar o item. Nada foi gravado.',
+                titulo: 'Arquivar item do catálogo',
+                sucesso: 'Item arquivado',
+                conferir: fn (array $a) => $doSetor->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'])->filter(fn (CatalogoItem $i) => $i->inativado_em === null)->isEmpty()
+                    ? ['campo' => 'id', 'motivo' => 'Não encontrei o item ativo #'.(int) ($a['id'] ?? 0).' no seu setor.'] : null,
+                risco: 'exclusao',
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $doSetor->localizar($id, $busca, $tenantId)->filter(fn (CatalogoItem $i) => $i->inativado_em === null)->values(),
+                rotulo: 'o item do catálogo',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Arquivar',
+                campos: [],
+                reautenticar: 'estorno',
+            ),
+            $this->definirAcao(
+                nome: 'reativar_item_catalogo',
+                descricao: 'Reativa um item arquivado do catálogo: ele volta às listas e à venda. Exige o PIN do supervisor do setor ou do dono, no card. Achado pelo id ou pelo nome comercial.',
+                acao: 'reativar',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [],
+                obrigatorios: [],
+                formRequest: RegistroIdRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->reativarCadastro((int) $d['id'], $tenantId);
+                },
+                mensagemErro: 'Não consegui reativar o item. Nada foi gravado.',
+                titulo: 'Reativar item do catálogo',
+                sucesso: 'Item reativado',
+                conferir: fn (array $a) => $doSetor->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'])->filter(fn (CatalogoItem $i) => $i->inativado_em !== null)->isEmpty()
+                    ? ['campo' => 'id', 'motivo' => 'Não encontrei o item arquivado #'.(int) ($a['id'] ?? 0).' no seu setor.'] : null,
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $doSetor->localizar($id, $busca, $tenantId)->filter(fn (CatalogoItem $i) => $i->inativado_em !== null)->values(),
+                rotulo: 'o item arquivado',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Reativar',
+                campos: [],
+                reautenticar: 'estorno',
             ),
             ...$this->toolsDeAtendimento(),
             ...$this->definirLixeira($this->lixeirasDaClinica()),
@@ -889,14 +1000,14 @@ trait CatalogoDaClinica
                 // 29/11: os ajustes (preço editado, descontos) só vêm do card; o PIN conferido (autoriza) é o do /agente/confirmar.
                 executar: fn (array $d, int $tenantId, User $ator) => $vendas->registrar($this->itensDaVenda($d['itens']), $ator->id, $d['tutor_id'] ?? null,
                     $d['forma_pagamento'] ?? null, $tenantId, $d['pet_id'] ?? null, $d['agendamento_id'] ?? null,
-                    $d['ajustes'] ?? [], $this->geralDaVenda($d), $this->autorizadoPor()),
+                    $d['ajustes'] ?? [], $this->geralDaVenda($d), $this->autorizadoPor(), false, $d['documento'] ?? null),
                 exigePin: fn (array $v, int $tenantId) => $vendas->exigePinNaVenda($this->itensDaVenda($v['itens'] ?? []),
                     is_array($v['ajustes'] ?? null) ? $v['ajustes'] : [], $this->geralDaVenda($v), $tenantId),
                 mensagemErro: 'Não consegui registrar a venda. Nada foi gravado.',
                 titulo: 'Registrar a venda',
                 sucesso: 'Venda registrada',
                 conferir: fn (array $a) => $this->recusaDe(fn () => $this->previaDaVenda($vendas, $a, (int) $a['tenant_id']), 'a venda', 'itens'),
-                campos: ['forma_pagamento', 'tutor_id', 'pet_id', 'ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
+                campos: ['forma_pagamento', 'tutor_id', 'pet_id', 'documento', 'ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
                 resumir: function (array $v, int $tenantId) use ($vendas): array {
                     $erroPrevia = null;
                     try {
@@ -1402,6 +1513,22 @@ trait CatalogoDaClinica
         };
     }
 
+    /**
+     * 01/12: setores do catálogo e do estoque por papel (dois estoques, um por setor): recepção e veterinário a clínica;
+     * atendente e vendedor o petshop; dono os dois. Outro papel (inclusive o Administrador) não tem setor.
+     *
+     * @return string[]
+     */
+    public function setoresDoCatalogo(): array
+    {
+        return match ($this->contexto->papel()) {
+            'recepcao', 'veterinario' => ['clinica'],
+            'atendente', 'vendedor' => ['petshop'],
+            'dono' => ['clinica', 'petshop'],
+            default => [],
+        };
+    }
+
     /** 29/11: setores do financeiro (venda e recibo) por papel: recepção a clínica; atendente e vendedor o petshop; dono os dois. */
     public function setoresFinanceiros(): array
     {
@@ -1606,6 +1733,9 @@ trait CatalogoDaClinica
         $setor = match ($tool) {
             'editar_cobranca', 'receber_cobranca', 'estornar_cobranca' => Cobranca::where('tenant_id', $tenantId)->find($id)?->setor,
             'estornar_venda' => Venda::where('tenant_id', $tenantId)->find($id)?->setor,
+            // 01/12: excluir, arquivar, reativar e recontar item do catálogo: o PIN tem de ser do supervisor do setor DO ITEM (ou do dono).
+            'excluir_item_catalogo', 'arquivar_item_catalogo', 'reativar_item_catalogo', 'ajustar_estoque'
+                => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->find($id)?->setor,
             'registrar_venda' => CatalogoItem::where('tenant_id', $tenantId)
                 ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))->value('setor'),
             default => null,
@@ -1630,6 +1760,10 @@ trait CatalogoDaClinica
                 'editar_cobranca' => app(CobrancaService::class)->editor($id, $tenantId, $this->setoresDeEdicao())['versao'],
                 'receber_cobranca' => app(CobrancaService::class)->versaoFinanceira($id, $tenantId),
                 'estornar_cobranca', 'estornar_venda' => $this->referenciaDoPlano($tool, ['id' => $id, 'modo' => 'tudo']) ?? 'indisponivel',
+                // 01/12: recontagem: se o saldo, o controle, o arquivo ou a lixeira do item mudaram desde o card, o Confirmar recusa
+                // (senão uma venda feita depois da proposta seria sobrescrita pelo número contado antes dela).
+                'ajustar_estoque' => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->whereKey($id)
+                    ->get(['id', 'estoque', 'controla_estoque', 'inativado_em', 'deleted_at'])->toArray(),
                 'registrar_venda' => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)
                     ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))
                     ->orderBy('id')->get(['id', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'deleted_at'])->toArray(),
@@ -1649,7 +1783,9 @@ trait CatalogoDaClinica
      */
     private function numerosDoCatalogo(): string
     {
-        $itens = app(CatalogoService::class)->buscarPorFiltro(null, null, null, $this->contexto->tenantId());
+        // 01/12: a IA só recebe os nomes do catálogo do setor do usuário (o servidor também barra a venda de outro setor).
+        $itens = app(CatalogoService::class)->buscarPorFiltro(null, null, null, $this->contexto->tenantId())
+            ->filter(fn (CatalogoItem $i) => in_array($i->setor, $this->setoresDoCatalogo(), true));
         if ($itens->isEmpty() || $itens->count() > self::LIMITE_CATALOGO_NA_DESCRICAO) {
             return '';
         }
@@ -1765,7 +1901,7 @@ trait CatalogoDaClinica
         return $vendas->previa($this->itensDaVenda($a['itens'] ?? []), $this->contexto->usuario()->id,
             $this->idInformado($a['tutor_id'] ?? null, 'o tutor'), $tenantId, $this->idInformado($a['pet_id'] ?? null, 'o pet'),
             $this->idInformado($a['agendamento_id'] ?? null, 'o atendimento'),
-            is_array($a['ajustes'] ?? null) ? $a['ajustes'] : [], $this->geralDaVenda($a));
+            is_array($a['ajustes'] ?? null) ? $a['ajustes'] : [], $this->geralDaVenda($a), is_scalar($a['documento'] ?? null) ? (string) $a['documento'] : null);
     }
 
     /** Desconto geral da venda como veio do card (tipo, valor digitado, motivo); null se não há. */
@@ -1838,8 +1974,11 @@ trait CatalogoDaClinica
                 'busca_por' => 'nome', 'coluna_rotulo' => 'nome', 'colunas' => ['nome', 'documento', 'email', 'telefone'], 'papeis' => self::PAPEIS_DO_DONO],
             'pet' => ['entidade' => 'Pet', 'modelo' => Pet::class, 'rotulo' => 'o pet', 'servico' => app(PetService::class),
                 'busca_por' => 'nome', 'coluna_rotulo' => 'nome', 'colunas' => ['nome', 'especie', 'raca', 'microchip'], 'papeis' => self::PAPEIS_DO_DONO],
-            'item_catalogo' => ['entidade' => 'CatalogoItem', 'modelo' => CatalogoItem::class, 'rotulo' => 'o item do catálogo', 'servico' => app(CatalogoService::class),
-                'busca_por' => 'nome', 'coluna_rotulo' => 'nome_comercial', 'colunas' => ['nome_comercial', 'setor', 'categoria', 'preco_centavos'], 'papeis' => self::PAPEIS_DO_DONO],
+            // 01/12: o funcionário do setor propõe excluir o item; o PIN do supervisor do setor (ou do dono) autoriza, na conta dele.
+            'item_catalogo' => ['entidade' => 'CatalogoItem', 'modelo' => CatalogoItem::class, 'rotulo' => 'o item do catálogo',
+                'servico' => new CatalogoDoSetor(app(CatalogoService::class), fn () => $this->setoresDoCatalogo()),
+                'busca_por' => 'nome', 'coluna_rotulo' => 'nome_comercial', 'colunas' => ['nome_comercial', 'setor', 'categoria', 'preco_centavos'], 'papeis' => self::PAPEIS_DO_DONO,
+                'papeis_excluir' => self::PAPEIS_EQUIPE, 'excluir_com_pin' => true],
         ];
     }
 
