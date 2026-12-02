@@ -96,13 +96,36 @@ function New-Password {
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     $value=[Convert]::ToBase64String($bytes).TrimEnd('='); $secrets.Add($value); return $value
 }
-function Download($url,$destination,$hash='',$algorithm='SHA256') {
+function Barra([int]$pct,[string]$texto) {
+    # Reescreve a mesma linha do console ("`r"), sem Write-Progress.
+    $pct=[Math]::Max(0,[Math]::Min(100,$pct)); $cheio=[int][Math]::Floor($pct/4)
+    Write-Host ("`r  ["+('#'*$cheio).PadRight(25,'.')+"] "+"$pct% $texto".PadRight(40)) -NoNewline
+}
+function Save-ComBarra($url,$destination) {
+    $resposta=([Net.WebRequest]::Create($url)).GetResponse(); $entrada=$null; $saida=$null
+    try {
+        $total=$resposta.ContentLength; $entrada=$resposta.GetResponseStream(); $saida=[IO.File]::Create($destination)
+        $buffer=New-Object byte[] 1048576; $lido=[long]0; $relogio=[Diagnostics.Stopwatch]::StartNew()
+        while (($n=$entrada.Read($buffer,0,$buffer.Length)) -gt 0) {
+            $saida.Write($buffer,0,$n); $lido+=$n
+            if ($relogio.ElapsedMilliseconds -ge 500) {
+                $mb=[int]($lido/1MB)
+                if ($total -gt 0) { Barra ([int](100*$lido/$total)) "($mb de $([int]($total/1MB)) MB)" } else { Write-Host "`r  $mb MB baixados" -NoNewline }
+                $relogio.Restart()
+            }
+        }
+        if ($total -gt 0 -and $lido -ne $total) { throw 'Download incompleto.' }
+        Barra 100 'concluido'; Write-Host ''
+    } finally { if ($saida) { $saida.Dispose() }; if ($entrada) { $entrada.Dispose() }; $resposta.Close() }
+}
+function Download($url,$destination,$hash='',$algorithm='SHA256',[switch]$ComBarra) {
     $uri=[uri]$url
     if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com)$') { throw 'Origem de download nao autorizada.' }
     for ($attempt=1; $attempt -le 3; $attempt++) {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300
-            if ($hash -and (Get-FileHash -LiteralPath $destination -Algorithm $algorithm).Hash -ne $hash) { throw 'Checksum divergente.' }
+            if ($ComBarra) { Save-ComBarra $url $destination }
+            else { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300 }
+            if ($hash-and (Get-FileHash -LiteralPath $destination -Algorithm $algorithm).Hash -ne $hash) { throw 'Checksum divergente.' }
             return
         } catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds 2 }
     }
@@ -556,7 +579,19 @@ function Install-Emulador {
             # Start-Process com entrada redirecionada: responde "y" as licencas sem depender de aspas do cmd.
             $saida=Join-Path $tmp ('sdk-'+[guid]::NewGuid().ToString('N')+'.txt')
             $filho=Start-Process -FilePath $file -ArgumentList $argumentos -RedirectStandardInput $entrada -RedirectStandardOutput $saida -RedirectStandardError ($saida+'.err') -WindowStyle Hidden -PassThru
-            if (!$filho.WaitForExit($minutos*60000)) { try { $filho.Kill() } catch {}; throw "Tempo esgotado em $(Split-Path $file -Leaf)." }
+            # Enquanto espera, mostra o ultimo percentual que o sdkmanager escreveu (reinicia a cada fase dele) e o tempo decorrido.
+            $relogio=[Diagnostics.Stopwatch]::StartNew(); $mostrou=$false
+            while (!$filho.WaitForExit(2000)) {
+                if ($relogio.Elapsed.TotalMinutes -ge $minutos) { try { $filho.Kill() } catch {}; throw "Tempo esgotado em $(Split-Path $file -Leaf)." }
+                $pct=0
+                try {
+                    $leitor=New-Object IO.StreamReader([IO.File]::Open($saida,'Open','Read','ReadWrite'))
+                    try { $achados=[regex]::Matches($leitor.ReadToEnd(),'(\d{1,3})%') } finally { $leitor.Dispose() }
+                    if ($achados.Count) { $pct=[int]$achados[$achados.Count-1].Groups[1].Value }
+                } catch {}
+                Barra $pct ('- '+$relogio.Elapsed.ToString('mm\:ss')); $mostrou=$true
+            }
+            if ($mostrou) { Write-Host '' }
             $filho.WaitForExit()
             $texto=[IO.File]::ReadAllText($saida)+[IO.File]::ReadAllText($saida+'.err')
             Log ($texto.Substring([Math]::Max(0,$texto.Length-1500)))
@@ -564,7 +599,7 @@ function Install-Emulador {
         }
         if (!(Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
             Write-Host '  Baixando o Java 17 (Microsoft)...'
-            $zip=Join-Path $tmp 'jdk.zip'; Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip
+            $zip=Join-Path $tmp 'jdk.zip'; Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip -ComBarra
             $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
             $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
             if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
@@ -576,7 +611,7 @@ function Install-Emulador {
         if (!(Test-Path -LiteralPath $sm)) {
             Write-Host '  Baixando as ferramentas do Android (Google)...'
             $zip=Join-Path $tmp 'cmdline.zip'
-            Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862'
+            Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862' -ComBarra
             $dest=Join-Path $tmp 'cmdline-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
             New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'cmdline-tools') | Out-Null
             if (Test-Path -LiteralPath (Join-Path $sdk 'cmdline-tools\latest')) { Remove-Item -LiteralPath (Join-Path $sdk 'cmdline-tools\latest') -Recurse -Force }
