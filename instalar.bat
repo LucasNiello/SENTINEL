@@ -102,7 +102,10 @@ function Barra([int]$pct,[string]$texto) {
     Write-Host ("`r  ["+('#'*$cheio).PadRight(25,'.')+"] "+"$pct% $texto".PadRight(40)) -NoNewline
 }
 function Save-ComBarra($url,$destination) {
-    $resposta=([Net.WebRequest]::Create($url)).GetResponse(); $entrada=$null; $saida=$null
+    # Prazos curtos: em rede que derruba a conexao, o padrao do .NET deixava a tela parada por varios minutos.
+    Write-Host "  Conectando em $(([uri]$url).Host)..."
+    $pedido=[Net.WebRequest]::Create($url); $pedido.Timeout=30000; $pedido.ReadWriteTimeout=60000
+    $resposta=$pedido.GetResponse(); $entrada=$null; $saida=$null
     try {
         $total=$resposta.ContentLength; $entrada=$resposta.GetResponseStream(); $saida=[IO.File]::Create($destination)
         $buffer=New-Object byte[] 1048576; $lido=[long]0; $relogio=[Diagnostics.Stopwatch]::StartNew()
@@ -120,14 +123,14 @@ function Save-ComBarra($url,$destination) {
 }
 function Download($url,$destination,$hash='',$algorithm='SHA256',[switch]$ComBarra) {
     $uri=[uri]$url
-    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com)$') { throw 'Origem de download nao autorizada.' }
+    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com|adoptium\.net)$') { throw 'Origem de download nao autorizada.' }
     for ($attempt=1; $attempt -le 3; $attempt++) {
         try {
             if ($ComBarra) { Save-ComBarra $url $destination }
             else { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300 }
             if ($hash-and (Get-FileHash -LiteralPath $destination -Algorithm $algorithm).Hash -ne $hash) { throw 'Checksum divergente.' }
             return
-        } catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds 2 }
+        } catch { if ($attempt -eq 3) { throw }; Log "Download falhou (tentativa $attempt de 3): $($_.Exception.Message)"; if ($ComBarra) { Write-Host "`n  Falhou (tentativa $attempt de 3); tentando de novo..." }; Start-Sleep -Seconds 2 }
     }
 }
 function Candidates($name,[string[]]$patterns) {
@@ -549,19 +552,50 @@ function Update-Codigo {
     } finally { $env:GIT_TERMINAL_PROMPT=$oldPrompt; $env:GCM_INTERACTIVE=$oldGcm }
 }
 
+function Find-Avd([string]$avdHome,[string]$preferido) {
+    # Celular virtual que ja existe e usa a imagem Android 35 com Google Play: o do instalador primeiro, depois qualquer outro.
+    $nomes=@($preferido)+@(Get-ChildItem -Path (Join-Path $avdHome '*.ini') -ErrorAction SilentlyContinue | ForEach-Object BaseName)
+    foreach ($nome in $nomes) {
+        $config=Join-Path $avdHome "$nome.avd\config.ini"
+        if ((Test-Path -LiteralPath (Join-Path $avdHome "$nome.ini")) -and (Test-Path -LiteralPath $config) -and
+            [IO.File]::ReadAllText($config) -match '(?m)^image\.sysdir\.1\s*=\s*system-images[\\/]android-35[\\/]google_apis_playstore[\\/]x86_64') { return $nome }
+    }
+    return $null
+}
+function Find-Java([string]$proprio) {
+    # So vale o Java 17+ que realmente executa (ha jbr quebrado do Android Studio que existe em disco e nao abre).
+    $pastas=@($env:JAVA_HOME,$proprio)
+    foreach ($padrao in @('Android\*\jbr','Java\*','Microsoft\jdk-*','Eclipse Adoptium\*')) { $pastas+=@(Get-Item -Path (Join-Path $env:ProgramFiles $padrao) -ErrorAction SilentlyContinue | ForEach-Object FullName) }
+    foreach ($pasta in $pastas) {
+        if (!$pasta -or !(Test-Path -LiteralPath (Join-Path $pasta 'bin\java.exe'))) { continue }
+        try { $r=Run (Join-Path $pasta 'bin\java.exe') @('-version') -AllowFailure } catch { continue }
+        if ($r.Code -eq 0 -and $r.Text -match 'version "(\d+)' -and [int]$Matches[1] -ge 17) { return $pasta }
+    }
+    return $null
+}
 function Install-Emulador {
     # Etapa opcional (01/12/2026): emulador Android para apresentar o Sentinel na tela de um celular. Tudo no perfil do usuario
     # (%LOCALAPPDATA%\Android, sem administrador). Qualquer falha aqui vira aviso: nunca derruba a instalacao do Sentinel.
     Step 'Emulador Android (opcional)'
     $androidDir=$env:SENTINEL_ANDROID_DIR; if (!$androidDir) { $androidDir=Join-Path $env:LOCALAPPDATA 'Android' }
-    $sdk=Join-Path $androidDir 'Sdk'; $jdk=Join-Path $androidDir 'jdk-17'; $avd='Sentinel_Pixel7'
+    $jdk=Join-Path $androidDir 'jdk-17'; $avd='Sentinel_Pixel7'
     $avdHome=Join-Path $env:USERPROFILE '.android\avd'; $avdHomeCustom=$false
     if ($env:SENTINEL_ANDROID_DIR) { $avdHome=Join-Path $androidDir 'avd'; $avdHomeCustom=$true }
+    # Antes de perguntar ou baixar: procura um Android SDK completo ja instalado (o do instalador ou o do Android Studio).
+    $sdk=Join-Path $androidDir 'Sdk'; $temSdk=$false
+    $candidatos=@($sdk)
+    if (!$env:SENTINEL_ANDROID_DIR) { $candidatos+=@($env:ANDROID_SDK_ROOT,$env:ANDROID_HOME,'C:\Android\sdk') }
+    foreach ($candidato in $candidatos) {
+        if (!$candidato) { continue }
+        $faltam=@('emulator\emulator.exe','platform-tools\adb.exe','system-images\android-35\google_apis_playstore\x86_64\system.img' | Where-Object { !(Test-Path -LiteralPath (Join-Path $candidato $_)) })
+        if (!$faltam.Count) { $sdk=$candidato; $temSdk=$true; break }
+    }
     $emu=Join-Path $sdk 'emulator\emulator.exe'; $adbExe=Join-Path $sdk 'platform-tools\adb.exe'
     $imagem=Join-Path $sdk 'system-images\android-35\google_apis_playstore\x86_64\system.img'
     $sm=Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'; $am=Join-Path $sdk 'cmdline-tools\latest\bin\avdmanager.bat'
-    $pronto=(Test-Path -LiteralPath $emu) -and (Test-Path -LiteralPath $adbExe) -and (Test-Path -LiteralPath $imagem) -and (Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))
-    if ($pronto) { }
+    $existente=Find-Avd $avdHome $avd; if ($existente) { $avd=$existente }
+    $pronto=$temSdk -and [bool]$existente
+    if ($pronto) { Ok "Emulador Android ja instalado (SDK em $sdk, celular virtual $avd): nada a baixar" }
     elseif ($env:SENTINEL_EMULADOR -eq '1') { }
     elseif ($env:SENTINEL_NONINTERACTIVE) { Ok 'Emulador Android pulado (modo automatico). Para instalar: SENTINEL_EMULADOR=1'; return }
     elseif ($state.emulador -eq 'nao') { Ok 'Emulador Android pulado (voce recusou antes; apague .sentinel\state.json ou use SENTINEL_EMULADOR=1 para mudar)'; return }
@@ -597,18 +631,30 @@ function Install-Emulador {
             Log ($texto.Substring([Math]::Max(0,$texto.Length-1500)))
             return @{Code=$filho.ExitCode;Text=$texto}
         }
-        if (!(Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
-            Write-Host '  Baixando o Java 17 (Microsoft)...'
-            $zip=Join-Path $tmp 'jdk.zip'; Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip -ComBarra
-            $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-            $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
-            if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
-            Move-Item -LiteralPath $pasta.FullName -Destination $jdk
-            if ((Get-AuthenticodeSignature (Join-Path $jdk 'bin\java.exe')).Status -ne 'Valid') { Remove-Item -LiteralPath $jdk -Recurse -Force; throw 'Assinatura do Java invalida.' }
-        }
-        $env:JAVA_HOME=$jdk; $env:ANDROID_SDK_ROOT=$sdk; $env:ANDROID_HOME=$sdk
+        $env:ANDROID_SDK_ROOT=$sdk; $env:ANDROID_HOME=$sdk
         if ($avdHomeCustom) { New-Item -ItemType Directory -Force -Path $avdHome | Out-Null; $env:ANDROID_AVD_HOME=$avdHome }
-        if (!(Test-Path -LiteralPath $sm)) {
+        # Java e ferramentas de linha de comando so servem para baixar o SDK ou criar o celular virtual.
+        if (!$pronto) {
+            $java=Find-Java $jdk
+            if ($java) { Ok "Java ja instalado ($java)" }
+            else {
+                Write-Host '  Baixando o Java 17...'
+                $zip=Join-Path $tmp 'jdk.zip'
+                try { Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip -ComBarra }
+                catch {
+                    Write-Host '  A Microsoft nao respondeu; baixando o Java 17 da Adoptium...'
+                    Download 'https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse' $zip -ComBarra
+                }
+                $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+                $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
+                if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
+                Move-Item -LiteralPath $pasta.FullName -Destination $jdk
+                if ((Get-AuthenticodeSignature (Join-Path $jdk 'bin\java.exe')).Status -ne 'Valid') { Remove-Item -LiteralPath $jdk -Recurse -Force; throw 'Assinatura do Java invalida.' }
+                $java=$jdk
+            }
+            $env:JAVA_HOME=$java
+        }
+        if (!$pronto -and !(Test-Path -LiteralPath $sm)) {
             Write-Host '  Baixando as ferramentas do Android (Google)...'
             $zip=Join-Path $tmp 'cmdline.zip'
             Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862' -ComBarra
@@ -619,13 +665,13 @@ function Install-Emulador {
         }
         $sim=Join-Path $tmp 'yes.txt'; Write-Utf8 $sim ((1..80 | ForEach-Object { 'y' }) -join "`r`n")
         $nao=Join-Path $tmp 'no.txt'; Write-Utf8 $nao 'no'
-        if (!(Test-Path -LiteralPath $imagem) -or !(Test-Path -LiteralPath $emu) -or !(Test-Path -LiteralPath $adbExe) -or !(Test-Path -LiteralPath (Join-Path $sdk 'platforms\android-35'))) {
+        if (!$temSdk) {
             Write-Host '  Aceitando as licencas do Android SDK e baixando o emulador (cerca de 3 GB, aguarde)...'
             $null=Invoke-Sdk $sm @('--licenses') $sim 10
             $r=Invoke-Sdk $sm @('platform-tools','emulator','platforms;android-35','system-images;android-35;google_apis_playstore;x86_64') $sim 60
             if (!(Test-Path -LiteralPath $imagem)) { throw "O sdkmanager nao instalou a imagem do Android (codigo $($r.Code)). Consulte o log." }
         }
-        if (!(Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))) {
+        if (!$existente) {
             Write-Host '  Criando o celular virtual (Pixel)...'
             $lista=(Invoke-Sdk $am @('list','device','-c') $nao 3).Text
             $aparelho='pixel'; foreach ($candidato in @('pixel_6','pixel_7')) { if ($lista -match "(?m)^$candidato\s*$") { $aparelho=$candidato } }
@@ -634,7 +680,7 @@ function Install-Emulador {
         }
         # O padrao do avdmanager (1,5 GB) deixa o Android lento no primeiro boot e o Chrome trava: 4 GB e 4 nucleos.
         $cfg=Join-Path $avdHome "$avd.avd\config.ini"
-        if (Test-Path -LiteralPath $cfg) {
+        if ($avd -eq 'Sentinel_Pixel7' -and (Test-Path -LiteralPath $cfg)) {   # celular virtual de outra origem nao e alterado
             $c=[IO.File]::ReadAllText($cfg)
             $c=[regex]::Replace($c,'(?m)^hw\.ramSize\s*=.*$','hw.ramSize = 4096M'); $c=[regex]::Replace($c,'(?m)^hw\.cpu\.ncore\s*=.*$','hw.cpu.ncore = 4')
             [IO.File]::WriteAllText($cfg,$c,$utf8)
@@ -650,19 +696,21 @@ setlocal
 REM Abre o Sentinel (rodando neste PC em 127.0.0.1:8000) dentro do emulador Android, para apresentar na tela do celular.
 REM Pre-requisito: o Sentinel precisa estar no ar (rode o instalar.bat do projeto antes).
 set "SDK=@@SDK@@"
+set "ANDROID_SDK_ROOT=%SDK%"
+set "ANDROID_HOME=%SDK%"
 @@AVDHOMELINE@@
 set "ADB=%SDK%\platform-tools\adb.exe"
 set "EMU=%SDK%\emulator\emulator.exe"
 set "AVD=@@AVD@@"
-set "URL=http://localhost:8000"
+set "URL=http://localhost:@@PORT@@"
 
 echo.
 echo  SENTINEL no emulador Android
 echo  ----------------------------
 
-powershell.exe -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/up' -TimeoutSec 5).StatusCode | Out-Null; exit 0 } catch { exit 1 }"
+powershell.exe -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:@@PORT@@/up' -TimeoutSec 5).StatusCode | Out-Null; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
-    echo  [ERRO] O Sentinel nao esta respondendo em http://127.0.0.1:8000
+    echo  [ERRO] O Sentinel nao esta respondendo em http://127.0.0.1:@@PORT@@
     echo         Rode o instalar.bat do projeto primeiro e tente de novo.
     pause
     exit /b 1
@@ -681,13 +729,13 @@ echo  Esperando o Android iniciar...
 :esperar
 for /f "delims=" %%b in ('"%ADB%" shell getprop sys.boot_completed 2^>nul') do set "BOOT=%%b"
 if not "%BOOT%"=="1" (
-    timeout /t 3 /nobreak >nul
+    "%SystemRoot%System32	imeout.exe" /t 3 /nobreak >nul
     goto esperar
 )
 echo  [OK] Android pronto.
 
-"%ADB%" reverse tcp:8000 tcp:8000 >nul
-echo  [OK] Ponte ligada: localhost:8000 do celular = Sentinel deste PC.
+"%ADB%" reverse tcp:@@PORT@@ tcp:@@PORT@@ >nul
+echo  [OK] Ponte ligada: localhost:@@PORT@@ do celular = Sentinel deste PC.
 
 REM Depois do boot, o Google Play ainda se atualiza por alguns minutos e deixa o Android lento: espera a carga baixar.
 echo  Esperando o Android assentar ^(ate 2 minutos^)...
@@ -700,7 +748,7 @@ echo  Login: vet1@clinica.sentinel.br   Senha: Sentinel@2026
 echo.
 endlocal
 '@
-        $texto=$modelo.Replace('@@SDK@@',$sdk).Replace('@@AVD@@',$avd).Replace('@@AVDHOMELINE@@',$linhaAvd) -replace "`r?`n","`r`n"
+        $texto=$modelo.Replace('@@SDK@@',$sdk).Replace('@@AVD@@',$avd).Replace('@@AVDHOMELINE@@',$linhaAvd).Replace('@@PORT@@',[string]$port) -replace "`r?`n","`r`n"
         $launcher=Join-Path $androidDir 'abrir-sentinel-no-emulador.bat'
         Write-Utf8 $launcher $texto
         if ($env:SENTINEL_ANDROID_DIR) { $script:emuInfo=$launcher }   # pasta personalizada (avancado/teste): nao mexe no atalho da Area de Trabalho
@@ -708,7 +756,7 @@ endlocal
             Copy-Item -LiteralPath $launcher -Destination (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Abrir Sentinel no emulador.bat') -Force
             $script:emuInfo='Abrir Sentinel no emulador.bat (Area de Trabalho)'; $script:emuLauncher=$launcher
         }
-        Ok 'Emulador Android pronto (Pixel, Android 35 com Google Play, 4 GB)'
+        Ok "Emulador Android pronto ($avd, Android 35 com Google Play)"
     } catch {
         Aviso "Nao foi possivel preparar o emulador Android: $($_.Exception.Message) O Sentinel nao foi afetado; rode o instalar.bat de novo para tentar outra vez."
     }
