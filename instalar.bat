@@ -4,20 +4,10 @@ pushd "%~dp0"
 if errorlevel 1 exit /b 1
 set "SENTINEL_BOOTSTRAP_FILE=%~f0"
 REM PowerShell stays embedded; secrets never pass through cmd.exe.
-REM Todo o fluxo abaixo fica num unico bloco: o cmd ja o leu inteiro antes de executar, entao o "git merge" que o
-REM instalador faz pode trocar este arquivo no meio da execucao sem quebrar o cmd (codigo 10 = reiniciar com o arquivo novo).
-(
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:SENTINEL_BOOTSTRAP_FILE); & ([scriptblock]::Create(($s -split '(?m)^# POWERSHELL_PAYLOAD\r?$',2)[1]))"
-if errorlevel 10 if not errorlevel 11 (
-    echo.
-    echo O instalador foi atualizado pelo GitHub. Reiniciando com a versao nova...
-    set "SENTINEL_NO_PULL=1"
-    call "%~f0"
-    set "SENTINEL_RESTARTED=1"
-)
 REM So um exit no bloco inteiro: dois exit em blocos aninhados perdem o codigo de saida no cmd.
 set "SENTINEL_FAIL="
-if errorlevel 1 if not defined SENTINEL_RESTARTED set "SENTINEL_FAIL=1"
+if errorlevel 1 set "SENTINEL_FAIL=1"
 call set "SENTINEL_EXIT=%%ERRORLEVEL%%"
 if defined SENTINEL_FAIL (
     echo.
@@ -26,7 +16,6 @@ if defined SENTINEL_FAIL (
 )
 popd
 call exit /b %%SENTINEL_EXIT%%
-)
 # POWERSHELL_PAYLOAD
 # Windows PowerShell 5.1. Only this BAT is needed; helpers are temporary.
 # Current lock: PHP >=8.4.1 <8.6 (Symfony/Nette), Vite 8 Node engines.
@@ -63,7 +52,7 @@ function Redact([string]$text) {
     return ($text -replace '(?i)(://)[^\s/@]+:[^\s/@]+@','$1[REDACTED]@')
 }
 function Log([string]$text) { [IO.File]::AppendAllText($log,('{0:s} [{1}] {2}' -f (Get-Date),$stage,(Redact $text))+"`r`n",$utf8) }
-function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(14,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
+function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(13,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
 function Ok($text) { Write-Host "[OK] $text" -ForegroundColor Green; Log $text }
 function Aviso($text) { Write-Host "[AVISO] $text" -ForegroundColor Yellow; Log $text; $avisos.Add($text) }
 function Run($exe,[string[]]$arguments,[switch]$AllowFailure) {
@@ -518,40 +507,6 @@ function Own-Server([int]$port) {
         if ($process.Name -eq 'php.exe' -and $process.CommandLine -match [regex]::Escape($root.TrimEnd('\')+'\') -and $process.CommandLine -match '(server\.php|artisan.+serve)') { return $true }
     }; return $false
 }
-function Git-Run([string[]]$arguments,[int]$timeoutMs=60000) {
-    $out=Join-Path $tmp 'git-out.txt'; $err=Join-Path $tmp 'git-err.txt'
-    $child=Start-Process $script:git -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-    if (!$child.WaitForExit($timeoutMs)) { try { $child.Kill() } catch {}; return @{Code=124;Text='git excedeu o prazo'} }
-    $child.WaitForExit(); $text=([IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)).Trim(); Log $text
-    return @{Code=$child.ExitCode;Text=$text}
-}
-function Update-Codigo {
-    # Melhor esforco, sem GitHub CLI: git fetch + merge --ff-only no upstream da branch atual. Nunca forca, nunca descarta,
-    # nunca pede credencial. Qualquer problema vira aviso e o instalador segue com os arquivos que ja estao na pasta.
-    Step 'Atualizar codigo (GitHub)'
-    if ($env:SENTINEL_NO_PULL -eq '1') { Ok 'Atualizacao do codigo desligada (SENTINEL_NO_PULL=1)'; return $false }
-    $found=Get-Command git.exe -ErrorAction SilentlyContinue
-    if (!$found -or !(Test-Path -LiteralPath (Join-Path $root '.git'))) { Aviso 'Codigo nao atualizado: git nao instalado ou pasta sem repositorio. Seguindo com os arquivos atuais.'; return $false }
-    $script:git=$found.Source; $oldPrompt=$env:GIT_TERMINAL_PROMPT; $oldGcm=$env:GCM_INTERACTIVE
-    $env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='never'
-    try {
-        $dirty=Git-Run @('status','--porcelain','--untracked-files=no')
-        if ($dirty.Code -ne 0) { Aviso 'Codigo nao atualizado: git status falhou. Seguindo com os arquivos atuais.'; return $false }
-        if ($dirty.Text) { Aviso 'Codigo nao atualizado: ha alteracoes locais nao salvas (commit ou stash antes). Seguindo com os arquivos atuais.'; return $false }
-        $upstream=Git-Run @('rev-parse','--abbrev-ref','@{u}')
-        if ($upstream.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch atual nao tem upstream no GitHub. Seguindo com os arquivos atuais.'; return $false }
-        if ((Git-Run @('fetch','--quiet')).Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel falar com o GitHub (rede ou login). Seguindo com os arquivos atuais.'; return $false }
-        $behind=Git-Run @('rev-list','--count','HEAD..@{u}')
-        if ($behind.Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel comparar com o GitHub.'; return $false }
-        if ([int]$behind.Text -eq 0) { Ok ('Codigo ja esta igual ao GitHub ('+$upstream.Text+')'); return $false }
-        $self=(Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash
-        $merge=Git-Run @('merge','--ff-only','--quiet','@{u}')
-        if ($merge.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch local divergiu do GitHub (nada foi alterado). Resolva a mao e rode de novo.'; return $false }
-        Ok ("Codigo atualizado: $($behind.Text) commit(s) novos de $($upstream.Text)")
-        return ((Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash -ne $self)
-    } finally { $env:GIT_TERMINAL_PROMPT=$oldPrompt; $env:GCM_INTERACTIVE=$oldGcm }
-}
-
 function Find-Avd([string]$avdHome,[string]$preferido) {
     # Celular virtual que ja existe e usa a imagem Android 35 com Google Play: o do instalador primeiro, depois qualquer outro.
     $nomes=@($preferido)+@(Get-ChildItem -Path (Join-Path $avdHome '*.ini') -ErrorAction SilentlyContinue | ForEach-Object BaseName)
@@ -778,7 +733,6 @@ try {
     if (Test-Path -LiteralPath (Join-Path $local 'state.json')) {
         try { $saved=Get-Content -LiteralPath (Join-Path $local 'state.json') -Raw | ConvertFrom-Json; foreach ($p in $saved.PSObject.Properties) { $state[$p.Name]=$p.Value } } catch { Log 'Estado ilegivel; verificacoes completas serao repetidas.' }
     }
-    if (Update-Codigo) { throw 'SENTINEL_REINICIAR' }
     if (!(Test-Path composer.lock)) { throw 'composer.lock ausente. Restaure o arquivo versionado.' }
     $envNovo=!(Test-Path .env)
     if (!(Test-Path .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
@@ -963,12 +917,9 @@ try {
     Log 'SENTINEL pronto'
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
-    if ($_.Exception.Message -eq 'SENTINEL_REINICIAR') { $exitCode=10 }
-    else {
         $message=Redact $_.Exception.Message
         Write-Host "`nERRO na etapa: $stage`nCausa: $message`nSugestao: consulte $log e execute instalar.bat novamente." -ForegroundColor Red
         if (Test-Path -LiteralPath (Split-Path $log)) { Log ($message+' (linha '+$_.InvocationInfo.ScriptLineNumber+')') }
-    }
 } finally {
     if ($lockHandle) { $lockHandle.Dispose() }
     if ($tmp) {
