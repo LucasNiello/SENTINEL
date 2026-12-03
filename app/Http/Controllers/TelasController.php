@@ -131,7 +131,12 @@ class TelasController extends Controller
         $ehAdmin = $this->contexto->ehAdminDaClinica();
         abort_unless($ehDono || $ehAdmin, 403);
 
-        return Front::tela('telas.supervisao', 'Supervisao', [
+        // 03/12: no React a tela se chama Colaboradores; /supervisao continua valendo e leva até ela. O Blade antigo não mudou.
+        if (Front::react() && ! request()->is('colaboradores')) {
+            return redirect('/colaboradores');
+        }
+
+        return Front::tela('telas.supervisao', 'Colaboradores', [
             'ehDono' => $ehDono,
             'ehAdmin' => $ehAdmin,
             'rotulosPapeis' => (array) config('sentinel.rotulos_papeis', []),

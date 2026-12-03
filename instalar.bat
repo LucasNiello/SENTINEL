@@ -253,7 +253,7 @@ function Ensure-Php {
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
     $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
-    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3')   # pdo_sqlite/sqlite3: a suite de testes roda em SQLite em memoria (sem MySQL nem Laragon)
+    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3','gd')   # pdo_sqlite/sqlite3: testes em SQLite em memoria; gd: foto do Meu perfil
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
     foreach ($package in @($lock.packages)+@($lock.'packages-dev')+@((Get-Content composer.json -Raw | ConvertFrom-Json))) {
         $required+=@($package.require.PSObject.Properties | Where-Object Name -like 'ext-*' | ForEach-Object { $_.Name.Substring(4) })

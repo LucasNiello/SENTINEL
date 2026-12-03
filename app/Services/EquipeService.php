@@ -69,6 +69,7 @@ class EquipeService
             $senha = $this->senhaProvisoria();
 
             $usuario = User::create([...$campos, 'password' => $senha, 'tenant_id' => $tenantId]);
+            $usuario->forceFill(['trocar_senha' => true])->save();
 
             return ['usuario' => $usuario, 'senha' => $senha];
         });
@@ -96,7 +97,7 @@ class EquipeService
             $alvo = $this->alvo($usuarioId, $gestor, $tenantId);
             $senha = $this->senhaProvisoria();
 
-            $alvo->forceFill(['password' => $senha, 'remember_token' => null])->save();
+            $alvo->forceFill(['password' => $senha, 'remember_token' => null, 'trocar_senha' => true])->save();
             $this->derrubarSessoes($alvo);
 
             return ['usuario' => $alvo, 'senha' => $senha];
