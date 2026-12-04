@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ResultadoCadastros from './ResultadoCadastros';
 import ExportarConsulta from './ExportarConsulta';
 import AvisoConfirmacao from './ui/AvisoConfirmacao';
 import Botao from './ui/Botao';
@@ -28,7 +29,7 @@ const INCERTO = 'Não consegui confirmar o resultado. A ação pode ter sido pro
 const SOLTOU_CEDO ='Você soltou antes da hora, então não fiz nada. Se quiser, é só segurar de novo.';
 
 // linkDaLinha(linha) → { href, rotulo } e acoesExtras(linha) → [{ tool, rotulo, perigo }] são opcionais (telas Cadastros/Lixeira); o chat não usa.
-export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras }) {
+export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras, cadastro }) {
     const linhas = consulta.resultado;
     const selecao = consulta.selecao && typeof consulta.selecao.url === 'string' ? consulta.selecao : null;
     const acao = selecao ? (ACOES_EM_LOTE[selecao.url] ?? { verbo: 'aplicar a ação em', singular: 'registro', plural: 'registros', botao: selecao.rotulo || 'Confirmar', feito: 'feito' }) : null;
@@ -132,6 +133,9 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
         selecao && linha.bloqueado === true ? 'linha-bloqueada' : '',
     ].filter(Boolean).join(' ') || undefined;
     const quantos = (q) => `${q} ${q === 1 ? acao.singular : acao.plural}`;
+
+    if (cadastro && !selecao) return <ResultadoCadastros cadastro={cadastro} consulta={consulta} colunas={colunas} temAcoes={temAcoes}
+        ocupado={ocupado} abrirFormulario={abrirFormulario} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} prepararPedido={prepararPedido} />;
 
     return <>
         {consulta.mensagem && <div className="msg msg--agente"><span className="msg__speaker">Sentinel</span><span>{consulta.mensagem}</span></div>}

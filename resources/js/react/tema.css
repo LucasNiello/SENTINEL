@@ -535,3 +535,67 @@ html[data-tema] .prontuario > details[open] > summary {margin-bottom: 12px}
 
 /* 27/11: a linha da lista que abriu o card (Receber, Cancelar...) fica realçada enquanto o card está aberto. */
 html[data-tema] tr.linha-em-edicao {outline: 2px solid var(--cor-marca-forte); outline-offset: -2px; background: color-mix(in srgb, var(--cor-marca-forte) 12%, transparent)}
+
+/* Cadastros: as regras de tabela e ações se limitam à consulta desta página. */
+html[data-tema] .cad-cabecalho {max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px}
+.cad-cabecalho > :is(p,h1) {grid-column: 1}
+.cad-novo {grid-column: 2; grid-row: 1 / 4; align-self: center}
+html[data-tema] :is(.cad-novo,.cad-exportar .botao) .botao__rotulo {flex-direction: row; gap: 8px}
+.cad-filtros {box-shadow: var(--sombra-suave)}
+.cad-filtros :is(input,select) {min-height: 44px}
+.cad-resultados {min-width: 0}
+.cad-resumo {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px}
+.cad-resumo h2 {margin: 0 0 4px; font-weight: 500}
+.cad-conta,.cad-valor small {font: 12px/1.5 var(--fonte-mono); color: var(--cor-texto-suave)}
+.cad-exportar {display: grid; justify-items: end; gap: 4px}
+html[data-tema] .cad-exportar .exportar {margin: 0}
+.cad-exportar small {color: var(--cor-texto-suave)}
+html[data-tema] .cad-tabela,html[data-tema] .cad-tabela table {width: 100%}
+html[data-tema] .cad-tabela :is(th,td) {padding: 12px; text-transform: none; letter-spacing: normal; white-space: normal; max-width: none}
+.cad-tabela th {font-weight: 500}
+.cad-tabela td > div {min-width: 0; overflow-wrap: break-word}
+.cad-tabela .cad-id,.cad-tabela .cad-col-acoes {width: 1%; white-space: nowrap}
+.cad-tabela .cad-id {color: var(--cor-texto-suave)}
+.cad-tabela .cad-nome {min-width: 12ch; font-weight: 600}
+.cad-tabela .num {text-align: right}
+.cad-valor {display: inline-flex; flex-direction: column; gap: 4px; align-items: inherit}
+.cad-selo {display: inline-block; width: fit-content; border-radius: 6px; padding: 2px 8px; font: 500 12px/1.5 var(--fonte-corpo); color: var(--cor-texto-suave); background: var(--cor-superficie-suave)}
+.cad-sucesso {background: var(--cor-sucesso-faixa); color: var(--cor-sucesso)}
+.cad-atencao {background: var(--cor-atencao-faixa); color: var(--cor-atencao)}
+.cad-nota {min-width: 13ch; white-space: pre-wrap}
+.cad-nota summary {cursor: pointer; color: var(--cor-marca-forte)}
+.cad-nota p {margin: 8px 0 0}
+.cad-acoes {display: flex; gap: 4px; align-items: center; justify-content: flex-end}
+html[data-tema] .cad-acoes .cad-icone {display: inline-grid; place-items: center; flex: 0 0 44px; min-width: 44px; height: 44px; padding: 0; border: 1px solid var(--cor-borda); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-marca-forte)}
+html[data-tema] .cad-acoes .cad-icone:hover {background: var(--cor-marca-suave); border-color: var(--cor-borda-campo)}
+.cad-menu,.cad-dica {position: fixed; inset: auto; margin: 0; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); box-shadow: var(--sombra-suave); white-space: normal; overflow-wrap: anywhere}
+.cad-menu {padding: 4px}
+.cad-menu button {display: flex; align-items: center; gap: 8px; width: 100%; border: 0; text-align: left; background: var(--cor-superficie); color: var(--cor-texto)}
+.cad-menu button:hover,.cad-menu button:focus-visible {background: var(--cor-superficie-suave)}
+.cad-menu .cad-perigo {color: var(--cor-erro)}
+.cad-dica {z-index: 45; pointer-events: none; padding: 4px 8px; font: 14px/1.4 var(--fonte-corpo)}
+.cad-vazio {padding: 24px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); color: var(--cor-texto-suave)}
+.cad-vazio p {margin: 0}
+.cad-vazio > svg {margin-bottom: 8px; color: var(--cor-texto-suave)}
+.cad-vazio button {margin-top: 12px}
+@media (min-width: 600px) {
+    .cad-tabela td > div {width: max-content; max-width: 24ch}
+    .cad-tabela .cad-nome > div {max-width: 28ch}
+    .cad-tabela :is(.num,.cad-valor small) {white-space: nowrap}
+    .cad-tabela .cad-col-acoes {position: sticky; right: 0; z-index: 1; background: var(--cor-superficie); box-shadow: -1px 0 var(--cor-borda)}
+    .cad-tabela th.cad-col-acoes {background: var(--cor-superficie-suave); z-index: 2}
+    .cad-tabela tbody tr:hover .cad-col-acoes {background: var(--cor-superficie-suave)}
+    .cad-tabela td.num > div {margin-left: auto}
+}
+@media (max-width: 599px) {
+    html[data-tema] .cad-cabecalho {display: block}
+    .cad-novo {width: 100%; margin-top: 16px}
+    .cad-resumo {align-items: flex-start}
+    .cad-exportar {justify-items: start}
+    html[data-tema] .cad-tabela {background: transparent; border: 0; overflow: visible}
+    html[data-tema] .cad-tabela td {padding: 6px 0; width: 100%; text-align: end}
+    .cad-tabela td > div {max-width: 65%; overflow-wrap: anywhere}
+    .cad-tabela .cad-nome {font-size: 1.125rem}
+    html[data-tema] .cad-tabela td.cad-col-acoes {border-top: 1px solid var(--cor-borda); margin-top: 8px; padding-top: 12px}
+    .cad-tabela td > .cad-acoes {max-width: 100%; flex-wrap: wrap}
+}
