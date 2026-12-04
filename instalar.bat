@@ -507,7 +507,7 @@ try {
     $null=Run $php @('artisan','optimize:clear','--no-ansi'); $null=Run $php @('artisan','--version'); $null=Run $php @('artisan','about','--no-ansi')
     $testHash=Fingerprint @('app','bootstrap/app.php','bootstrap/providers.php','config','database/migrations','database/seeders','database/factories','routes','resources','tests','phpunit.xml','composer.lock','instalar.bat')
     if ($state.tests -ne $testHash -or $env:SENTINEL_FORCE_TESTS -eq '1') {
-        $tests=Run $php @('artisan','test','--no-ansi'); Write-Host (Redact (($tests.Text -split '\r?\n' | Select-String 'Tests:|Duration:|"assertions"') -join "`n"))
+        $tests=Run $php @('artisan','test','--no-ansi','-d','memory_limit=256M'); Write-Host (Redact (($tests.Text -split '\r?\n' | Select-String 'Tests:|Duration:|"assertions"') -join "`n"))
         $state.tests=$testHash; Save-State
     } else { Ok 'Testes ja aprovados para estes arquivos' }
     Step 'Agendador (RF11)'
