@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 const caminhos = {
+    receber_cobranca: 'M20 7 10 17l-5-5',
+    cancelar_cobranca: 'M6 6l12 12M18 6 6 18',
     novo: 'M12 5v14M5 12h14',
     restaurar: 'M4 5v6h6M4 11a8 8 0 1 1 1.8 7.2',
     ficha: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
@@ -31,7 +33,7 @@ function posicionar(popup, origem) {
     popup.style.top = y / escala + 'px';
 }
 
-function Controle({ nome, tipo, href, ...props }) {
+export function Controle({ nome, tipo, href, ...props }) {
     const tip = useRef(null);
     const id = useId();
     function mostrar(e) {
@@ -92,7 +94,7 @@ export default function AcoesCadastro({ nome, link, tool, rotulo, iconePrincipal
                     if (!visivel && document.activeElement === document.body) origem.current?.focus({ preventScroll: true });
                 }} onKeyDown={teclado}>
                 {extras.map(a => <button key={a.tool} type="button" role="menuitem" disabled={ocupado} className={a.perigo ? 'cad-perigo' : ''}
-                    onClick={() => { fechar(); abrir(a.tool); }}><IconeCadastro tipo={a.perigo ? 'excluir' : a.tool} />{a.rotulo}</button>)}
+                    onClick={() => { fechar(); abrir(a.tool); }}><IconeCadastro tipo={a.perigo ? 'excluir' : a.icone ?? a.tool} />{a.rotulo}</button>)}
             </div></>}
     </div>;
 }

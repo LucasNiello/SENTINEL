@@ -59,10 +59,13 @@ async function noOverflow() {
 }
 try {
     await page.goto(url);
-    await page.getByRole('button', { name: 'Entrada de estoque registro #1', exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: /Entrada de estoque registro/ }).count(), 1, 'eligible products only');
+    const menus = page.getByRole('button', { name: /^Mais ações de / });
+    const produto = page.getByRole('button', { name: 'Mais ações de Ração', exact: true });
+    await produto.waitFor();
+    assert.equal(await menus.count(), 1, 'eligible products only');
     await noOverflow();
-    await page.getByRole('button', { name: 'Entrada de estoque registro #1', exact: true }).click();
+    await produto.click();
+    await page.getByRole('menuitem', { name: 'Entrada de estoque', exact: true }).click();
     await card().waitFor();
     assert.deepEqual(calls.find(c => c.action === 'formulario').body, { tool: 'dar_entrada_estoque', id: 1 });
     for (const chat of [false, true]) {
@@ -86,8 +89,9 @@ try {
     }
     assert.equal(calls.filter(c => c.action === 'revisar').length, 0);
     await page.goto(`${url}?negado`);
-    await page.getByText('Sem controle', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: /Entrada de estoque registro/ }).count(), 0);
+    await page.getByText('Ração', { exact: true }).waitFor();
+    assert.equal(await menus.count(), 0);
+    assert.equal(await page.getByRole('menuitem', { includeHidden: true }).filter({ hasText: 'Entrada de estoque' }).count(), 0);
     assert.deepEqual(errors, []);
     console.log('PASS: catalog eligibility/permission, chat, one-step confirmation, duplicate clicks and 360x740 without overflow.');
 } finally { await browser.close(); await server.close(); }

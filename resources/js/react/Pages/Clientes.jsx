@@ -34,6 +34,7 @@ function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, abrirCartao })
         {aberto && <div id={`${id}-corpo`} className="pet-corpo">
             <dl className="pet-dados">{detalhes.map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>
             <div className="pet-acoes">
+                <a className="botao" href={`/pets/${pet.id}`}>Ficha do pet</a>
                 {!pet.arquivado && pode.atualizar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_pet', { id: pet.id })}>Editar pet</Botao>}
                 {!pet.arquivado && pode.arquivar_pet && <Botao variante="fantasma" disabled={ocupado} onClick={() => abrirCartao('arquivar_pet', { id: pet.id })}>Arquivar pet</Botao>}
                 {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('reativar_pet', { id: pet.id })}>Reativar pet</Botao>}
@@ -80,7 +81,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
             const dados = await pedir(`/clientes/dados?cliente=${id}`);
             // Resposta velha (clicou noutro cliente depois) é descartada.
             if (montado.current && atual.current === id) { setCliente(dados.cliente); setErro(''); }
-        } catch (e) { if (montado.current) { setErro(e.message); setCliente(null); } }
+        } catch (e) { if (montado.current && atual.current === id) { setErro(e.message); setCliente(null); } }
     }, []);
     useEffect(() => { atual.current = clienteId; if (clienteId) carregarCliente(clienteId); else setCliente(null); }, [clienteId, carregarCliente]);
 
@@ -108,11 +109,12 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
         setAbertos(petId ? new Set([petId]) : new Set());
         setCartao(null);
         setAviso('');
+        setErro('');
         setClienteId(id);
         history.replaceState(null, '', `/clientes?cliente=${id}${petId ? `&pet=${petId}` : ''}`);
         if (id === clienteId) carregarCliente(id);
         else setCliente(null);
-        setTimeout(() => topoDetalhe.current?.scrollIntoView({ block: 'start' }), 0);
+        if (!petId) requestAnimationFrame(() => topoDetalhe.current?.focus());
     }
 
     async function abrirCartao(tool, { id, tutor_id } = {}) {
@@ -147,19 +149,20 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
         foco={foco === p.id} pode={pode} ocupado={ocupado} abrirCartao={abrirCartao} />)}</ul>;
 
     return <Workspace titulo="Clientes">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho">
             <p className="eyebrow">Organização</p>
             <h1>Clientes</h1>
-            <p className="intro">Tutores e seus pets em um só lugar. Busque pelo nome do cliente, do pet ou pelo microchip; toda gravação passa pelo card de revisão.</p>
+            <p className="intro">Busque pelo nome do tutor, do pet ou pelo microchip.</p>
+            {pode.cadastrar_cliente_com_pets && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => { setClienteId(null); history.replaceState(null, '', '/clientes'); abrirCartao('cadastrar_cliente_com_pets'); }}>Novo cliente</Botao>}
         </header>
-        <div className="clientes">
+        <div className={`clientes ${!clienteId && !cartao && !abrindo ? 'clientes-sem-selecao' : ''}`}>
             <section className="clientes-lista" aria-label="Lista de clientes">
                 <div className="clientes-topo">
                     <label htmlFor="busca-cliente">Buscar por cliente ou por pet</label>
-                    {pode.cadastrar_cliente_com_pets && <Botao variante="primario" disabled={ocupado} onClick={() => { setClienteId(null); history.replaceState(null, '', '/clientes'); abrirCartao('cadastrar_cliente_com_pets'); }}>Novo cliente</Botao>}
                 </div>
                 <input id="busca-cliente" type="search" className="clientes-busca" maxLength={60} value={busca} placeholder="Nome do cliente, do pet ou microchip" onChange={(e) => setBusca(e.target.value)} />
-                <p className="campo-info" role="status">{lista === null ? 'Carregando…' : lista.length === 0 ? 'Nenhum cliente encontrado.' : `${lista.length} cliente(s)${lista.length >= 30 ? ' (mostrando os 30 primeiros: refine a busca)' : ''}.`}</p>
+                <p className="cad-conta" role="status">{lista === null ? (erro ? '' : 'Carregando…') : lista.length === 0 ? 'Nenhum cliente encontrado.' : `${lista.length} ${lista.length === 1 ? 'cliente encontrado' : 'clientes encontrados'}${lista.length >= 30 ? ' (mostrando os 30 primeiros: refine a busca)' : ''}.`}</p>
+                {!clienteId && !!lista?.length && <p className="campo-info">Selecione um tutor para ver o contato e os pets vinculados.</p>}
                 <ul className="clientes-itens">
                     {(lista ?? []).map((c) => {
                         const achados = c.pets.filter((p) => p.achado);
@@ -173,21 +176,23 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
                     })}
                 </ul>
             </section>
-            <section className="clientes-detalhe" aria-label="Cadastro do cliente" ref={topoDetalhe}>
+            <section className="clientes-detalhe" aria-label="Cadastro do cliente" ref={topoDetalhe} tabIndex={-1}>
                 {erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
                 {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
                 {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
                 {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
                     abrirFormulario={(tool, id) => abrirCartao(tool, { id })} />}
-                {!cliente && !cartao && <p className="campo-info">Escolha um cliente na lista ou busque pelo nome do pet.</p>}
+                {clienteId && !cliente && !cartao && !erro && <CaixaCarregando texto="Carregando cadastro…" />}
                 {cliente && <article className="cliente-ficha">
                     <header className="cliente-cabeca">
                         <h2>{cliente.nome}</h2>
                         <div className="pet-acoes">
+                            <a className="botao" href={`/tutores/${cliente.id}`}>Ficha do tutor</a>
                             {pode.atualizar_tutor && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_tutor', { id: cliente.id })}>Editar cliente</Botao>}
                             {pode.criar_pet && <Botao variante="primario" disabled={ocupado} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
                         </div>
                     </header>
+                    <a className="clientes-voltar-busca" href="#busca-cliente">Voltar à busca</a>
                     <dl className="pet-dados">{[['Documento', cliente.documento], ['E-mail', cliente.email], ['Telefone', cliente.telefone], ['Endereço', cliente.endereco]]
                         .filter(([, v]) => v).map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>
                     <h3>Pets ({ativos.length})</h3>

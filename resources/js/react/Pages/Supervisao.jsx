@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import Workspace from '../Layouts/Workspace';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
+import Campo from '../Components/ui/Campo';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import { csrf } from '../Components/usarCartao';
 
@@ -19,7 +20,7 @@ async function enviar(url, metodo, corpo) {
     }).catch(() => null);
     if (resp && (resp.status === 401 || resp.status === 419)) { window.location.assign('/login'); }
     const dados = resp ? await resp.json().catch(() => ({})) : {};
-    return { ok: !!resp && resp.ok, dados };
+    return { ok: !!resp && resp.ok, status: resp?.status, dados: dados ?? {} };
 }
 
 function ChaveConta({ u, aoMudar }) {
@@ -32,7 +33,7 @@ function ChaveConta({ u, aoMudar }) {
     </button>;
 }
 
-function Linha({ u, ehDono, ehAdmin, eu, rotulosPapeis, mostrar, recarregar, abrirGerar }) {
+function Linha({ u, ehDono, ehAdmin, eu, rotulosPapeis, mostrar, recarregar, abrirGerar, gerando }) {
     const [setor, setSetor] = useState(u.supervisor_setor || '');
     const [ocupado, setOcupado] = useState(false);
     const ativo = u.ativo !== false;
@@ -66,9 +67,10 @@ function Linha({ u, ehDono, ehAdmin, eu, rotulosPapeis, mostrar, recarregar, abr
     let tdSetor;
     if (u.papel === 'dono') tdSetor = 'Todos (dono)';
     else if (u.papel === 'admin') tdSetor = 'Não autoriza (Administrador)';
-    else if (ehDono && ativo) tdSetor = <div className="campo">
+    else if (ehDono && ativo) tdSetor = <div className="campo setor-equipe">
         <label className="sr-only" htmlFor={`setor-${u.id}`}>Setor que {u.nome} supervisiona</label>
         <select id={`setor-${u.id}`} ref={seletor} value={setor} onChange={(e) => setSetor(e.target.value)}>{SETORES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+        {alterado && <Botao aria-label={`Salvar setor de ${u.nome}`} disabled={ocupado} onClick={salvarSetor}>Salvar setor</Botao>}
     </div>;
     else tdSetor = u.supervisor_setor === 'clinica' ? 'Clínica' : u.supervisor_setor === 'petshop' ? 'Petshop' : 'Nenhum';
 
@@ -76,16 +78,14 @@ function Linha({ u, ehDono, ehAdmin, eu, rotulosPapeis, mostrar, recarregar, abr
     const podePin = ativo && ((ehAdmin && u.pode_pin) || (ehDono && (u.id === eu || (u.papel !== 'dono' && u.papel !== 'admin' && u.supervisor_setor))));
 
     return <tr className={ativo ? undefined : 'linha-inativa'}>
-        <td>{u.nome}</td>
-        <td>{rotulosPapeis[u.papel] || u.papel}</td>
-        <td>{tdSetor}</td>
-        <td>{u.pode_pin ? (u.tem_pin ? 'Gerado' : 'Sem PIN') : '—'}</td>
-        <td>{(!ehAdmin || !u.pode_ativar)
-            ? <span className={`estado-conta${ativo ? '' : ' estado-conta--inativo'}`}>{ativo ? 'Ativo' : 'Inativo'}</span>
+        <td data-rotulo="Funcionário"><div><strong>{u.nome}</strong><small className="funcao-equipe">{rotulosPapeis[u.papel] || u.papel}</small></div></td>
+        <td data-rotulo="Supervisão">{tdSetor}</td>
+        <td data-rotulo="Conta">{(!ehAdmin || !u.pode_ativar)
+            ? <span className={`cad-selo ${ativo ? 'cad-sucesso' : ''}`}>{ativo ? 'Ativa' : 'Inativa'}</span>
             : <ChaveConta u={u} aoMudar={mudarConta} />}</td>
-        <td><div className="supervisao-acoes">
-            {ehDono && ativo && alterado && u.papel !== 'dono' && u.papel !== 'admin' && <Botao variante="secundario" disabled={ocupado} aria-label={`Salvar o setor de ${u.nome}`} onClick={salvarSetor}>Salvar setor</Botao>}
-            {podePin && <Botao variante="secundario" aria-label={`Gerar novo PIN para ${u.nome}`} onClick={() => abrirGerar(u)}>Gerar novo PIN</Botao>}
+        <td data-rotulo="Ações"><div className="supervisao-acoes">
+            {!podePin && '—'}
+            {podePin && <Botao variante="secundario" disabled={gerando || ocupado} aria-label={`Gerar novo PIN para ${u.nome}`} onClick={() => abrirGerar(u)}>Gerar novo PIN</Botao>}
             {podePin && u.tem_pin && <Botao variante="perigo" disabled={ocupado} aria-label={`Revogar o PIN de ${u.nome}`} onClick={revogar}>Revogar PIN</Botao>}
         </div></td>
     </tr>;
@@ -94,6 +94,8 @@ function Linha({ u, ehDono, ehAdmin, eu, rotulosPapeis, mostrar, recarregar, abr
 export default function Supervisao({ ehDono, ehAdmin, rotulosPapeis }) {
     const { usuario } = usePage().props;
     const [usuarios, setUsuarios] = useState(null);
+    const [falha, setFalha] = useState(null);
+    const leitura = useRef(0);
     const [aviso, setAviso] = useState(null);
     const [alvo, setAlvo] = useState(null);
     const [pin, setPin] = useState(null);
@@ -104,10 +106,18 @@ export default function Supervisao({ ehDono, ehAdmin, rotulosPapeis }) {
 
     const mostrar = (texto, tipo) => setAviso({ texto, tipo });
     async function carregar() {
-        const { ok, dados } = await enviar('/supervisao/supervisores', 'GET');
-        if (!montado.current) return;
-        if (!ok) { mostrar(dados.mensagem || 'Não consegui carregar a equipe. Tente novamente.', 'erro'); return; }
-        setUsuarios(dados.usuarios || []);
+        const numero = ++leitura.current;
+        setFalha(null);
+        const { ok, status, dados } = await enviar('/supervisao/supervisores', 'GET');
+        if (!montado.current || numero !== leitura.current) return;
+        if (!ok || !Array.isArray(dados.usuarios)) {
+            setUsuarios(null);
+            setFalha({ negada: status === 403, mensagem: dados.mensagem });
+            setAlvo(null);
+            setPin(null);
+            return;
+        }
+        setUsuarios(dados.usuarios);
     }
     useEffect(() => {
         montado.current = true;
@@ -130,6 +140,7 @@ export default function Supervisao({ ehDono, ehAdmin, rotulosPapeis }) {
         const { ok, dados } = await enviar(`/supervisao/pins/${alvo.id}/gerar`, 'POST', { senha_atual: senha.current.value });
         setGerando(false);
         // A senha não fica na tela depois do envio, com acerto ou erro.
+        if (!senha.current) return;
         senha.current.value = '';
         if (!ok || typeof dados.pin !== 'string') { mostrar(dados.mensagem || 'Não consegui gerar o PIN. Nada foi gravado.', 'erro'); senha.current.focus(); return; }
         mostrar(dados.mensagem || 'PIN gerado.', 'sucesso');
@@ -139,12 +150,12 @@ export default function Supervisao({ ehDono, ehAdmin, rotulosPapeis }) {
     }
 
     return <Workspace titulo="Supervisão">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho">
             <p className="eyebrow">Gestão da equipe</p>
             <h1>Supervisão</h1>
             <p className="intro">{ehDono
-                ? 'Marque quem supervisiona cada setor e gere ou revogue o PIN de autorização (o seu e o dos supervisores). O supervisor do setor e o dono autorizam estornos só com o PIN, que aparece uma vez só, aqui.'
-                : 'Gere ou revogue o PIN de autorização do dono e dos supervisores de setor. O código aparece uma vez só, aqui, para você entregar à pessoa.'}</p>
+                ? 'Defina os responsáveis por setor e gerencie as autorizações de estorno da equipe.'
+                : 'Gerencie o acesso dos funcionários e as autorizações de estorno do dono e dos supervisores.'}</p>
         </header>
 
         <div className="supervisao-aviso" role="status" aria-live="polite">{aviso && <Aviso tipo={aviso.tipo}>{aviso.texto}</Aviso>}</div>
@@ -158,27 +169,32 @@ export default function Supervisao({ ehDono, ehAdmin, rotulosPapeis }) {
 
         {alvo && <form className="painel" noValidate onSubmit={gerar}>
             <p className="campo-info gerar-pin-para">Gerar um PIN novo para {alvo.nome}. O PIN anterior deixa de valer.</p>
-            <div className="campo">
-                <label htmlFor="senha-admin">Sua senha de login</label>
+            <Campo id="senha-admin" rotulo="Sua senha de login" obrigatorio>
                 <input type="password" id="senha-admin" ref={senha} autoComplete="current-password" maxLength={255} required />
-            </div>
+            </Campo>
             <div className="painel__acoes">
                 <Botao type="submit" variante="primario" disabled={gerando}>Gerar novo PIN</Botao>
-                <Botao variante="secundario" onClick={cancelar}>Cancelar</Botao>
+                <Botao variante="secundario" disabled={gerando} onClick={cancelar}>Cancelar</Botao>
             </div>
         </form>}
 
         <section className="supervisao-secao" aria-labelledby="titulo-supervisores">
-            <h2 id="titulo-supervisores">{ehDono ? 'Supervisores de setor' : 'PIN de autorização'}</h2>
+            <header className="cad-resumo"><div><h2 id="titulo-supervisores">Equipe</h2>
+                {usuarios && <span className="cad-conta">{usuarios.length} {usuarios.length === 1 ? 'funcionário' : 'funcionários'}</span>}
+            </div></header>
             <p>{ehDono
-                ? 'Desmarcar ou trocar o setor zera o PIN da pessoa. O dono não é marcado: ele já autoriza em qualquer setor. Gerar PIN pede a sua senha de login.'
-                : 'Gerar pede a sua senha de login. Revogar zera o PIN: a pessoa deixa de autorizar até ganhar outro.'}</p>
-            {usuarios === null
+                ? 'Trocar ou remover o setor invalida o PIN do supervisor. O dono pode autorizar estornos em todos os setores.'
+                : 'Gerar um PIN exige sua senha de login. Revogar o PIN impede novas autorizações até que outro seja gerado.'}</p>
+            {falha ? <><Aviso tipo="erro" role="alert" titulo={falha.negada ? 'Acesso negado' : 'Falha ao consultar a equipe'}>
+                {falha.mensagem || (falha.negada ? 'Seu perfil não tem acesso a esta consulta.' : 'Não foi possível carregar a equipe.')}
+            </Aviso>{!falha.negada && <Botao onClick={carregar}>Tentar novamente</Botao>}</>
+                : usuarios === null
                 ? <CaixaCarregando texto="Consultando…" />
-                : <div className="tabela-rolagem" id="tabela-supervisores"><table>
-                    <thead><tr><th scope="col">Nome</th><th scope="col">Papel</th><th scope="col">Setor que supervisiona</th><th scope="col">PIN</th><th scope="col">Conta</th><th scope="col">Ações</th></tr></thead>
+                : usuarios.length === 0 ? <div className="cad-vazio" role="status">Nenhum funcionário encontrado para esta equipe.</div>
+                : <div className="tabela-rolagem tabela-empilha cad-tabela equipe-tabela" role="region" tabIndex={0} aria-labelledby="titulo-supervisores"><table role="table" aria-label="Funcionários da equipe">
+                    <thead><tr><th scope="col">Funcionário</th><th scope="col">Setor supervisionado</th><th scope="col">Conta</th><th scope="col">Ações</th></tr></thead>
                     <tbody>{usuarios.map((u) => <Linha key={u.id} u={u} ehDono={ehDono} ehAdmin={ehAdmin} eu={usuario.id} rotulosPapeis={rotulosPapeis}
-                        mostrar={mostrar} recarregar={carregar} abrirGerar={abrirGerar} />)}</tbody>
+                        mostrar={mostrar} recarregar={carregar} abrirGerar={abrirGerar} gerando={gerando} />)}</tbody>
                 </table></div>}
         </section>
     </Workspace>;

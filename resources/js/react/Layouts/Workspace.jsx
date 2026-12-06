@@ -1,5 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Farol from '../Components/Farol';
 import BotaoTema from '../Components/ui/BotaoTema';
 
@@ -20,7 +21,8 @@ export default function Workspace({ titulo = 'Sentinel', children }) {
     const [nivelTexto, setNivelTexto] = useState(() => document.documentElement.dataset.texto || '1');
 
     const fechar = (restaurar = true) => {
-        setAberto(false);
+        // Retira inert do conteúdo antes de devolver o foco ao botão de menu.
+        flushSync(() => setAberto(false));
         if (restaurar && retornoFoco.current?.isConnected) retornoFoco.current.focus();
     };
     const abrir = () => {
@@ -123,7 +125,7 @@ export default function Workspace({ titulo = 'Sentinel', children }) {
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
                         </button>
                     )}
-                    <div className="workspace-context"><span>Sentinel</span><span className="context-divider" aria-hidden="true">/</span><span>{titulo}</span></div>
+                    <div className="workspace-context"><span>Sentinel</span><span className="context-divider" aria-hidden="true">/</span><span title={titulo}>{titulo}</span></div>
                     <div className="topbar-acoes">
                         {temUsuario && (
                             <span className="workspace-topbar__note"><i aria-hidden="true" /> Sessão autenticada <span>{usuario.rotuloPapel}</span></span>

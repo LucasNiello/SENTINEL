@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import Workspace from '../Layouts/Workspace';
+import VoltarFicha from '../Components/VoltarFicha';
 import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
@@ -77,24 +78,23 @@ export default function Pet({ pet, tutor, verTutor, agendamentos, cobrancas, ven
     const aoMensagem = (texto) => { setAviso(texto); router.reload(); };
 
     return <Workspace titulo="Ficha do pet">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho ficha-cabecalho">
             <p className="eyebrow">Ficha do pet</p>
             <h1>{pet.nome}</h1>
-            <p className="intro">{prontuarios !== null
-                ? 'Cadastro, alertas de atendimento, prontuário, agenda e contas do pet. O prontuário aparece só para veterinário e dono.'
-                : 'Cadastro, alertas de atendimento, agenda e contas do pet. O prontuário não aparece aqui: ele é do veterinário.'}</p>
-        </header>
-        <p className="acoes-topo">
+            <p className="intro">{[ESPECIES[pet.especie] ?? pet.especie, pet.raca, `Pet #${pet.id}`].filter(Boolean).join(' · ')}</p>
+            <div className="cad-novo ficha-acoes">
+            <VoltarFicha padrao="/cadastros?cadastro=pets" />
             {podeAtender && <a className="botao botao--primario" href={`/prontuarios/novo?pet=${pet.id}`}>Novo prontuário</a>}
-            <a className="botao" href={tutor ? `/clientes?cliente=${tutor.id}&pet=${pet.id}` : '/cadastros'}><span aria-hidden="true">←</span> {tutor ? 'Clientes' : 'Cadastros'}</a>
             {podeEditar && <Botao variante="secundario" disabled={ocupado} onClick={() => abrir('atualizar_pet', { id: pet.id })}>Editar o cadastro</Botao>}
-        </p>
+            </div>
+        </header>
         {erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
         {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
             abrirFormulario={(tool, id) => abrir(tool, { id })} />}
 
+        {pet.alertas && <Aviso tipo="atencao" titulo="Alertas de atendimento"><span className="texto-ficha">{pet.alertas}</span></Aviso>}
         <div className="ficha-grade ficha-do-pet">
             {verTutor && <section className="bloco" aria-labelledby="titulo-tutor">
                 <h2 id="titulo-tutor">Tutor</h2>
@@ -117,10 +117,10 @@ export default function Pet({ pet, tutor, verTutor, agendamentos, cobrancas, ven
             </section>
         </div>
 
-        <section className="bloco" aria-labelledby="titulo-alertas">
+        {!pet.alertas && <section className="bloco" aria-labelledby="titulo-alertas">
             <h2 id="titulo-alertas">Alertas de atendimento</h2>
-            {pet.alertas ? <Aviso tipo="atencao" titulo="Atenção:">{pet.alertas}</Aviso> : <p className="vazio">Nenhum alerta no cadastro.</p>}
-        </section>
+            <p className="vazio">Nenhum alerta no cadastro.</p>
+        </section>}
 
         {prontuarios !== null && <Prontuarios itens={prontuarios} />}
 

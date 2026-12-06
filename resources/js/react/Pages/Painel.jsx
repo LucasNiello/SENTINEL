@@ -2,30 +2,35 @@ import { useForm, usePage } from '@inertiajs/react';
 import Workspace from '../Layouts/Workspace';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
+import Campo from '../Components/ui/Campo';
 
 // Painel do dono. A aba Clínica é a única que grava: POST /painel/clinica (o servidor valida, audita e redireciona de volta).
 function FormularioClinica({ valores, maxVagas }) {
     const { errors, flash } = usePage().props;
-    const form = useForm({ abre: valores.abre ?? '', fecha: valores.fecha ?? '', intervalo_inicio: valores.intervalo_inicio ?? '', intervalo_fim: valores.intervalo_fim ?? '', vagas: valores.vagas ?? '' });
-    const campo = (nome, rotulo, extra = {}) => <div className="campo">
-        <label htmlFor={nome}>{rotulo}</label>
+    const form = useForm({ abre: valores.abre ?? '', fecha: valores.fecha ?? '', intervalo_inicio: valores.intervalo_inicio ?? '', intervalo_fim: valores.intervalo_fim ?? '', vagas: String(valores.vagas ?? '') });
+    const campo = (nome, rotulo, extra = {}) => <Campo id={nome} rotulo={rotulo} obrigatorio={extra.required}>
         <input id={nome} name={nome} value={form.data[nome]} onChange={(e) => form.setData(nome, e.target.value)} {...extra} />
-    </div>;
+    </Campo>;
 
     return <>
-        {flash?.ok && <Aviso tipo="sucesso" role="status">{flash.ok}</Aviso>}
+        {flash?.ok && !form.isDirty && <Aviso tipo="sucesso" role="status">{flash.ok}</Aviso>}
         {errors?.clinica && <Aviso tipo="erro" role="alert">{errors.clinica}</Aviso>}
         <p>A agenda da clínica e do banho e tosa usa estes horários. {valores.personalizada ? 'Valores definidos pelo dono.' : 'Ainda não alterado: valem os valores padrão do sistema.'}</p>
-        <form onSubmit={(e) => { e.preventDefault(); form.post('/painel/clinica', { preserveScroll: true }); }}>
-            <div className="painel-campos">
+        <form className="config-clinica" aria-busy={form.processing} onSubmit={(e) => { e.preventDefault(); if (!form.processing) form.post('/painel/clinica', { preserveScroll: true }); }}>
+            <fieldset disabled={form.processing}><legend>Expediente</legend><div className="painel-campos">
                 {campo('abre', 'Abre às', { type: 'time', required: true })}
                 {campo('fecha', 'Fecha às', { type: 'time', required: true })}
+            </div></fieldset>
+            <fieldset disabled={form.processing}><legend>Intervalo</legend><div className="painel-campos">
                 {campo('intervalo_inicio', 'Início do intervalo', { type: 'time' })}
                 {campo('intervalo_fim', 'Fim do intervalo', { type: 'time' })}
+            </div><p className="campo-info">Deixe os dois campos em branco se a clínica não faz intervalo.</p></fieldset>
+            <fieldset disabled={form.processing}><legend>Capacidade de atendimento</legend>
                 {campo('vagas', 'Vagas por bloco (por veterinário)', { type: 'number', min: 1, max: maxVagas, step: 1, required: true })}
-            </div>
-            <p>Deixe o intervalo em branco se a clínica não para no meio do dia. Os agendamentos que já existem não mudam.</p>
-            <Botao type="submit" variante="primario" disabled={form.processing}>Salvar configuração</Botao>
+            </fieldset>
+            <p className="campo-info">As alterações valem para os próximos agendamentos.</p>
+            <div className="config-salvar"><Botao type="submit" variante="primario" disabled={form.processing}>{form.processing ? 'Salvando…' : 'Salvar configuração'}</Botao>
+                <span className="campo-info" role="status">{form.isDirty && !form.processing ? 'Alterações pendentes' : ''}</span></div>
         </form>
     </>;
 }
@@ -33,7 +38,7 @@ function FormularioClinica({ valores, maxVagas }) {
 export default function Painel({ abas, aba, indicadores, valores, maxVagas, funcionarios, tutores, total, servicos }) {
     return <Workspace titulo="Painel do Dono">
         <div className="painel-dono">
-            <header className="page-header">
+            <header className="page-header cad-cabecalho">
                 <p className="eyebrow">Gestão da clínica</p>
                 <h1>Painel do Dono</h1>
             </header>
@@ -44,8 +49,7 @@ export default function Painel({ abas, aba, indicadores, valores, maxVagas, func
                 <h2 id="painel-titulo">{abas[aba]}</h2>
                 {aba === 'dashboard' && <div className="painel-cards">
                     {indicadores.map((c) => <a key={c.titulo} className="painel-card" href={c.link}>
-                        <header><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d={c.icone} /></svg></header>
-                        <h3>{c.titulo}</h3>
+                        <header><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d={c.icone} /></svg><h3>{c.titulo}</h3></header>
                         <p>{c.numero}</p>
                         {c.nota && <small>{c.nota}</small>}
                     </a>)}
