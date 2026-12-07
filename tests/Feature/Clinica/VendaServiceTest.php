@@ -80,16 +80,23 @@ class VendaServiceTest extends TestCase
         $this->assertSame(0, $cama->fresh()->estoque);
     }
 
-    public function test_item_que_exige_receita_nao_e_vendido_por_nenhum_papel(): void
+    // Decisão de 07/12: o Sentinel não controla receita. A coluna ficou, sem efeito; a separação por setor continua.
+    public function test_farmacia_e_vendida_sem_receita_e_a_loja_continua_sem_vender_a_clinica(): void
     {
         $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico', 'exige_receita' => true]);
+        $itens = [['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]];
 
-        foreach (['vendedor', 'recepcao', 'veterinario', 'dono'] as $papel) {
-            $this->recusa(fn () => $this->vendas->registrar([['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]], $this->usuarioClinica($papel)->id, null, 'pix', self::T),
-                'exige receita e não pode ser vendido');
+        foreach (['vendedor', 'atendente'] as $papel) {
+            try {
+                $this->vendas->registrar($itens, $this->usuarioClinica($papel)->id, null, 'pix', self::T);
+                $this->fail("{$papel} não vende item da clínica");
+            } catch (\InvalidArgumentException|\DomainException|\RuntimeException $e) {
+                $this->assertSame(0, Venda::count());
+            }
         }
 
-        $this->assertSame([0, 10], [Venda::count(), $antibiotico->fresh()->estoque]);
+        $this->vendas->registrar($itens, $this->usuarioClinica('recepcao')->id, null, 'pix', self::T);
+        $this->assertSame([1, 9], [Venda::count(), $antibiotico->fresh()->estoque]);
     }
 
     // Venda avulsa (decisão de 09/11, implementada em 10/11): a venda aceita qualquer item do catálogo. Este teste

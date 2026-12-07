@@ -33,15 +33,18 @@
 
 ## Fluxo de escrita do agente
 
-- Toda tool de escrita vira um **rascunho** (proposta). Decisão do Lucas
-  (29/11): a proposta **não expira por tempo** e erro de PIN não a encerra. Ela
-  mora na tabela `propostas_abertas` (`PropostaAberta`; conteúdo criptografado),
-  presa ao tenant e ao usuário que a criou, e reaparece como card ao recarregar.
-  Só sai por confirmar, cancelar ou apagar (apagar = cancelar na auditoria).
-  **"Nova conversa" encerra a atual (decisão do Lucas, 07/12):** cancela as
-  propostas que o agente fez nela (auditadas como "cancelado"), que não voltam
-  ao recarregar; recarregar sem usar "Nova conversa" mantém tudo. Cards abertos
-  por uma tela (origem `formulario`) não são da conversa e não são tocados.
+- Toda tool de escrita vira um **rascunho** (proposta). Ela **não expira por
+  tempo** e erro de PIN não a encerra (29/11). Mora na tabela
+  `propostas_abertas` (`PropostaAberta`; conteúdo criptografado), presa ao tenant
+  e ao usuário. **Decisão do Lucas (07/12): a proposta pertence à conversa; quando
+  a conversa termina, tudo nela termina.** O F5 mantém tudo. "Nova conversa"
+  cancela as propostas do chat; sair e entrar no sistema cancelam todas; sempre
+  com `cancelado` na auditoria. Conversa vencida (2 h sem fala) também cancela as
+  propostas dela, na primeira requisição ao agente, antes de qualquer ação. Card aberto por uma tela (Financeiro, Clientes, Agenda, Nova
+  venda) não aparece no chat e é cancelado ao sair da tela. O card aberto por um
+  botão dentro do chat (`chat: true` no `/agente/formulario`) é da conversa. A
+  tela guarda até 200 falas; a IA recebe as 60 mais recentes (até 30 mil
+  caracteres). A Documentação 1.4 ainda não traz a regra de 07/12.
   Antes de gravar, o Confirmar confere se o estado de que a proposta depende
   (preço, estoque, versão da cobrança, o que resta estornar) ainda é o mesmo; se
   mudou, recusa (`AI_STATE_CHANGED`) e a proposta segue aberta.

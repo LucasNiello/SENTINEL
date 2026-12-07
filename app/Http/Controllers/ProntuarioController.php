@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\RegraDeNegocioException;
 use App\Models\Agendamento;
+use App\Models\CatalogoItem;
 use App\Models\Pet;
 use App\Models\Prontuario;
 use App\Services\AuditoriaService;
@@ -39,6 +40,8 @@ class ProntuarioController extends Controller
     public const TOOL_ADENDAR = 'adendar_prontuario';
 
     public const TOOL_VER = 'ver_prontuario';
+
+    public const TOOL_VINCULAR = 'vincular_prontuario';
 
     private const CAMPOS_CLINICOS = ['anamnese', 'exame_fisico', 'diagnostico', 'conduta'];
 
@@ -76,6 +79,8 @@ class ProntuarioController extends Controller
 
         return Front::tela('clinica.prontuario', 'Prontuario', [
             'prontuario' => null,
+            'catalogo' => $this->itensParaTela($tenant),
+            'encaixes' => [],
             'pet' => $this->petParaTela($pet),
             'agendamento' => $agendamento === null ? null : $this->agendamentoParaTela($agendamento),
             'tipos' => Prontuario::TIPOS,
@@ -97,6 +102,8 @@ class ProntuarioController extends Controller
 
         return Front::tela('clinica.prontuario', 'Prontuario', [
             'prontuario' => $this->paraTela($prontuario),
+            'catalogo' => $this->permissoes($prontuario)['editar'] ? $this->itensParaTela($tenant) : [],
+            'encaixes' => $this->encaixesParaVincular($prontuario, $tenant),
             'pet' => $this->petParaTela($pet),
             'agendamento' => $agendamento === null ? null : $this->agendamentoParaTela($agendamento),
             'tipos' => Prontuario::TIPOS,
@@ -181,7 +188,8 @@ class ProntuarioController extends Controller
             return response()->json(['tipo' => 'erro', 'mensagem' => 'Prontuário não encontrado.'], 404);
         }
 
-        $this->auditar(self::TOOL_ASSINAR, 'assinar', $prontuario->id, [], 'sucesso', 'Prontuário assinado.');
+        $baixas = $prontuario->baixadosNaAssinatura;
+        $this->auditar(self::TOOL_ASSINAR, 'assinar', $prontuario->id, $baixas === [] ? [] : ['estoque_baixado' => $baixas], 'sucesso', 'Prontuário assinado.');
 
         return response()->json(['tipo' => 'ok', 'id' => $prontuario->id, 'mensagem' => 'Prontuário assinado. Para corrigir, registre um adendo.']);
     }
@@ -214,6 +222,36 @@ class ProntuarioController extends Controller
         $this->auditar(self::TOOL_ADENDAR, 'adendar', $id, ['adendo_id' => $adendo->id], 'sucesso', 'Adendo registrado.');
 
         return response()->json(['tipo' => 'ok', 'id' => $id, 'mensagem' => 'Adendo registrado.']);
+    }
+
+    /** Emergência sem agendamento (07/12): liga ao encaixe, uma única vez. Sem o vínculo, o atendimento não é cobrado. */
+    public function vincular(Request $request, int $id)
+    {
+        $this->exigirAtendimento(self::TOOL_VINCULAR, 'atualizar');
+        $this->visivel($id, $this->contexto->tenantId());
+        $validador = Validator::make($request->all(), ['agendamento_id' => 'required|integer|min:1']);
+        if ($validador->fails()) {
+            return response()->json(['tipo' => 'erro', 'mensagem' => 'Escolha o encaixe de emergência.'], 422);
+        }
+        $dados = ['agendamento_id' => (int) $validador->validated()['agendamento_id']];
+
+        try {
+            $this->prontuarios->vincular($id, $dados['agendamento_id'], $this->usuarioId(), $this->contexto->tenantId());
+        } catch (RegraDeNegocioException $e) {
+            $this->auditar(self::TOOL_VINCULAR, 'atualizar', $id, $dados, 'recusado', $e->getMessage());
+
+            return response()->json(['tipo' => 'erro', 'mensagem' => $e->getMessage()], 422);
+        } catch (ModelNotFoundException) {
+            return response()->json(['tipo' => 'erro', 'mensagem' => 'Prontuário ou encaixe não encontrado.'], 404);
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['tipo' => 'erro', 'mensagem' => 'Este agendamento já tem um prontuário.'], 422);
+        } catch (QueryException $e) {
+            return $this->erroDeBanco($e);
+        }
+
+        $this->auditar(self::TOOL_VINCULAR, 'atualizar', $id, $dados, 'sucesso', 'Prontuário vinculado ao encaixe.');
+
+        return response()->json(['tipo' => 'ok', 'id' => $id, 'mensagem' => 'Vinculado ao encaixe de emergência.']);
     }
 
     // ------------------------------------------------------------------ regras de acesso
@@ -285,6 +323,12 @@ class ProntuarioController extends Controller
             'anamnese' => 'nullable|string|max:10000', 'exame_fisico' => 'nullable|string|max:10000',
             'diagnostico' => 'nullable|string|max:10000', 'conduta' => 'nullable|string|max:10000',
             'entrada_em' => 'nullable|string|max:25', 'alta_em' => 'nullable|string|max:25',
+            'cobrar_servico' => 'sometimes|boolean',
+            'itens' => 'sometimes|array|max:50',
+            'itens.*' => 'array:catalogo_item_id,quantidade,cobrar',
+            'itens.*.catalogo_item_id' => 'required|integer|min:1',
+            'itens.*.quantidade' => 'required|integer|min:1|max:1000',
+            'itens.*.cobrar' => 'required|boolean',
         ];
         if ($novo) {
             $regras += ['pet_id' => 'required|integer|min:1', 'agendamento_id' => 'nullable|integer|min:1'];
@@ -328,6 +372,9 @@ class ProntuarioController extends Controller
         return array_filter([
             'pet_id' => $dados['pet_id'] ?? null, 'agendamento_id' => $dados['agendamento_id'] ?? null, 'tipo' => $dados['tipo'] ?? null,
             'campos_preenchidos' => array_values(array_filter(self::CAMPOS_CLINICOS, fn ($c) => filled($dados[$c] ?? null))),
+            // Só ids, quantidade e o sim/não (07/12): nunca nome nem texto.
+            'cobrar_servico' => isset($dados['cobrar_servico']) ? ($dados['cobrar_servico'] ? 'sim' : 'nao') : null,
+            'itens' => array_map(fn (array $i) => ['catalogo_item_id' => (int) $i['catalogo_item_id'], 'quantidade' => (int) $i['quantidade'], 'cobrar' => $i['cobrar'] ? 'sim' : 'nao'], $dados['itens'] ?? []),
         ], fn ($v) => $v !== null && $v !== []);
     }
 
@@ -349,12 +396,39 @@ class ProntuarioController extends Controller
             'assinado' => $p->estaAssinado(), 'assinado_em' => $p->assinado_em?->format('d/m/Y H:i'),
             'assinado_por' => $p->assinado_por_nome ? $p->assinado_por_nome.($p->assinado_por_crmv ? ' (CRMV '.$p->assinado_por_crmv.')' : '') : null,
             'entrada_em' => $dt($p->entrada_em), 'alta_em' => $dt($p->alta_em),
+            'cobrar_servico' => $p->cobrar_servico !== false,
+            // Sem preço (§7.1): só o que foi usado, a quantidade e se cobra.
+            'itens' => $p->itens()->orderBy('id')->get()->map(fn ($i) => [
+                'catalogo_item_id' => $i->catalogo_item_id, 'nome' => $i->nomeNoLancamento(), 'quantidade' => $i->quantidade, 'cobrar' => $i->cobrar !== false,
+            ])->values()->all(),
             'anamnese' => $p->anamnese, 'exame_fisico' => $p->exame_fisico, 'diagnostico' => $p->diagnostico, 'conduta' => $p->conduta,
             'adendos' => $p->adendos->map(fn ($a) => [
                 'autor' => $a->autor_nome ? $a->autor_nome.($a->autor_crmv ? ' (CRMV '.$a->autor_crmv.')' : '') : null,
                 'texto' => $a->texto, 'em' => $a->assinado_em?->format('d/m/Y H:i'),
             ])->values()->all(),
         ];
+    }
+
+    /** Itens ativos da clínica para escolher, sem preço. */
+    private function itensParaTela(int $tenant): array
+    {
+        return CatalogoItem::query()->where('tenant_id', $tenant)->where('setor', 'clinica')->whereNull('inativado_em')
+            ->orderBy('nome_comercial')->get(['id', 'nome_comercial'])
+            ->map(fn (CatalogoItem $i) => ['id' => $i->id, 'nome' => $i->nome_comercial])->all();
+    }
+
+    /** Encaixes de emergência do mesmo pet e veterinário ainda sem prontuário (só quando este não tem agendamento). */
+    private function encaixesParaVincular(Prontuario $p, int $tenant): array
+    {
+        if ($p->agendamento_id !== null || ! $this->podeAtender()) {
+            return [];
+        }
+
+        return Agendamento::query()->where('tenant_id', $tenant)->where('pet_id', $p->pet_id)->where('profissional_id', $p->veterinario_id)
+            ->where('origem', 'encaixe_emergencia')->whereNotIn('status', Agendamento::STATUS_LIVRES)
+            ->whereNotIn('id', Prontuario::query()->where('tenant_id', $tenant)->whereNotNull('agendamento_id')->select('agendamento_id'))
+            ->with('servico')->orderByDesc('inicio')->limit(10)->get()
+            ->map(fn (Agendamento $a) => $this->agendamentoParaTela($a))->all();
     }
 
     /** @return array<string, mixed> */

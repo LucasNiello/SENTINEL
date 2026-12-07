@@ -35,8 +35,7 @@ class AgenteSemProntuarioTest extends TestCase
             $nome = $tool['function']['name'];
             $nomes[] = $nome;
             $this->assertDoesNotMatchRegularExpression($proibidos, $nome, "A tool {$nome} parece mexer em prontuário.");
-            // exige_receita é só um sim/não do item do catálogo (o produto pede receita), não conteúdo clínico.
-            foreach (array_diff(array_keys($tool['function']['parameters']['properties'] ?? []), ['exige_receita']) as $argumento) {
+            foreach (array_keys($tool['function']['parameters']['properties'] ?? []) as $argumento) {
                 $this->assertDoesNotMatchRegularExpression($proibidos, (string) $argumento, "{$nome}: o argumento {$argumento} parece conteúdo clínico.");
             }
         }

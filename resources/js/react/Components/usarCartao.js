@@ -12,6 +12,26 @@ export async function pedir(url, opcoes = {}) {
     return dados;
 }
 
+// 07/12: o card de uma tela vale enquanto a tela o mostra. Ao sair (trocar de página, recarregar, fechar ou abrir outro card), a
+// proposta é cancelada no servidor (auditada). Se ela já teve desfecho, o servidor só recusa. Com um pedido em andamento, não cancela.
+export function cancelarProposta(proposta) {
+    fetch('/agente/cancelar', { method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() },
+        body: JSON.stringify({ proposta }) }).catch(() => {});
+}
+
+export function usarCancelarAoSair(proposta, trava) {
+    useEffect(() => {
+        if (!proposta) return undefined;
+        let feito = false;
+        const cancelar = () => { if (!feito && !trava?.current) { feito = true; cancelarProposta(proposta); } };
+        const encerrado = (e) => { if (e.detail?.proposta === proposta) feito = true; };
+        window.addEventListener('pagehide', cancelar);
+        window.addEventListener('sentinel:cartao-encerrado', encerrado);
+        return () => { window.removeEventListener('pagehide', cancelar); window.removeEventListener('sentinel:cartao-encerrado', encerrado); cancelar(); };
+    }, [proposta]);
+}
+
 export default function usarCartao() {
     const [cartao, setCartao] = useState(null);
     const [ocupado, setOcupado] = useState(false);
@@ -19,6 +39,7 @@ export default function usarCartao() {
     // `abrindo`: só enquanto o formulário é buscado (diferente de `ocupado`, que também vale no Confirmar). Alimenta a CaixaCarregando.
     const [abrindo, setAbrindo] = useState(false);
     const trava = useRef(null);
+    usarCancelarAoSair(cartao?.proposta, trava);
     // 27/11: de onde o usuário clicou (linha e posição da página), para o card abrir À VISTA e a tela voltar à linha quando ele terminar.
     const origem = useRef(null);
     const soltarLinha = () => { origem.current?.linha?.classList.remove('linha-em-edicao'); };
@@ -44,6 +65,8 @@ export default function usarCartao() {
 
     async function abrir(tool, { id, tutor_id, itens } = {}) {
         if (trava.current) return;
+        // Antes de ocupar a trava: depois disso o cancelamento ao trocar de card seria pulado.
+        if (cartao) cancelarProposta(cartao.proposta);
         const controller = new AbortController();
         trava.current = controller;
         setOcupado(true);

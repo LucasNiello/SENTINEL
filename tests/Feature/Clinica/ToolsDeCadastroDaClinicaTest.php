@@ -25,7 +25,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
     private const T = 3;
 
     /** Os campos do catálogo que mudam regra de negócio: obrigatórios, sem padrão. */
-    private const FLAGS = ['cobranca_por' => 'unidade', 'controla_estoque' => 'nao', 'exige_receita' => 'nao'];
+    private const FLAGS = ['cobranca_por' => 'unidade', 'controla_estoque' => 'nao'];
 
     protected function setUp(): void
     {
@@ -91,11 +91,11 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             'catalogo' => [
                 'model' => CatalogoItem::class, 'tipo' => 'CatalogoItem', 'campoNome' => 'nome_comercial',
                 'consultar' => 'consultar_catalogo', 'criar' => 'criar_item_catalogo', 'atualizar' => 'atualizar_item_catalogo',
-                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'alerta'],
+                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'alerta'],
                 'criarDados' => fn () => ['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'Ração premium 10 kg',
-                    'preco_centavos' => 21000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'sim', 'estoque' => 15, 'exige_receita' => 'nao'],
+                    'preco_centavos' => 21000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'sim', 'estoque' => 15],
                 'semNada' => ['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Consulta simples', 'preco_centavos' => 15000,
-                    'cobranca_por' => 'unidade', 'controla_estoque' => 'nao', 'exige_receita' => 'nao'],
+                    'cobranca_por' => 'unidade', 'controla_estoque' => 'nao'],
                 'cria' => fn () => CatalogoItem::create(['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Alfa consulta', 'preco_centavos' => 100, 'tenant_id' => self::T]),
                 'criaDeFora' => fn () => CatalogoItem::create(['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Alfa alheia', 'preco_centavos' => 100, 'tenant_id' => 4]),
                 'muda' => ['preco_centavos' => 9900],
@@ -105,8 +105,8 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
                     [['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => -5, ...self::FLAGS], 'preço'],
                     [['tipo' => 'brinde', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => 100, ...self::FLAGS], 'tipo'],
                 ],
-                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita', 'permite_desconto'],
-                'obrigatorios' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'exige_receita'],
+                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'permite_desconto'],
+                'obrigatorios' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque'],
                 'papelSemEscrita' => 'recepcao', // o catálogo (preços) é só do dono
             ],
         };
@@ -349,14 +349,14 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
     #[DataProvider('simOuNaoInvalidos')]
     public function test_campo_sim_ou_nao_do_catalogo_so_aceita_sim_ou_nao_exatos(mixed $valor): void
     {
-        foreach (['controla_estoque', 'exige_receita'] as $campo) {
+        foreach (['controla_estoque'] as $campo) {
             $token = $this->propor(['tipo' => 'produto', 'setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Vermífugo',
                 'preco_centavos' => 3500, ...self::FLAGS, $campo => $valor], 'criar_item_catalogo');
 
             $mensagem = $this->confirmar($token)->assertStatus(422)->assertJsonPath('tipo', 'erro')->json('mensagem');
 
             // Vazio e espaço caem no "obrigatório" ("Informe…"); o resto, na regra estrita.
-            $this->assertMatchesRegularExpression('/^((O controle de estoque|A exigência de receita) (deve ser "sim" ou "nao"|informad[oa] não é válid[oa])|Informe (o controle de estoque|a exigência de receita))\./u', $mensagem);
+            $this->assertMatchesRegularExpression('/^(O controle de estoque (deve ser "sim" ou "nao"|informado não é válido)|Informe o controle de estoque)\./u', $mensagem);
             foreach (['validation', 'The ', 'field', 'boolean'] as $termo) {
                 $this->assertStringNotContainsString($termo, $mensagem, 'sem termo técnico');
             }
@@ -369,26 +369,26 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
     {
         $base = ['tipo' => 'produto', 'setor' => 'clinica', 'categoria' => 'farmacia', 'preco_centavos' => 3500, 'cobranca_por' => 'unidade'];
 
-        $this->confirmar($this->propor([...$base, 'nome_comercial' => 'Com tudo', 'controla_estoque' => 'sim', 'estoque' => 4, 'exige_receita' => 'sim'], 'criar_item_catalogo'))->assertOk();
-        $this->confirmar($this->propor([...$base, 'nome_comercial' => 'Com nao', 'controla_estoque' => 'nao', 'exige_receita' => 'nao'], 'criar_item_catalogo'))->assertOk();
+        $this->confirmar($this->propor([...$base, 'nome_comercial' => 'Com tudo', 'controla_estoque' => 'sim', 'estoque' => 4], 'criar_item_catalogo'))->assertOk();
+        $this->confirmar($this->propor([...$base, 'nome_comercial' => 'Com nao', 'controla_estoque' => 'nao'], 'criar_item_catalogo'))->assertOk();
 
         // O estoque inicial é o único com padrão (0): sem saldo, o produto não sai (falha segura).
-        $flags = CatalogoItem::query()->orderBy('id')->get()->map(fn ($i) => [$i->nome_comercial, $i->controla_estoque, $i->exige_receita, $i->estoque])->all();
-        $this->assertSame([['Com tudo', true, true, 4], ['Com nao', false, false, 0]], $flags);
+        $flags = CatalogoItem::query()->orderBy('id')->get()->map(fn ($i) => [$i->nome_comercial, $i->controla_estoque, $i->estoque])->all();
+        $this->assertSame([['Com tudo', true, 4], ['Com nao', false, 0]], $flags);
     }
 
     /**
-     * Pontos fracos da bateria (15/11, pedido 16): a IA preenchia controla_estoque e exige_receita com "nao" sem o usuário
+     * Pontos fracos da bateria (15/11, pedido 16): a IA preenchia controla_estoque com "nao" sem o usuário
      * dizer (a descrição sugeria 'Serviço: "nao"'). Agora a descrição e o prompt mandam deixar de fora o que não foi dito.
      */
-    public function test_descricao_e_prompt_mandam_nao_presumir_estoque_nem_receita(): void
+    public function test_descricao_e_prompt_mandam_nao_presumir_estoque(): void
     {
         $this->logarComo('dono', self::T);
         $propriedades = collect(app(\App\Services\AiAgentService::class)->tools())->firstWhere('function.name', 'criar_item_catalogo')['function']['parameters']['properties'];
 
         $this->assertStringStartsWith('Só preencha se o usuário disser se o item controla estoque; se ele não disse, deixe de fora, mesmo para serviço', $propriedades['controla_estoque']['description']);
-        $this->assertStringStartsWith('Só preencha se o usuário disser se o item exige receita; se ele não disse, deixe de fora', $propriedades['exige_receita']['description']);
-        foreach (['controla_estoque', 'exige_receita'] as $campo) {
+        $this->assertArrayNotHasKey('exige_receita', $propriedades);
+        foreach (['controla_estoque'] as $campo) {
             $this->assertStringNotContainsString('Serviço: "nao"', $propriedades[$campo]['description']);
             $this->assertStringContainsString('Nunca presuma.', $propriedades[$campo]['description']);
         }
@@ -396,14 +396,13 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
         $this->respostaIa = ['choices' => [['message' => ['content' => 'Ok.']]]];
         $this->postJson('/agente/comando', ['mensagem' => 'oi'])->assertOk();
         $sistema = (string) \Illuminate\Support\Facades\Http::recorded()[count(\Illuminate\Support\Facades\Http::recorded()) - 1][0]['system'];
-        $this->assertStringContainsString('controla estoque e exige receita só entram se o usuário disser, mesmo para serviço', $sistema);
+        $this->assertStringContainsString('controla estoque só entra se o usuário disser, mesmo para serviço', $sistema);
     }
 
     /** @return array<string, array{string, string}> campo obrigatório => trecho da frase */
     public static function camposSemPadrao(): array
     {
         return [
-            'exige receita' => ['exige_receita', 'Informe a exigência de receita.'],
             'controla estoque' => ['controla_estoque', 'Informe o controle de estoque.'],
             'cobrança por' => ['cobranca_por', 'Informe a forma de cobrança.'],
         ];

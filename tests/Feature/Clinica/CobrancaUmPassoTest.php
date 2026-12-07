@@ -26,6 +26,7 @@ class CobrancaUmPassoTest extends TestCase
     private function fechada(int $tenant = self::T): Cobranca
     {
         $agenda = $this->agendamentoDireto($this->pet(tenant: $tenant), $this->usuarioClinica('veterinario', $tenant), $this->item(tenant: $tenant));
+        $this->liberado($agenda);
 
         return app(CobrancaService::class)->cobrarAtendimento($agenda->id, $tenant);
     }
@@ -57,7 +58,7 @@ class CobrancaUmPassoTest extends TestCase
 
     public function test_cobrar_atendimento_mostra_previa_e_so_grava_apos_clique(): void
     {
-        $agenda = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());
+        $agenda = $this->liberado($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item()));
         $card = $this->comando('cobrar_atendimento', ['id' => $agenda->id])->assertOk()->assertJsonPath('passo_unico', true);
         $this->assertNotEmpty($card->json('formulario.resumo'));
         $this->assertSame(0, Cobranca::count());

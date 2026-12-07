@@ -29,11 +29,11 @@ class CatalogoService
     /** Teto técnico (centavos): preço x quantidade nunca sai do inteiro nem da coluna. */
     private const PRECO_MAXIMO_CENTAVOS = 100_000_000;
 
-    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita', 'permite_desconto'];
+    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'permite_desconto'];
 
     public function criar(array $dados, int $tenantId): CatalogoItem
     {
-        // Item A (12/11): cobranca_por, controla_estoque e exige_receita são obrigatórios também aqui, sem valor
+        // Item A (12/11): cobranca_por e controla_estoque são obrigatórios também aqui, sem valor
         // padrão (o conferir() recusa a falta). Só o estoque inicial tem padrão (0, falha segura).
         $dados = ['estoque' => 0, ...Arr::only($dados, self::CAMPOS)];
         $dados = $this->normalizarPermiteDesconto($dados);
@@ -307,9 +307,6 @@ class CatalogoService
             if (! is_bool($d['controla_estoque'] ?? null)) {
                 $recusar('Informe se o item controla estoque (sim ou não).');
             }
-            if (! is_bool($d['exige_receita'] ?? null)) {
-                $recusar('Informe se o item exige receita (sim ou não).');
-            }
         }
         if (! in_array($d['cobranca_por'], CatalogoItem::COBRANCA_POR, true)) {
             $recusar('A cobrança deve ser por "unidade" ou por "diaria".');
@@ -317,11 +314,8 @@ class CatalogoService
         if ($d['cobranca_por'] === 'diaria' && $d['tipo'] !== 'servico') {
             $recusar('Só serviço (ex.: internação) é cobrado por diária.');
         }
-        if ($d['tipo'] === 'servico' && ($d['controla_estoque'] || $d['exige_receita'])) {
-            $recusar('Serviço não tem estoque nem receita.');
-        }
-        if ($d['exige_receita'] && $d['categoria'] !== 'farmacia') {
-            $recusar('Só item de farmácia pode exigir receita.');
+        if ($d['tipo'] === 'servico' && $d['controla_estoque']) {
+            $recusar('Serviço não tem estoque.');
         }
         // Só o estoque inicial do cadastro: depois ele muda por entrada, venda e cobrança, e pode ficar negativo.
         if ($criacao && (! is_int($d['estoque']) || $d['estoque'] < 0 || $d['estoque'] > self::QUANTIDADE_MAXIMA)) {

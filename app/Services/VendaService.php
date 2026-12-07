@@ -24,7 +24,6 @@ use Illuminate\Support\Facades\DB;
  * - quem vende depende do setor: clínica = recepção, veterinário ou dono; petshop = vendedor, atendente ou dono;
  * - pode ficar ligada a um atendimento (agendamento) e a um pet, opcionais e do mesmo tenant; o pet é o do
  *   agendamento e o do tutor (sem tutor informado, a venda fica com o tutor do pet);
- * - item que exige receita NÃO é vendido por ninguém (agente, vendedor, recepção ou veterinário);
  * - descrição e preço são cópias do catálogo; total em centavos calculado aqui;
  * - a baixa do estoque acontece na MESMA transação da venda; sem saldo, a venda acontece e o estoque fica negativo
  *   (decisão de 10/11: o card avisa antes do segurar, sem bloquear);
@@ -620,9 +619,6 @@ class VendaService
 
             if ($item->inativado_em !== null) {
                 throw new RegraDeNegocioException("{$item->nome_comercial} está arquivado e não pode ser vendido. Reative o item antes.");
-            }
-            if ($item->exige_receita) {
-                throw new RegraDeNegocioException("{$item->nome_comercial} exige receita e não pode ser vendido no balcão.");
             }
 
             $linhas[] = ['item' => $item, 'quantidade' => $quantidade];

@@ -28,9 +28,9 @@ class RecebimentoVersionadoTest extends TestCase
 
     private function fechada(): Cobranca
     {
-        return app(CobrancaService::class)->cobrarAtendimento($this->agendamentoDireto(
+        return app(CobrancaService::class)->cobrarAtendimento($this->liberado($this->agendamentoDireto(
             $this->pet(), $this->usuarioClinica('veterinario'), $this->item(),
-        )->id, self::T);
+        ))->id, self::T);
     }
 
     private function proposta(Cobranca $c): string

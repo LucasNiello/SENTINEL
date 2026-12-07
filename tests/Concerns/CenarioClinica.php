@@ -94,6 +94,14 @@ trait CenarioClinica
         ]);
     }
 
+    /** Libera a cobrança da clínica: prontuário assinado pelo profissional do agendamento. */
+    protected function liberado(Agendamento $agendamento): Agendamento
+    {
+        $this->prontuarioDireto($agendamento->pet, $agendamento->profissional, ['agendamento_id' => $agendamento->id, 'assinado_em' => now()]);
+
+        return $agendamento;
+    }
+
     protected function prontuarioDireto(Pet $pet, User $veterinario, array $extra = []): Prontuario
     {
         return Prontuario::create([

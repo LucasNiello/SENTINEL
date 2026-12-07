@@ -4,10 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Services\AiAgentService;
 use App\Services\ConfirmacoesPendentes;
-use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -42,7 +42,7 @@ class AutenticacaoController extends Controller
         return view('login');
     }
 
-    public function entrar(Request $request)
+    public function entrar(Request $request, ConfirmacoesPendentes $pendentes, AiAgentService $aiAgentService)
     {
         $credenciais = $request->validate([
             'email' => ['required', 'string', 'email'],
@@ -82,25 +82,26 @@ class AutenticacaoController extends Controller
         // Novo id de sessão após o login (contra fixação de sessão).
         $request->session()->regenerate();
 
+        // 07/12: sessão nova começa do zero; o que sobrou de uma sessão que acabou sem logout é cancelado aqui.
+        try {
+            $pendentes->encerrarAbertas($request->session(), $aiAgentService, 'Encerrada por uma sessão nova. Nada foi gravado.');
+        } catch (\Throwable $e) {
+            Log::warning('Propostas antigas não encerradas no login', ['erro' => $e::class]);
+        }
+
         return redirect()->intended('/agente');
     }
 
     public function sair(Request $request, ConfirmacoesPendentes $pendentes, AiAgentService $aiAgentService)
     {
-        // Card ainda aberto ao sair: a proposta também ganha desfecho na auditoria (antes do logout,
-        // porque a auditoria precisa do usuário), pela mesma regra de horário do /agente/cancelar.
-        // A sessão é invalidada logo abaixo (R3).
-        foreach ($pendentes->retirarTodas($request->session()) as $pendente) {
-            [$desfecho, $motivo] = $pendentes->expirou($pendente)
-                ? ['expirado', 'A confirmação expirou sem resposta. Nada foi gravado.']
-                : ['cancelado', 'Encerrada ao sair do sistema. Nada foi gravado.'];
-
-            try {
-                $aiAgentService->auditarDesfecho($pendente['tool'], ConfirmacoesPendentes::propostos($pendente), $desfecho, $motivo,
-                    ConfirmacoesPendentes::origem($pendente), entidadeId: ConfirmacoesPendentes::entidadeId($pendente), tempoIaMs: ConfirmacoesPendentes::tempoIa($pendente));
-            } catch (AuthenticationException) {
-                // Usuário sem papel ou tenant: não dá para auditar em nome dele, mas sair nunca pode falhar.
-            }
+        // Sair encerra tudo: cada proposta aberta ganha desfecho na auditoria (antes do logout, porque a auditoria precisa
+        // do usuário). A sessão é invalidada logo abaixo (R3).
+        try {
+            $pendentes->retirarTodas($request->session());
+            $pendentes->encerrarAbertas($request->session(), $aiAgentService, 'Encerrada ao sair do sistema. Nada foi gravado.');
+        } catch (\Throwable $e) {
+            // Sem papel ou tenant (não dá para auditar em nome dele) ou outra falha: sair nunca pode falhar.
+            Log::warning('Propostas não encerradas na saída', ['erro' => $e::class]);
         }
 
         Auth::logout();

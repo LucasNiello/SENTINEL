@@ -23,6 +23,14 @@ class VarrerConfirmacoesVencidas
 
     public function handle(Request $request, Closure $next): Response
     {
+        // 07/12: conversa vencida termina ANTES de qualquer ação (senão o Confirmar gravaria uma proposta já encerrada pela
+        // regra, e a leitura da conversa apagaria o id sem cancelar as outras).
+        $conversa = app(\App\Services\ConversaAgente::class);
+        if (($vencida = $conversa->idVencido($request->session())) !== null) {
+            $this->pendentes->encerrarAbertas($request->session(), $this->aiAgentService, 'Conversa vencida por inatividade. Nada foi gravado.', $vencida);
+            // A conversa em si é apagada na próxima leitura dela; aqui não se mexe na lista do lote, que não vence para o envio (26/11).
+        }
+
         $resposta = $next($request);
 
         foreach ($this->pendentes->retirarVencidas($request->session()) as $pendente) {

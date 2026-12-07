@@ -19,7 +19,7 @@ use Illuminate\Support\Arr;
  * Limite conhecido: update/delete em massa (Prontuario::where()->update(), DB::table) passa por fora
  * dos eventos do model; nenhum código do projeto faz isso.
  */
-#[Fillable(['pet_id', 'veterinario_id', 'agendamento_id', 'vinculado_por', 'vinculado_em', 'tipo', 'anamnese', 'exame_fisico', 'diagnostico', 'conduta', 'entrada_em', 'alta_em', 'assinado_em', 'assinado_por_nome', 'assinado_por_crmv', 'tenant_id'])]
+#[Fillable(['pet_id', 'veterinario_id', 'agendamento_id', 'vinculado_por', 'vinculado_em', 'tipo', 'anamnese', 'exame_fisico', 'diagnostico', 'conduta', 'entrada_em', 'alta_em', 'assinado_em', 'assinado_por_nome', 'assinado_por_crmv', 'cobrar_servico', 'tenant_id'])]
 class Prontuario extends Model
 {
     public const TIPOS = ['consulta', 'retorno', 'vacinacao', 'exame', 'cirurgia', 'internacao', 'emergencia'];
@@ -63,6 +63,7 @@ class Prontuario extends Model
             'entrada_em' => 'datetime',
             'alta_em' => 'datetime',
             'assinado_em' => 'datetime',
+            'cobrar_servico' => 'boolean',
         ];
     }
 
@@ -84,6 +85,15 @@ class Prontuario extends Model
         $dias = (int) $this->entrada_em->copy()->startOfDay()->diffInDays($this->alta_em->copy()->startOfDay());
 
         return max(1, $dias);
+    }
+
+    /** Preenchido só pelo ProntuarioService::assinar (não é coluna). */
+    public array $baixadosNaAssinatura = [];
+
+    /** O veterinário marcou o serviço e todos os itens como não cobrados: o atendimento não gera cobrança. */
+    public function eCortesia(): bool
+    {
+        return $this->cobrar_servico === false && ! $this->itens()->where('cobrar', true)->exists();
     }
 
     public function pet(): BelongsTo

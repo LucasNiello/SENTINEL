@@ -124,14 +124,14 @@ class MovimentoDemoSeeder extends Seeder
                 'preco_centavos' => $preco, 'cobranca_por' => 'unidade', 'controla_estoque' => $tipo === 'produto', 'estoque' => $estoque, 'exige_receita' => false], self::T);
         };
 
-        foreach ([['consulta', 'Consulta dermatológica', 18000], ['consulta', 'Retorno pós-cirúrgico', 6000], ['vacina', 'Vacina gripe canina', 9500],
-            ['vacina', 'Vacina tríplice felina', 8500], ['exame', 'Ultrassonografia abdominal', 18000], ['exame', 'Raio-X', 14000]] as [$cat, $nome, $preco]) {
+        foreach ([['consulta', 'Consulta dermatológica', 18000], ['consulta', 'Retorno pós-cirúrgico', 6000],
+            ['exame', 'Ultrassonografia abdominal', 18000], ['exame', 'Raio-X', 14000]] as [$cat, $nome, $preco]) {
             $criar('servico', 'clinica', $cat, $nome, $preco);
         }
         foreach ([['banho', 'Banho porte médio', 6500], ['banho', 'Banho medicamentoso', 9500], ['tosa', 'Tosa na tesoura', 9000]] as [$cat, $nome, $preco]) {
             $criar('servico', 'petshop', $cat, $nome, $preco);
         }
-        foreach ([['Anti-inflamatório (uso veterinário)', 3800], ['Suplemento vitamínico', 4900], ['Otológico (gotas)', 3600], ['Vermífugo para gatos', 3300]] as [$nome, $preco]) {
+        foreach ([['Vacina gripe canina', 9500], ['Vacina tríplice felina', 8500], ['Anti-inflamatório (uso veterinário)', 3800], ['Suplemento vitamínico', 4900], ['Otológico (gotas)', 3600], ['Vermífugo para gatos', 3300]] as [$nome, $preco]) {
             $criar('produto', 'clinica', 'farmacia', $nome, $preco, 60);
         }
         foreach ([['racao', 'Ração para filhotes 3 kg', 8900], ['racao', 'Ração gatos castrados 10 kg', 19000], ['petisco', 'Petisco dental', 2200],
@@ -247,7 +247,8 @@ class MovimentoDemoSeeder extends Seeder
             'vacina' => 'vacinacao', 'exame' => 'exame', default => str_starts_with($servico->nome_comercial, 'Retorno') ? 'retorno' : 'consulta',
         };
         $texto = $this->textoClinico($tipo);
-        $extra = $tipo === 'consulta' && $this->r(100) < 35 ? $this->itens[['Anti-inflamatório (uso veterinário)', 'Suplemento vitamínico', 'Otológico (gotas)', 'Vermífugo para gatos'][$this->r(4)]] : null;
+        $extra = $tipo === 'consulta' && $this->r(100) < 45 ? $this->itens[['Anti-inflamatório (uso veterinário)', 'Suplemento vitamínico', 'Otológico (gotas)', 'Vermífugo para gatos',
+            'Vacina V10', 'Vacina antirrábica', 'Vacina gripe canina', 'Vacina tríplice felina'][$this->r(8)]] : null;
 
         $this->em($inicio->copy()->addMinutes(30), function () use ($ag, $tipo, $texto, $extra, $vet) {
             app(AgendaService::class)->alterarStatus($ag->id, 'realizado', self::T);
@@ -303,9 +304,8 @@ class MovimentoDemoSeeder extends Seeder
     {
         $n = $this->r(100);
         $nomes = match (true) {
-            $n < 55 => ['Consulta clínica', 'Consulta clínica', 'Consulta clínica', 'Consulta dermatológica'],
-            $n < 75 => ['Retorno', 'Retorno pós-cirúrgico'],
-            $n < 88 => ['Vacina V10', 'Vacina antirrábica', 'Vacina gripe canina', 'Vacina tríplice felina'],
+            $n < 68 => ['Consulta clínica', 'Consulta clínica', 'Consulta clínica', 'Consulta dermatológica'],
+            $n < 88 => ['Retorno', 'Retorno pós-cirúrgico'],
             default => ['Hemograma completo', 'Ultrassonografia abdominal', 'Raio-X'],
         };
 

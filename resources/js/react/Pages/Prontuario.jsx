@@ -34,13 +34,18 @@ function Conferencia({ rotulo, textoSegurar, ocupado, aoConfirmar, aoCancelar, c
     </div>;
 }
 
-export default function Prontuario({ prontuario, pet, agendamento, tipos, permissoes }) {
+export default function Prontuario({ prontuario, pet, agendamento, tipos, permissoes, catalogo = [], encaixes = [] }) {
     const novo = prontuario === null;
     const editavel = permissoes.editar;
     const [form, setForm] = useState(() => ({
         tipo: prontuario?.tipo ?? 'consulta', anamnese: prontuario?.anamnese ?? '', exame_fisico: prontuario?.exame_fisico ?? '',
         diagnostico: prontuario?.diagnostico ?? '', conduta: prontuario?.conduta ?? '', entrada_em: prontuario?.entrada_em ?? '', alta_em: prontuario?.alta_em ?? '',
+        cobrar_servico: prontuario?.cobrar_servico ?? true,
+        itens: (prontuario?.itens ?? []).map(({ catalogo_item_id, quantidade, cobrar }) => ({ catalogo_item_id, quantidade, cobrar })),
     }));
+    const nomes = Object.fromEntries([...catalogo.map((i) => [i.id, i.nome]), ...(prontuario?.itens ?? []).map((i) => [i.catalogo_item_id, i.nome])]);
+    const [novoItem, setNovoItem] = useState('');
+    const [encaixe, setEncaixe] = useState('');
     // Versão salva: assinar só é permitido sem alterações pendentes (o servidor assina o que está gravado, não o que está na tela).
     const [base, setBase] = useState(form);
     const sujo = !novo && JSON.stringify(form) !== JSON.stringify(base);
@@ -51,6 +56,12 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
     const [textoAdendo, setTextoAdendo] = useState('');
 
     const muda = (campo) => (e) => setForm({ ...form, [campo]: e.target.value });
+    const mudaItem = (indice, campos) => setForm({ ...form, itens: form.itens.map((item, i) => (i === indice ? { ...item, ...campos } : item)) });
+    const adicionarItem = () => {
+        if (!novoItem) return;
+        setForm({ ...form, itens: [...form.itens, { catalogo_item_id: Number(novoItem), quantidade: 1, cobrar: true }] });
+        setNovoItem('');
+    };
     const mostrar = (tipo, texto) => setAviso({ tipo, texto });
 
     async function acao(fn, aoSucesso) {
@@ -65,6 +76,8 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
     );
     const assinar = (dados) => acao(() => enviar(`/prontuarios/${prontuario.id}/assinar`, dados),
         (r) => { setAssinando(false); mostrar('sucesso', r.mensagem); router.reload(); });
+    const vincular = () => acao(() => enviar(`/prontuarios/${prontuario.id}/vincular`, { agendamento_id: Number(encaixe) }),
+        (r) => { mostrar('sucesso', r.mensagem); router.reload(); });
     const adendar = (dados) => acao(() => enviar(`/prontuarios/${prontuario.id}/adendos`, { ...dados, texto: textoAdendo }),
         (r) => { setAdendando(false); setTextoAdendo(''); mostrar('sucesso', r.mensagem); router.reload(); });
 
@@ -107,6 +120,26 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
                 <label htmlFor={`p-${k}`}>{rotulo}</label>
                 <textarea id={`p-${k}`} rows={4} maxLength={10000} value={form[k]} onChange={muda(k)} disabled={!editavel || assinando} placeholder={editavel ? dica : ''} />
             </div>)}
+            <fieldset className="bloco" disabled={!editavel || assinando}>
+                <legend>Itens usados e cobrança</legend>
+                <p className="campo-info">Marque o que deve ser cobrado. Os valores aparecem só na cobrança.</p>
+                <label><input type="checkbox" checked={form.cobrar_servico} onChange={(e) => setForm({ ...form, cobrar_servico: e.target.checked })} /> Cobrar o atendimento{agendamento?.servico ? ` (${agendamento.servico})` : ''}</label>
+                {form.itens.length === 0 && <p className="vazio">Nenhum item registrado.</p>}
+                {form.itens.map((item, i) => <div className="prontuario-form__linha" key={i}>
+                    <span>{nomes[item.catalogo_item_id] ?? `Item #${item.catalogo_item_id}`}</span>
+                    <label>Quantidade <input type="number" min="1" max="1000" step="1" required value={item.quantidade} onChange={(e) => mudaItem(i, { quantidade: e.target.value === '' ? '' : Number(e.target.value) })} /></label>
+                    <label><input type="checkbox" checked={item.cobrar} onChange={(e) => mudaItem(i, { cobrar: e.target.checked })} /> Cobrar</label>
+                    {editavel && <Botao variante="fantasma" onClick={() => setForm({ ...form, itens: form.itens.filter((_, j) => j !== i) })}>Remover</Botao>}
+                </div>)}
+                {editavel && <div className="prontuario-form__linha">
+                    <div className="campo"><label htmlFor="p-item">Adicionar item</label>
+                        <select id="p-item" value={novoItem} onChange={(e) => setNovoItem(e.target.value)}>
+                            <option value="">Escolha…</option>
+                            {catalogo.map((i) => <option key={i.id} value={i.id}>{i.nome}</option>)}
+                        </select></div>
+                    <Botao variante="secundario" disabled={!novoItem} onClick={adicionarItem}>Adicionar</Botao>
+                </div>}
+            </fieldset>
             {editavel && <div className="painel__acoes">
                 <Botao type="submit" variante="primario" disabled={ocupado || assinando}>{novo ? 'Salvar rascunho' : 'Salvar alterações'}</Botao>
                 {!novo && !assinando && permissoes.assinar && <Botao variante="secundario" disabled={ocupado || sujo} onClick={() => setAssinando(true)}>Assinar prontuário…</Botao>}
@@ -117,6 +150,17 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
         {assinando && permissoes.assinar && <Conferencia rotulo="Assinar o prontuário" textoSegurar="Assinar o prontuário" ocupado={ocupado} aoConfirmar={assinar} aoCancelar={() => setAssinando(false)}>
             <Aviso tipo="atencao" titulo="Assinar é definitivo.">Depois de assinado, o prontuário não pode mais ser alterado: só dá para registrar um adendo. Salve as alterações antes de assinar.</Aviso>
         </Conferencia>}
+
+        {!novo && encaixes.length > 0 && <section className="bloco" aria-labelledby="titulo-vinculo">
+            <h2 id="titulo-vinculo">Vincular ao encaixe de emergência</h2>
+            <p className="campo-info">Sem o vínculo, este atendimento não pode ser cobrado. É feito uma única vez.</p>
+            <div className="campo"><label htmlFor="p-encaixe">Encaixe</label>
+                <select id="p-encaixe" value={encaixe} onChange={(e) => setEncaixe(e.target.value)}>
+                    <option value="">Escolha…</option>
+                    {encaixes.map((a) => <option key={a.id} value={a.id}>{a.horario}{a.servico ? ` · ${a.servico}` : ''}</option>)}
+                </select></div>
+            <p><Botao variante="secundario" disabled={ocupado || !encaixe || sujo} onClick={vincular}>Vincular</Botao></p>
+        </section>}
 
         {!novo && prontuario.assinado && <section className="bloco" aria-labelledby="titulo-assinatura">
             <h2 id="titulo-assinatura">Assinatura</h2>
