@@ -38,7 +38,7 @@ export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anter
         <header className="page-header">
             <p className="eyebrow">{soUmSetor ? 'Banho e tosa' : 'Clínica e banho e tosa'}</p>
             <h1>Agenda</h1>
-            <p className="intro">{soUmSetor ? 'Horários do banho e tosa.' : 'Horários da clínica e do banho e tosa.'} Agendar e mudar o status abrem o card de revisão; nada é gravado sem confirmar.</p>
+            <p className="intro">{soUmSetor ? 'Horários do banho e tosa.' : 'Horários da clínica e do banho e tosa.'} Agendar e mudar o status abrem o card; nada é gravado sem Salvar.</p>
         </header>
 
         <nav className="barra-periodo" aria-label="Período da agenda">

@@ -151,7 +151,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
         <header className="page-header">
             <p className="eyebrow">Organização</p>
             <h1>Clientes</h1>
-            <p className="intro">Tutores e seus pets em um só lugar. Busque pelo nome do cliente, do pet ou pelo microchip; toda gravação passa pelo card de revisão.</p>
+            <p className="intro">Tutores e seus pets em um só lugar. Busque pelo nome do cliente, do pet ou pelo microchip; toda gravação passa pelo card, com o botão Salvar.</p>
         </header>
         <div className="clientes">
             <section className="clientes-lista" aria-label="Lista de clientes">

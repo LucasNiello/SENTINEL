@@ -41,6 +41,14 @@
   Antes de gravar, o Confirmar confere se o estado de que a proposta depende
   (preço, estoque, versão da cobrança, o que resta estornar) ainda é o mesmo; se
   mudou, recusa (`AI_STATE_CHANGED`) e a proposta segue aberta.
+- **Um botão, Salvar (decisão do Lucas, 06/12):** nenhum card tem botão Revisar
+  nem Editar. Toda escrita confirma em UM passo (`AiAgentService::confirmaEmUmPasso`
+  vale para toda tool): o Salvar manda `{proposta, valores}` a `/agente/confirmar`,
+  que valida, confere PIN/senha/CRMV e grava na mesma requisição; com erro, o
+  card volta apontando o campo. Os três parágrafos seguintes que citam
+  `/agente/revisar` e o token descrevem o contrato antigo, mantido só até a
+  limpeza (testes primeiro). `POST /agente/revisar?previa=1` (recalcula, não grava)
+  continua.
 - `POST /agente/revisar` valida sem gravar e emite o token de confirmação; com
   erro, o formulário volta apontando o campo. A resposta traz `segurar`
   (`AiAgentService::exigeSegurar`, calculado com os valores revisados).
