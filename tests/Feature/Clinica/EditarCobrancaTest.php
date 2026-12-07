@@ -161,7 +161,7 @@ class EditarCobrancaTest extends TestCase
         $this->postJson('/agente/confirmar', $body)->assertOk();
         $this->assertSame(30000, $c->fresh()->total_centavos);
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $plano = $service->planoDoEstorno($c->id, 'tudo', [], self::T);
         $this->assertSame(30000, $plano['valor_centavos']);
         $this->assertCount(1, $service->linhasParaEstornar($c->id, self::T));

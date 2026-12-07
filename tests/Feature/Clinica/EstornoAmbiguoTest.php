@@ -38,7 +38,7 @@ class EstornoAmbiguoTest extends TestCase
         }
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     public function test_mais_de_uma_cobranca_paga_do_mesmo_nome_lista_e_nao_abre_proposta(): void
@@ -93,7 +93,7 @@ class EstornoAmbiguoTest extends TestCase
         $alheia = $deFora->abrir($this->agendamentoDireto($this->pet(null, self::OUTRO_TENANT), $this->usuarioClinica('veterinario', self::OUTRO_TENANT),
             $this->item([], self::OUTRO_TENANT))->id, self::OUTRO_TENANT);
         $deFora->fechar($alheia->id, self::OUTRO_TENANT);
-        $deFora->registrarPagamento($alheia->id, 'pix', self::OUTRO_TENANT); // "Thor" também no outro tenant
+        $this->receberCobrancaAtual($deFora, $alheia->id, 'pix', self::OUTRO_TENANT); // "Thor" também no outro tenant
 
         $resposta = $this->comando('estornar_cobranca', ['busca' => 'Thor', 'motivo' => 'Erro.', 'modo' => 'tudo'])->assertOk()->assertJsonPath('tipo', 'resultado_leitura');
 

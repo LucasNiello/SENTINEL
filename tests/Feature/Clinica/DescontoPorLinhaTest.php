@@ -126,7 +126,7 @@ class DescontoPorLinhaTest extends TestCase
 
         $svc = app(CobrancaService::class);
         $svc->fechar($c->id, self::T);
-        $pago = $svc->registrarPagamento($c->id, 'pix', self::T);
+        $pago = $this->receberCobrancaAtual($svc, $c->id, 'pix', self::T);
         $plano = $svc->planoDoEstorno($c->id, 'tudo', [], self::T);
         $this->assertSame($pago->total_centavos, $plano['valor_centavos'], 'o rateio fecha no total pago, ao centavo');
 
@@ -143,7 +143,7 @@ class DescontoPorLinhaTest extends TestCase
         $this->produto->update(['preco_centavos' => 5000]); // catálogo cai: a linha com desconto não é mexida
         $svc = app(CobrancaService::class);
         $svc->fechar($c->id, self::T);
-        $pago = $svc->registrarPagamento($c->id, 'pix', self::T);
+        $pago = $this->receberCobrancaAtual($svc, $c->id, 'pix', self::T);
         $this->assertSame(15000 + 9000, $pago->total_centavos);
         $this->assertSame(10000, $this->linha($c)->fresh()->preco_unitario_centavos);
     }

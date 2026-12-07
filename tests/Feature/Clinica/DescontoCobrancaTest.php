@@ -117,14 +117,14 @@ class DescontoCobrancaTest extends TestCase
         $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '10'))->assertOk();
         $this->assertSame(369, $c->fresh()->total_centavos);
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $linha = $c->itens()->where('catalogo_item_id', $produto->id)->sole();
         $this->mostrarTravas();
         foreach ([92, 93, 93] as $valor) {
             $escolha = [['item_id' => $linha->id, 'quantidade' => 1]];
             $this->assertSame($valor, $service->planoDoEstorno($c->id, 'itens', $escolha, self::T)['valor_centavos']);
-            $locks = $this->leiturasTravadas(fn () => $service->estornar($c->id, 'Devolução', $dono->id, $dono->id, self::T, true, 'itens', $escolha));
+            $locks = $this->leiturasTravadas(fn () => $this->estornarCobrancaAtual($service, $c->id, 'Devolução', $dono->id, $dono->id, self::T, true, 'itens', $escolha));
             $this->assertTravouLeitura($locks, 'cobrancas');
             $this->assertTravouLeitura($locks, 'cobranca_itens');
             $this->assertTravouLeitura($locks, 'estorno_itens');
@@ -132,12 +132,12 @@ class DescontoCobrancaTest extends TestCase
         }
         $this->assertSame(10, $produto->fresh()->estoque);
         $this->assertSame(91, $service->planoDoEstorno($c->id, 'tudo', [], self::T)['valor_centavos']);
-        $service->estornar($c->id, 'Restante', $dono->id, $dono->id, self::T, true);
+        $this->estornarCobrancaAtual($service, $c->id, 'Restante', $dono->id, $dono->id, self::T, true);
         $this->assertSame(369, (int) Estorno::sum('valor_centavos'));
         $this->assertSame(369, (int) EstornoItem::sum('valor_centavos'));
         $this->assertSame('cancelada', $c->fresh()->status);
         $this->expectException(RegraDeNegocioException::class);
-        $service->estornar($c->id, 'Repetido', $dono->id, $dono->id, self::T, true);
+        $this->estornarCobrancaAtual($service, $c->id, 'Repetido', $dono->id, $dono->id, self::T, true);
     }
 
     public function test_centavos_pequenos_e_rateio_independente_da_ordem_e_sem_overflow(): void
@@ -168,7 +168,7 @@ class DescontoCobrancaTest extends TestCase
         $this->postJson('/agente/confirmar', $this->card($c))->assertOk();
         $service = app(CobrancaService::class);
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $r = app(ResultadosClinica::class)->resumo(self::T, CarbonImmutable::now()->startOfDay(), CarbonImmutable::now()->endOfDay());
         $this->assertSame(14000, $r['faturamento']);
         $this->assertSame(14000, $r['liquido']);
@@ -218,12 +218,12 @@ class DescontoCobrancaTest extends TestCase
         $service = app(CobrancaService::class);
         $this->postJson('/agente/confirmar', $this->card($c))->assertOk();
         $service->fechar($c->id, self::T);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $e = Estorno::create(['cobranca_id' => $c->id, 'solicitado_por' => $dono->id, 'autorizado_por' => $dono->id, 'motivo' => 'Histórico inconsistente de teste', 'valor_centavos' => 1, 'tenant_id' => self::T]);
         EstornoItem::create(['estorno_id' => $e->id, 'item_id' => $c->itens()->sole()->id, 'quantidade' => 0, 'valor_centavos' => 1, 'devolveu_estoque' => false]);
         try {
-            $service->estornar($c->id, 'Recusar', $dono->id, $dono->id, self::T, true);
+            $this->estornarCobrancaAtual($service, $c->id, 'Recusar', $dono->id, $dono->id, self::T, true);
             $this->fail('Deveria recusar');
         } catch (RegraDeNegocioException $e) {
             $this->assertStringContainsString('Histórico', $e->getMessage());
@@ -247,12 +247,12 @@ class DescontoCobrancaTest extends TestCase
         $c = $service->cobrarAtendimento($agenda->id, self::T);
         $this->postJson('/agente/confirmar', $this->card($c, 'percentual', '10'))->assertOk();
         $this->assertSame(51300, $c->fresh()->total_centavos);
-        $service->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual($service, $c->id, 'pix', self::T);
         $dono = $this->comPin($this->usuarioClinica('dono'));
         $linha = $c->itens()->whereNotNull('prontuario_item_id')->sole();
         $escolha = [['item_id' => $linha->id, 'quantidade' => 1]];
         $this->assertSame(18900, $service->planoDoEstorno($c->id, 'itens', $escolha, self::T)['valor_centavos']);
-        $service->estornar($c->id, 'Parcial clínico', $dono->id, $dono->id, self::T, true, 'itens', $escolha);
+        $this->estornarCobrancaAtual($service, $c->id, 'Parcial clínico', $dono->id, $dono->id, self::T, true, 'itens', $escolha);
         $this->assertSame(8, $produto->fresh()->estoque);
         $this->assertSame($antes, [$prontuario->fresh()->toArray(), $prontuario->itens()->get()->toArray()]);
         $this->assertSame($prontuario->itens()->sole()->id, $linha->fresh()->prontuario_item_id);

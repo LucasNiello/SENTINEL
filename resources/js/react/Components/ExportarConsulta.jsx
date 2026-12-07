@@ -4,7 +4,7 @@ import Toast from './ui/Toast';
 
 // Todo retorno da exportação sai num toast só, ancorado no botão (sobe de trás dele). Sem texto escondido embaixo
 // e sem repetir a mensagem no chat. "Preparando…" fica até terminar; o erro não fecha sozinho.
-export default function ExportarConsulta({ consulta, ocupado }) {
+export default function ExportarConsulta({ consulta, ocupado, icone }) {
     const [exportando, setExportando] = useState(false);
     const [toast, setToast] = useState(null);
     const requisicao = useRef(null);
@@ -65,7 +65,7 @@ export default function ExportarConsulta({ consulta, ocupado }) {
     }
 
     return <div className="exportar" style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }} aria-busy={exportando}>
-        <Botao variante="secundario" className="btn-exportar" disabled={ocupado || exportando} onClick={exportar}>{exportando ? 'Exportando…' : 'Exportar CSV'}</Botao>
+        <Botao variante="secundario" className="btn-exportar" disabled={ocupado || exportando} onClick={exportar}>{icone}{exportando ? 'Exportando…' : 'Exportar CSV'}</Botao>
         {toast && <Toast ancorado tipo={toast.tipo} fixo={!!toast.fixo} aoFechar={() => setToast(null)}>{toast.texto}</Toast>}
     </div>;
 }

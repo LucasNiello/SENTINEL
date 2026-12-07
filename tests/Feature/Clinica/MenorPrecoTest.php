@@ -77,7 +77,7 @@ class MenorPrecoTest extends TestCase
     {
         $c = $this->fechada();
         $this->servico->update(['preco_centavos' => 30000]);
-        $pago = app(CobrancaService::class)->registrarPagamento($c->id, 'pix', self::T);
+        $pago = $this->receberCobrancaAtual(app(CobrancaService::class), $c->id, 'pix', self::T);
         $this->assertSame(15000, $pago->total_centavos);
         $this->assertSame([], $pago->getAttribute('menor_preco'));
     }
@@ -88,7 +88,7 @@ class MenorPrecoTest extends TestCase
         $c->forceFill(['desconto_centavos' => 1000, 'desconto_motivo' => 'x', 'total_centavos' => 14000])->save();
         $this->servico->update(['preco_centavos' => 12000]);
 
-        $pago = app(CobrancaService::class)->registrarPagamento($c->id, 'dinheiro', self::T);
+        $pago = $this->receberCobrancaAtual(app(CobrancaService::class), $c->id, 'dinheiro', self::T);
         $this->assertSame(11200, $pago->total_centavos, 'desconto de 1000 sobre 15000 vira 800 sobre 12000 (mesma proporção)');
     }
 
@@ -102,7 +102,7 @@ class MenorPrecoTest extends TestCase
         $this->assertSame(10800, $projecao['total_centavos'], 'o card mostra o desconto proporcional (10% de 120,00)');
         $this->assertSame(1200, $projecao['desconto_centavos']);
 
-        $pago = app(CobrancaService::class)->registrarPagamento($c->id, 'pix', self::T);
+        $pago = $this->receberCobrancaAtual(app(CobrancaService::class), $c->id, 'pix', self::T);
         $this->assertSame(10800, $pago->total_centavos);
         $this->assertSame(1200, (int) $pago->desconto_centavos);
         $log = null; // a auditoria do desconto anterior é anotada em valores_anteriores (ver registrarPagamento)

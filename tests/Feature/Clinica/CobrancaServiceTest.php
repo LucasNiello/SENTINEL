@@ -144,14 +144,14 @@ class CobrancaServiceTest extends TestCase
         [$agendamento] = $this->atendimento();
         $cobranca = $this->cobrancas->abrir($agendamento->id, self::T);
 
-        $this->recusa(fn () => $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T), 'Só uma cobrança fechada pode ser paga');
+        $this->recusa(fn () => $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T), 'Só uma cobrança fechada pode ser paga');
 
         $this->cobrancas->fechar($cobranca->id, self::T);
         $this->assertNotNull($cobranca->fresh()->fechada_em);
         $this->recusa(fn () => $this->cobrancas->adicionarItem($cobranca->id, $this->item()->id, 1, self::T), 'só a aberta recebe ou perde itens');
-        $this->recusa(fn () => $this->cobrancas->registrarPagamento($cobranca->id, 'cheque', self::T), 'dinheiro, pix ou cartao');
+        $this->recusa(fn () => $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'cheque', self::T), 'dinheiro, pix ou cartao');
 
-        $paga = $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        $paga = $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T);
         $this->assertSame(['paga', 'pix', '2026-11-10 10:00:00'], [$paga->status, $paga->forma_pagamento, $paga->pago_em->format('Y-m-d H:i:s')]);
         $this->recusa(fn () => $this->cobrancas->cancelar($cobranca->id, self::T), 'Uma cobrança paga não pode ser cancelada.');
 

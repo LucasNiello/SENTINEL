@@ -40,7 +40,7 @@ class ReciboTest extends TestCase
         }
         $svc->fechar($c->id, self::T);
 
-        return $svc->registrarPagamento($c->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($svc, $c->id, 'pix', self::T);
     }
 
     private function empresas(): void
@@ -143,7 +143,7 @@ class ReciboTest extends TestCase
         $this->empresas();
         $c = $this->paga();
         $dono = $this->comPin($this->usuarioClinica('dono'));
-        app(CobrancaService::class)->estornar($c->id, 'Cobrado em duplicidade', auth()->id(), $dono->id, self::T, true, 'tudo');
+        $this->estornarCobrancaAtual(app(CobrancaService::class), $c->id, 'Cobrado em duplicidade', auth()->id(), $dono->id, self::T, true, 'tudo');
 
         $r = $this->get("/cobrancas/{$c->id}/recibo")->assertOk();
         $r->assertSee('Valor estornado')->assertSee('Líquido final')->assertSee('R$ 0,00', false);

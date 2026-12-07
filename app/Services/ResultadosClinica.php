@@ -8,6 +8,7 @@ use App\Models\Lancamento;
 use App\Models\Venda;
 use App\Models\VendaItem;
 use App\Support\RateioCobranca;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 
 /**
@@ -111,8 +112,9 @@ class ResultadosClinica
             ->whereHas('categoriaLancamento', fn ($q) => $q->where('tipo', 'despesa')->where('tenant_id', $tenantId))
             ->pluck('valor');
 
-        // Soma em centavos inteiros (o valor é decimal(…,2) no banco): sem ponto flutuante acumulado.
-        return (int) $valores->sum(fn ($valor) => (int) round(((float) $valor) * 100));
+        // O cast decimal:2 entrega texto com a escala do banco, inclusive o sinal.
+        // Soma exata; toInt() recusa overflow em vez de truncar ou passar por float.
+        return BigDecimal::sum('0', ...$valores->all())->withPointMovedRight(2)->toInt();
     }
 
     /** @return array<int, array{descricao: string, quantidade: int, total: int}> os 5 itens que mais faturaram no período. */

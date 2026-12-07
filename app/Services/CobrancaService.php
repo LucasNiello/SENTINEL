@@ -91,11 +91,13 @@ class CobrancaService
     }
 
     /** Estado financeiro; inclui linhas excluídas para manter o histórico de consumo e detectar cards antigos. */
-    public function estadoFinanceiro(Cobranca $cobranca): array
+    public function estadoFinanceiro(Cobranca $cobranca, bool $travar = false): array
     {
+        $itens = $cobranca->itens()->orderBy('id');
+
         return ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
             ...$this->descontoDoEstado($cobranca),
-            'itens' => $cobranca->itens()->orderBy('id')->get()->map(fn ($l) => $l->only([
+            'itens' => ($travar ? $itens->lockForUpdate() : $itens)->get()->map(fn ($l) => $l->only([
                 'id', 'catalogo_item_id', 'prontuario_item_id', 'quantidade', 'preco_unitario_centavos',
                 'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente', 'ajuste', 'aceita_desconto_geral', 'desconto_centavos', 'desconto_tipo', 'desconto_percentual_bp',
                 'preco_original_centavos', 'preco_motivo', 'preco_autorizado_por', 'desconto_motivo', 'desconto_autorizado_por',
@@ -504,15 +506,39 @@ class CobrancaService
      */
     public function versaoFinanceira(int $id, int $tenantId): string
     {
-        $cobranca = Cobranca::where('tenant_id', $tenantId)->find($id);
-
-        return $cobranca === null ? '' : $this->hashDoEstado($cobranca);
+        return $this->lerVersao($id, $tenantId, falhar: false);
     }
 
-    /** A versão é a do estado PROJETADO (já com o menor preço): o que o card mostra é exatamente o que será pago. */
-    private function hashDoEstado(Cobranca $cobranca, ?array $mudancas = null): string
+    /**
+     * 07/12 (merge com o malaman-react): o mesmo cálculo da versaoFinanceira, no contrato do recebimento versionado: a leitura é
+     * feita sob trava, numa transação, e uma cobrança que não existe no tenant lança ModelNotFoundException (não devolve '').
+     * Não usa updated_at: duas edições podem ocorrer no mesmo segundo.
+     */
+    public function versaoParaRecebimento(int $id, int $tenantId): string
     {
-        return hash('sha256', json_encode($this->estadoProjetado($cobranca, $mudancas)));
+        return $this->lerVersao($id, $tenantId, falhar: true);
+    }
+
+    private function lerVersao(int $id, int $tenantId, bool $falhar): string
+    {
+        return DB::transaction(function () use ($id, $tenantId, $falhar) {
+            $consulta = Cobranca::where('tenant_id', $tenantId)->lockForUpdate();
+            $cobranca = $falhar ? $consulta->findOrFail($id) : $consulta->find($id);
+            if ($cobranca === null) {
+                return '';
+            }
+
+            return $this->hashDoEstado($cobranca, $this->rebaixamentos($cobranca, travar: true), travar: true);
+        });
+    }
+
+    /**
+     * A versão é a do estado PROJETADO (já com o menor preço): o que o card mostra é exatamente o que será pago.
+     * $travar: as linhas da cobrança são lidas sob trava (também no REPEATABLE READ do MySQL).
+     */
+    private function hashDoEstado(Cobranca $cobranca, ?array $mudancas = null, bool $travar = false): string
+    {
+        return hash('sha256', json_encode($this->estadoProjetado($cobranca, $mudancas, $travar)));
     }
 
     /**
@@ -575,9 +601,9 @@ class CobrancaService
     }
 
     /** O estado financeiro como ficará depois do menor preço (em memória; nada é gravado). */
-    private function estadoProjetado(Cobranca $cobranca, ?array $mudancas = null): array
+    private function estadoProjetado(Cobranca $cobranca, ?array $mudancas = null, bool $travar = false): array
     {
-        $estado = $this->estadoFinanceiro($cobranca);
+        $estado = $this->estadoFinanceiro($cobranca, $travar);
         $mudancas ??= $this->rebaixamentos($cobranca);
         if ($mudancas === []) {
             return $estado;
@@ -645,8 +671,8 @@ class CobrancaService
     }
 
     /**
-     * @param  ?string  $versao  a versão que o card mostrou (ver versaoFinanceira); null = chamada direta do service, sem
-     *                           conferência. Pelo agente ela vem sempre, e '' (ausente) nunca bate: falha fechada.
+     * @param  ?string  $versao  a versão que o card mostrou (ver versaoParaRecebimento). 07/12 (merge com o malaman-react): sem versão
+     *                           (null ou '') o recebimento é recusado, também numa chamada direta do service: falha fechada.
      */
     public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, ?string $versao = null, ?array $setores = null): Cobranca
     {
@@ -662,8 +688,8 @@ class CobrancaService
             }
             // O catálogo é lido UMA vez, com as linhas travadas: o que se confere é exatamente o que se grava (card = pago).
             $mudancas = $this->rebaixamentos($cobranca, travar: true);
-            if ($versao !== null && ! hash_equals($this->hashDoEstado($cobranca, $mudancas), $versao)) {
-                throw new RegraDeNegocioException('A cobrança mudou depois que o card foi aberto. Nada foi pago. Abra de novo para ver o valor atual.');
+            if (! hash_equals($this->hashDoEstado($cobranca, $mudancas, travar: true), (string) $versao)) {
+                throw new RegraDeNegocioException('A cobrança foi alterada. Abra uma nova proposta de recebimento e revise os valores antes de confirmar.');
             }
 
             // Cobrar só depois de atualizar o preço: rebaixa, recalcula e só então paga (a versão conferida já era a projetada).
@@ -712,10 +738,11 @@ class CobrancaService
      * (false), o estorno é recusado. Linha do prontuário estorna só o valor: o estoque nunca volta (resposta D).
      *
      * @param  array<int, array{item_id: mixed, quantidade: mixed}>  $itens
+     * @param  ?array  $planoRevisado  fotografia calculada e apresentada pelo servidor; ausência recusa o estorno
      */
-    public function estornar(int $cobrancaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = []): Cobranca
+    public function estornar(int $cobrancaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = [], ?array $planoRevisado = null): Cobranca
     {
-        return DB::transaction(function () use ($cobrancaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens) {
+        return DB::transaction(function () use ($cobrancaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens, $planoRevisado) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($cobrancaId);
 
             // Falha fechada (padrão do restaurarDaLixeira): sem a conferência do autorizador no card, nada muda.
@@ -729,6 +756,7 @@ class CobrancaService
 
             [$motivo, $solicitante, $autorizador] = $this->conferirQuemEstorna($cobranca->setor, $motivo, $solicitanteId, $autorizadorId, $tenantId, 'cobrança');
             $plano = $this->planoDaCobranca($cobranca, $modo, $itens, travar: true);
+            \App\Support\PlanoEstorno::conferir($plano, $planoRevisado);
 
             $estorno = $this->gravarEstorno('cobranca_id', $cobranca->id, $plano, $motivo, $solicitante->id, $autorizador->id, $tenantId);
             if ($plano['esgota']) {
@@ -753,12 +781,14 @@ class CobrancaService
      */
     public function planoDoEstorno(int $cobrancaId, string $modo, array $itens, int $tenantId): array
     {
-        $cobranca = Cobranca::where('tenant_id', $tenantId)->findOrFail($cobrancaId);
-        if ($cobranca->status !== 'paga') {
-            throw new RegraDeNegocioException('Só uma cobrança paga é estornada (esta está '.$cobranca->status.').');
-        }
+        return DB::transaction(function () use ($cobrancaId, $modo, $itens, $tenantId) {
+            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($cobrancaId);
+            if ($cobranca->status !== 'paga') {
+                throw new RegraDeNegocioException('Só uma cobrança paga é estornada (esta está '.$cobranca->status.').');
+            }
 
-        return $this->planoDaCobranca($cobranca, $modo, $itens, travar: false);
+            return $this->planoDaCobranca($cobranca, $modo, $itens, travar: true);
+        });
     }
 
     /** As linhas da cobrança paga com o que já foi estornado e o que resta (para o editor do card). */

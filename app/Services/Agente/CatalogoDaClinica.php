@@ -904,10 +904,18 @@ trait CatalogoDaClinica
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Receber',
                 campos: ['forma_pagamento'],
-                resumir: fn (array $v, int $tenantId) => $this->resumoDaCobranca((int) ($v['id'] ?? 0), $tenantId),
-                // 29/11 (A): o card leva a versão financeira de quando abriu; o pagamento a confere sob a trava.
-                preparar: fn (array $argumentos, array $propostos, int $tenantId) => [...$argumentos, 'versao' => $cobrancas->versaoFinanceira((int) ($argumentos['id'] ?? 0), $tenantId)],
-                comVersao: true,
+                preparar: function (array $a, array $propostos, int $tenantId) use ($cobrancas): array {
+                    // 07/12: versão (estado projetado com o menor preço, sob trava) e resumo da MESMA leitura: o card mostra o que a versão protege.
+                    // Revisar/confirmar não renovam esta versão.
+                    return \Illuminate\Support\Facades\DB::transaction(function () use ($a, $tenantId, $cobrancas) {
+                        $versao = $cobrancas->versaoParaRecebimento((int) $a['id'], $tenantId);
+
+                        return [...$a, 'versao' => $versao,
+                            'resumo_recebimento' => $this->resumoDaCobranca((int) $a['id'], $tenantId)];
+                    });
+                },
+                resumir: fn (array $v, int $tenantId) => $v['resumo_recebimento'] ?? [],
+                comVersao: true, // a execução recebe a 'versao' guardada na proposta (falha fechada se faltar)
             ),
             $this->definirAcao(
                 nome: 'cancelar_cobranca',
@@ -950,7 +958,7 @@ trait CatalogoDaClinica
                 formRequest: EstornarCobrancaRequest::class,
                 // Quem pede é o usuário logado; quem autorizou é quem o card conferiu (autorizadoPor), nunca a IA.
                 executar: fn (array $d, int $tenantId, User $ator) => $cobrancas->estornar($d['id'], (string) $d['motivo'], $ator->id,
-                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? [])),
+                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? []), $d['plano_estorno'] ?? null),
                 mensagemErro: 'Não consegui estornar a cobrança. Nada foi gravado.',
                 titulo: 'Estornar a cobrança',
                 sucesso: 'Estorno registrado',
@@ -964,6 +972,7 @@ trait CatalogoDaClinica
                 rotuloAcao: 'Estornar',
                 colunasLista: ['id', 'data', 'pet', 'total'], // 24/11: duas cobranças do mesmo pet se distinguem pela data e pelo total
                 campos: ['modo', 'motivo', 'linhas'],
+                preparar: fn (array $a, array $propostos, int $tenantId) => $this->prepararPlanoEstorno('estornar_cobranca', $a),
                 resumir: fn (array $v, int $tenantId) => $this->resumoDoEstorno(
                     $this->resumoDaCobranca((int) ($v['id'] ?? 0), $tenantId, comLinhas: false),
                     fn () => $cobrancas->linhasParaEstornar((int) ($v['id'] ?? 0), $tenantId),
@@ -1693,10 +1702,27 @@ trait CatalogoDaClinica
         $plano = $servico->planoDoEstorno((int) ($revisados['id'] ?? 0), (string) ($revisados['modo'] ?? ''),
             $this->itensDoEstorno($revisados['linhas'] ?? []), $this->contexto->tenantId());
 
-        return [...$revisados, 'modo' => 'itens', 'linhas' => array_values(array_map(
+        return [...$revisados, ...($tool === 'estornar_cobranca' ? ['plano_estorno' => [...$plano, 'versao' => \App\Support\PlanoEstorno::versao($plano)]] : []),
+            'modo' => 'itens', 'linhas' => array_values(array_map(
             fn (array $l) => ['item_id' => $l['item_id'], 'quantidade' => $l['quantidade']],
             array_filter($plano['linhas'], fn (array $l) => $l['quantidade'] >= 1),
         ))];
+    }
+
+    /** Proposta/prévia podem estar incompletas: só guardar um plano que foi calculado pelo servidor. */
+    public function prepararPlanoEstorno(string $tool, array $valores): array
+    {
+        if ($tool !== 'estornar_cobranca') {
+            return $valores;
+        }
+        unset($valores['plano_estorno']);
+        try {
+            $congelados = $this->congelarEstorno($tool, $valores);
+
+            return [...$valores, 'plano_estorno' => $congelados['plano_estorno']];
+        } catch (\App\Exceptions\RegraDeNegocioException) {
+            return $valores;
+        }
     }
 
     /**
@@ -1850,14 +1876,14 @@ trait CatalogoDaClinica
     private function resumoDoEstorno(array $cabecalho, \Closure $linhas, \Closure $plano, array $valores): array
     {
         try {
-            $todas = $linhas();
+            $todas = $valores['plano_estorno']['linhas'] ?? $linhas();
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
             return ['resumo' => $cabecalho];
         }
 
         $avisos = [];
         try {
-            $previsto = $plano();
+            $previsto = $valores['plano_estorno'] ?? $plano();
         } catch (\App\Exceptions\RegraDeNegocioException $e) {
             $previsto = null;
             $avisos[] = $e->getMessage();

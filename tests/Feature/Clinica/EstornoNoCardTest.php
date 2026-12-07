@@ -44,7 +44,7 @@ class EstornoNoCardTest extends TestCase
         $cobranca = $cobrancas->abrir($this->agendamentoDireto($this->pet(), $profissional, $servico)->id, self::T);
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function supervisor(string $setor = 'clinica'): User

@@ -60,7 +60,7 @@ class EstornoCobrancaTest extends TestCase
 
         $this->cobrancas->fechar($cobranca->id, self::T);
 
-        return $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function supervisor(string $papel, ?string $setor, bool $comPin = true, int $tenant = self::T): User
@@ -74,7 +74,7 @@ class EstornoCobrancaTest extends TestCase
 
     private function estornar(Cobranca $cobranca, User $solicitante, User $autorizador, string $motivo = 'Cobrado em duplicidade.', bool $conferida = true): Cobranca
     {
-        return $this->cobrancas->estornar($cobranca->id, $motivo, $solicitante->id, $autorizador->id, self::T, $conferida);
+        return $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, $motivo, $solicitante->id, $autorizador->id, self::T, $conferida);
     }
 
     public function test_sem_a_conferencia_do_autorizador_nada_muda_nem_para_o_dono(): void
@@ -188,7 +188,7 @@ class EstornoCobrancaTest extends TestCase
         $this->recusa(fn () => $this->estornar($fechada, $recepcao, $this->dono), 'Só uma cobrança paga é estornada (esta está fechada)');
 
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
-        $this->cobrancas->estornar($cobranca->id, 'Motivo.', $recepcao->id, $this->dono->id, self::OUTRO_TENANT, true);
+        $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, 'Motivo.', $recepcao->id, $this->dono->id, self::OUTRO_TENANT, true);
     }
 
     /** Bloco B (15/11, decisão do Lucas): o dono também gera e revoga PIN; os outros papéis continuam recusados. */

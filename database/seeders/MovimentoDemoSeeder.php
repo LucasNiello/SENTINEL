@@ -297,7 +297,7 @@ class MovimentoDemoSeeder extends Seeder
         if (! $recente && $sorteio < 12) {
             return; // a receber
         }
-        $cobrancas->registrarPagamento($cobrancaId, ['pix', 'cartao', 'dinheiro'][$this->r(3)], self::T);
+        $cobrancas->registrarPagamento($cobrancaId, ['pix', 'cartao', 'dinheiro'][$this->r(3)], self::T, $cobrancas->versaoParaRecebimento($cobrancaId, self::T));
     }
 
     private function servicoDaClinica(): CatalogoItem

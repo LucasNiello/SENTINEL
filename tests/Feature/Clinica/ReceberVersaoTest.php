@@ -100,7 +100,7 @@ class ReceberVersaoTest extends TestCase
                 $servico->registrarPagamento($cobranca->id, 'pix', self::T, $errada);
                 $this->fail('Versão errada não pode pagar.');
             } catch (RegraDeNegocioException $e) {
-                $this->assertStringContainsString('mudou depois que o card foi aberto', $e->getMessage());
+                $this->assertStringContainsString('A cobrança foi alterada', $e->getMessage());
             }
             $this->assertSame('fechada', $cobranca->fresh()->status);
         }
@@ -108,13 +108,15 @@ class ReceberVersaoTest extends TestCase
         $this->assertSame('paga', $servico->registrarPagamento($cobranca->id, 'pix', self::T, $versao)->status);
     }
 
-    public function test_versao_de_cobranca_de_outro_tenant_e_vazia_e_sem_versao_a_chamada_direta_continua_valendo(): void
+    // 07/12 (merge com o malaman-react): sem versão, o recebimento é recusado também na chamada direta do service (falha fechada).
+    public function test_versao_de_cobranca_de_outro_tenant_e_vazia_e_sem_versao_a_chamada_direta_e_recusada(): void
     {
         $servico = app(CobrancaService::class);
         $outra = $this->fechada(self::OUTRO_TENANT);
         $this->assertSame('', $servico->versaoFinanceira($outra->id, self::T));
 
         $propria = $this->fechada();
-        $this->assertSame('paga', $servico->registrarPagamento($propria->id, 'dinheiro', self::T)->status);
+        $this->expectException(\App\Exceptions\RegraDeNegocioException::class);
+        $servico->registrarPagamento($propria->id, 'dinheiro', self::T);
     }
 }

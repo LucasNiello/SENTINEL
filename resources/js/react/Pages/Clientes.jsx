@@ -4,6 +4,9 @@ import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
+import Campo from '../Components/ui/Campo';
+import CamposFicha, { CAMPOS_PET, CAMPOS_TUTOR, alteracoes, comoTexto } from '../Components/FichaCadastro';
+import { gravarCadastro } from '../Components/cadastroApi';
 import { cancelarProposta, usarCancelarAoSair } from '../Components/usarCartao';
 
 const ESPECIES = { cao: 'Cão', gato: 'Gato', ave: 'Ave', roedor: 'Roedor', reptil: 'Réptil', outro: 'Outro' };
@@ -19,12 +22,17 @@ async function pedir(url, opcoes = {}) {
     return dados;
 }
 
-// Um pet, recolhido em uma linha; a setinha abre o cadastro dele (editar, observações, arquivar com segurar 2 s, reativar).
-function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, abrirCartao }) {
+// Um pet, recolhido em uma linha; ao abrir, os campos já ficam editáveis (afiliados à ficha do cliente: um SALVAR só, no fim dela).
+// Arquivar (com o motivo), Reativar e Excluir ficam na linha de baixo; Arquivar e Excluir pedem o segurar de 2 s numa confirmação.
+function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, edicao, erros, aoMudar, pedindo, aoPedir, motivo, aoMotivo, aoExecutar }) {
     const id = `pet-${pet.id}`;
+    const editavel = pode.atualizar_pet && !pet.arquivado;
     const detalhes = [['Raça', pet.raca], ['Sexo', pet.sexo === 'macho' ? 'Macho' : pet.sexo === 'femea' ? 'Fêmea' : null], ['Nascimento', dataBr(pet.data_nascimento)],
         ['Peso', peso(pet.peso_gramas)], ['Microchip', pet.microchip], ['Alertas', pet.alertas], ['Observações', pet.observacoes],
         ['Arquivado em', dataBr(pet.arquivado_em)]].filter(([, v]) => v);
+    const confirmando = pedindo?.chave === id ? pedindo.tipo : null;
+    const textoSegurar = { arquivar: 'Segure para arquivar', excluir: 'Segure para excluir' }[confirmando];
+    const executar = () => (confirmando === 'arquivar' ? aoExecutar('arquivar_pet', pet.id, { observacoes: motivo }) : aoExecutar('excluir_pet', pet.id));
     return <li id={id} className={`pet-item${pet.arquivado ? ' pet-item--arquivado' : ''}${foco ? ' pet-item--foco' : ''}`}>
         <button type="button" className="pet-linha" aria-expanded={aberto} aria-controls={`${id}-corpo`} onClick={alternar}>
             <span className="pet-seta" aria-hidden="true">▸</span>
@@ -33,12 +41,26 @@ function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, abrirCartao })
             {pet.arquivado && <span className="etiqueta-arquivado">Arquivado</span>}
         </button>
         {aberto && <div id={`${id}-corpo`} className="pet-corpo">
-            <dl className="pet-dados">{detalhes.map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>
-            <div className="pet-acoes">
-                {!pet.arquivado && pode.atualizar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_pet', { id: pet.id })}>Editar pet</Botao>}
-                {!pet.arquivado && pode.arquivar_pet && <Botao variante="fantasma" disabled={ocupado} onClick={() => abrirCartao('arquivar_pet', { id: pet.id })}>Arquivar pet</Botao>}
-                {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('reativar_pet', { id: pet.id })}>Reativar pet</Botao>}
-                {pode.excluir_pet && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirCartao('excluir_pet', { id: pet.id })}>Excluir pet</Botao>}
+            {editavel
+                ? <section className="ficha-bloco"><h3>Dados do pet</h3>
+                    <CamposFicha campos={CAMPOS_PET} original={pet} edicao={edicao} erros={erros} aoMudar={aoMudar} bloqueado={ocupado} /></section>
+                : <dl className="pet-dados">{detalhes.map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>}
+            {confirmando === 'arquivar' && <Campo id={`${id}-motivo`} rotulo="Motivo do arquivamento" obrigatorio>
+                <textarea id={`${id}-motivo`} rows={2} maxLength={500} value={motivo} onChange={(e) => aoMotivo(e.target.value)} />
+            </Campo>}
+            <div className="ficha-acoes-fim ficha-acoes-fim--pontas">
+                <a className="botao" href={`/pets/${pet.id}`}>Ficha do pet</a>
+                {confirmando
+                    ? <div className="ficha-acoes-fim ficha-acoes-fim--ou">
+                        <Botao variante="perigo" segurar disabled={ocupado || (confirmando === 'arquivar' && motivo.trim() === '')} onClick={executar}>{textoSegurar}</Botao>
+                        <span aria-hidden="true">ou</span>
+                        <Botao variante="secundario" disabled={ocupado} onClick={() => aoPedir(null)}>Cancelar</Botao>
+                    </div>
+                    : <div className="ficha-acoes-fim">
+                        {!pet.arquivado && pode.arquivar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => aoPedir({ chave: id, tipo: 'arquivar' })}>Arquivar</Botao>}
+                        {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => aoExecutar('reativar_pet', pet.id)}>Reativar</Botao>}
+                        {pode.excluir_pet && <Botao variante="perigo" disabled={ocupado} onClick={() => aoPedir({ chave: id, tipo: 'excluir' })}>Excluir</Botao>}
+                    </div>}
             </div>
         </div>}
     </li>;
@@ -58,6 +80,13 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
     const [ocupado, setOcupado] = useState(false);
     const [abrindo, setAbrindo] = useState(false);
     const trava = useRef(null);
+    // Fichas afiliadas (07/12): o que foi alterado no cliente e nos pets fica aqui, só os campos mudados; um SALVAR grava tudo.
+    const [edicoes, setEdicoes] = useState({}); // { tutor: {campo: valor}, 'pet-12': {...} }
+    const [errosFicha, setErrosFicha] = useState({}); // { tutor: {campo: frase}, 'pet-12': {...} }
+    const [salvando, setSalvando] = useState(false);
+    const [saida, setSaida] = useState(null); // { tipo: 'sucesso'|'erro', texto }
+    const [pedindo, setPedindo] = useState(null); // confirmação de arquivar/excluir: { chave, tipo }
+    const [motivo, setMotivo] = useState('');
     usarCancelarAoSair(cartao?.proposta, trava);
     const atual = useRef(clienteInicial);
     const montado = useRef(true);
@@ -83,7 +112,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
             const dados = await pedir(`/clientes/dados?cliente=${id}`);
             // Resposta velha (clicou noutro cliente depois) é descartada.
             if (montado.current && atual.current === id) { setCliente(dados.cliente); setErro(''); }
-        } catch (e) { if (montado.current) { setErro(e.message); setCliente(null); } }
+        } catch (e) { if (montado.current && atual.current === id) { setErro(e.message); setCliente(null); } }
     }, []);
     useEffect(() => { atual.current = clienteId; if (clienteId) carregarCliente(clienteId); else setCliente(null); }, [clienteId, carregarCliente]);
 
@@ -106,16 +135,19 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
     }, [cliente]);
 
     function abrirCliente(id, petId = null) {
+        if (Object.keys(edicoes).length && !window.confirm('Há alterações não salvas neste cliente. Abrir outro mesmo assim?')) return;
+        setEdicoes({}); setErrosFicha({}); setSaida(null); setPedindo(null); setMotivo('');
         rolar.current = petId;
         setFoco(petId);
         setAbertos(petId ? new Set([petId]) : new Set());
         setCartao(null);
         setAviso('');
+        setErro('');
         setClienteId(id);
         history.replaceState(null, '', `/clientes?cliente=${id}${petId ? `&pet=${petId}` : ''}`);
         if (id === clienteId) carregarCliente(id);
         else setCliente(null);
-        setTimeout(() => topoDetalhe.current?.scrollIntoView({ block: 'start' }), 0);
+        if (!petId) requestAnimationFrame(() => topoDetalhe.current?.focus());
     }
 
     async function abrirCartao(tool, { id, tutor_id } = {}) {
@@ -144,26 +176,93 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
         if (clienteId) carregarCliente(clienteId);
     };
 
+    const pendentes = Object.keys(edicoes).length;
+    const ocupadoFicha = ocupado || salvando;
+
+    function mudar(chave, original, campos, nome, valor) {
+        setErrosFicha((e) => (e[chave]?.[nome] ? { ...e, [chave]: { ...e[chave], [nome]: undefined } } : e));
+        setEdicoes((anterior) => {
+            const doItem = { ...(anterior[chave] ?? {}), [nome]: valor };
+            if (comoTexto(valor) === comoTexto(original[nome])) delete doItem[nome];
+            const novo = { ...anterior };
+            if (Object.keys(doItem).length) novo[chave] = doItem; else delete novo[chave];
+            return novo;
+        });
+    }
+
+    // Um SALVAR para tudo: tutor primeiro, depois cada pet alterado, cada um pelo caminho do agente (permissão, tenant, validação e
+    // auditoria do servidor). Se um passo falhar, o que já gravou fica gravado, a tela diz qual falhou e o resto continua pendente.
+    async function salvarTudo(evento) {
+        evento?.preventDefault();
+        if (salvando || ocupado || !pendentes || pedindo || !cliente) return;
+        setSalvando(true);
+        setErrosFicha({});
+        setSaida(null);
+        const alvos = [
+            ...(edicoes.tutor ? [{ chave: 'tutor', tool: 'atualizar_tutor', id: cliente.id, campos: CAMPOS_TUTOR, original: cliente, nome: 'os dados do cliente' }] : []),
+            ...cliente.pets.filter((p) => edicoes[`pet-${p.id}`]).map((p) => ({ chave: `pet-${p.id}`, tool: 'atualizar_pet', id: p.id, campos: CAMPOS_PET, original: p, nome: `o pet ${p.nome}` })),
+        ];
+        const feitos = [];
+        let falha = null;
+        const restante = { ...edicoes };
+        for (const alvo of alvos) {
+            const r = await gravarCadastro(alvo.tool, alvo.id, alteracoes(alvo.campos, alvo.original, edicoes[alvo.chave]));
+            if (!r.ok) { falha = { alvo, texto: r.mensagem, erros: r.erros }; break; }
+            feitos.push(alvo.nome);
+            delete restante[alvo.chave];
+        }
+        setEdicoes(restante);
+        const lista = feitos.join(', ').replace(/, ([^,]*)$/, ' e $1');
+        if (falha) {
+            setErrosFicha({ [falha.alvo.chave]: falha.erros });
+            if (falha.alvo.chave !== 'tutor') setAbertos((a) => new Set(a).add(Number(falha.alvo.chave.slice(4))));
+            setSaida({ tipo: 'erro', texto: feitos.length ? `Salvei ${lista}, mas não consegui salvar ${falha.alvo.nome}: ${falha.texto}` : falha.texto });
+        } else {
+            setSaida({ tipo: 'sucesso', texto: 'Alterações salvas.' });
+        }
+        if (feitos.length) { carregarLista(busca); await carregarCliente(clienteId); }
+        if (montado.current) setSalvando(false);
+    }
+
+    // Arquivar, reativar e excluir (pet ou cliente): a mesma gravação, sem campos; arquivar leva o motivo.
+    async function acao(tool, id, valores = {}, sair = false) {
+        if (salvando || ocupado) return;
+        setSalvando(true);
+        setSaida(null);
+        const r = await gravarCadastro(tool, id, valores);
+        if (!montado.current) return;
+        setSalvando(false);
+        setPedindo(null);
+        setMotivo('');
+        setSaida({ tipo: r.ok ? 'sucesso' : 'erro', texto: r.mensagem });
+        if (!r.ok) return;
+        carregarLista(busca);
+        if (sair) { setClienteId(null); setCliente(null); setEdicoes({}); history.replaceState(null, '', '/clientes'); } else await carregarCliente(clienteId);
+    }
+
     const ativos = cliente?.pets.filter((p) => !p.arquivado) ?? [];
     const arquivados = cliente?.pets.filter((p) => p.arquivado) ?? [];
     const alternar = (id) => setAbertos((atual) => { const novo = new Set(atual); if (novo.has(id)) novo.delete(id); else novo.add(id); return novo; });
     const pets = (itens) => <ul className="pet-pilha">{itens.map((p) => <LinhaDoPet key={p.id} pet={p} aberto={abertos.has(p.id)} alternar={() => alternar(p.id)}
-        foco={foco === p.id} pode={pode} ocupado={ocupado} abrirCartao={abrirCartao} />)}</ul>;
+        foco={foco === p.id} pode={pode} ocupado={ocupadoFicha} edicao={edicoes[`pet-${p.id}`]} erros={errosFicha[`pet-${p.id}`] ?? {}}
+        aoMudar={(nome, valor) => mudar(`pet-${p.id}`, p, CAMPOS_PET, nome, valor)} pedindo={pedindo} aoPedir={(x) => { setPedindo(x); setMotivo(''); }}
+        motivo={motivo} aoMotivo={setMotivo} aoExecutar={(tool, id, valores) => acao(tool, id, valores)} />)}</ul>;
 
     return <Workspace titulo="Clientes">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho">
             <p className="eyebrow">Organização</p>
             <h1>Clientes</h1>
-            <p className="intro">Tutores e seus pets em um só lugar. Busque pelo nome do cliente, do pet ou pelo microchip; toda gravação passa pelo card, com o botão Salvar.</p>
+            <p className="intro">Busque pelo nome do tutor, do pet ou pelo microchip.</p>
+            {pode.cadastrar_cliente_com_pets && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => { setClienteId(null); history.replaceState(null, '', '/clientes'); abrirCartao('cadastrar_cliente_com_pets'); }}>Novo cliente</Botao>}
         </header>
-        <div className="clientes">
+        <div className={`clientes ${!clienteId && !cartao && !abrindo ? 'clientes-sem-selecao' : ''}`}>
             <section className="clientes-lista" aria-label="Lista de clientes">
                 <div className="clientes-topo">
                     <label htmlFor="busca-cliente">Buscar por cliente ou por pet</label>
-                    {pode.cadastrar_cliente_com_pets && <Botao variante="primario" disabled={ocupado} onClick={() => { setClienteId(null); history.replaceState(null, '', '/clientes'); abrirCartao('cadastrar_cliente_com_pets'); }}>Novo cliente</Botao>}
                 </div>
                 <input id="busca-cliente" type="search" className="clientes-busca" maxLength={60} value={busca} placeholder="Nome do cliente, do pet ou microchip" onChange={(e) => setBusca(e.target.value)} />
-                <p className="campo-info" role="status">{lista === null ? 'Carregando…' : lista.length === 0 ? 'Nenhum cliente encontrado.' : `${lista.length} cliente(s)${lista.length >= 30 ? ' (mostrando os 30 primeiros: refine a busca)' : ''}.`}</p>
+                <p className="cad-conta" role="status">{lista === null ? (erro ? '' : 'Carregando…') : lista.length === 0 ? 'Nenhum cliente encontrado.' : `${lista.length} ${lista.length === 1 ? 'cliente encontrado' : 'clientes encontrados'}${lista.length >= 30 ? ' (mostrando os 30 primeiros: refine a busca)' : ''}.`}</p>
+                {!clienteId && !!lista?.length && <p className="campo-info">Selecione um tutor para ver o contato e os pets vinculados.</p>}
                 <ul className="clientes-itens">
                     {(lista ?? []).map((c) => {
                         const achados = c.pets.filter((p) => p.achado);
@@ -177,30 +276,49 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
                     })}
                 </ul>
             </section>
-            <section className="clientes-detalhe" aria-label="Cadastro do cliente" ref={topoDetalhe}>
+            <section className="clientes-detalhe" aria-label="Cadastro do cliente" ref={topoDetalhe} tabIndex={-1}>
                 {erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
                 {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
+                {saida && <Aviso tipo={saida.tipo === 'sucesso' ? 'sucesso' : 'erro'} role={saida.tipo === 'sucesso' ? 'status' : 'alert'}>{saida.texto}</Aviso>}
                 {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
                 {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
                     abrirFormulario={(tool, id) => abrirCartao(tool, { id })} />}
-                {!cliente && !cartao && <p className="campo-info">Escolha um cliente na lista ou busque pelo nome do pet.</p>}
+                {clienteId && !cliente && !cartao && !erro && <CaixaCarregando texto="Carregando cadastro…" />}
                 {cliente && <article className="cliente-ficha">
                     <header className="cliente-cabeca">
                         <h2>{cliente.nome}</h2>
-                        <div className="pet-acoes">
-                            {pode.atualizar_tutor && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_tutor', { id: cliente.id })}>Editar cliente</Botao>}
-                            {pode.criar_pet && <Botao variante="primario" disabled={ocupado} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
-                            {pode.excluir_tutor && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirCartao('excluir_tutor', { id: cliente.id })}>Excluir cliente</Botao>}
-                        </div>
                     </header>
-                    <dl className="pet-dados">{[['Documento', cliente.documento], ['E-mail', cliente.email], ['Telefone', cliente.telefone], ['Endereço', cliente.endereco]]
-                        .filter(([, v]) => v).map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>
+                    <a className="clientes-voltar-busca" href="#busca-cliente">Voltar à busca</a>
+                    {pode.atualizar_tutor
+                        ? <section className="ficha-bloco"><h3>Dados do cliente</h3>
+                            <CamposFicha campos={CAMPOS_TUTOR} original={cliente} edicao={edicoes.tutor} erros={errosFicha.tutor ?? {}} bloqueado={ocupadoFicha}
+                                aoMudar={(nome, valor) => mudar('tutor', cliente, CAMPOS_TUTOR, nome, valor)} /></section>
+                        : <dl className="pet-dados">{[['Documento', cliente.documento], ['E-mail', cliente.email], ['Telefone', cliente.telefone], ['Endereço', cliente.endereco]]
+                            .filter(([, v]) => v).map(([r, v]) => <div key={r}><dt>{r}</dt><dd>{v}</dd></div>)}</dl>}
                     <h3>Pets ({ativos.length})</h3>
                     {ativos.length === 0 ? <p className="campo-info">Este cliente não tem pets ativos.</p> : pets(ativos)}
                     {arquivados.length > 0 && <details className="pets-arquivados" open={mostrarArq} onToggle={(e) => setMostrarArq(e.currentTarget.open)}>
                         <summary>Arquivados ({arquivados.length})</summary>
                         {pets(arquivados)}
                     </details>}
+                    {pedindo?.chave === 'tutor' && pedindo.tipo === 'excluir' && <p className="campo-info">O cliente e o cadastro dele vão para a lixeira (90 dias). Quem tem histórico não é excluído.</p>}
+                    <div className="ficha-acoes-fim ficha-acoes-fim--pontas">
+                        {(pode.atualizar_tutor || pode.atualizar_pet)
+                            ? <Botao type="button" variante="primario" className={pendentes && !ocupadoFicha && !pedindo ? 'botao--pendente' : ''}
+                                disabled={ocupadoFicha || !pendentes || !!pedindo} onClick={salvarTudo}>SALVAR</Botao>
+                            : <span />}
+                        {pedindo?.chave === 'tutor' && pedindo.tipo === 'excluir'
+                            ? <div className="ficha-acoes-fim ficha-acoes-fim--ou">
+                                <Botao variante="perigo" segurar disabled={ocupadoFicha} onClick={() => acao('excluir_tutor', cliente.id, {}, true)}>Segure para excluir</Botao>
+                                <span aria-hidden="true">ou</span>
+                                <Botao variante="secundario" disabled={ocupadoFicha} onClick={() => setPedindo(null)}>Cancelar</Botao>
+                            </div>
+                            : <div className="ficha-acoes-fim">
+                                <a className="botao" href={`/tutores/${cliente.id}`}>Ficha do tutor</a>
+                                {pode.criar_pet && <Botao variante="secundario" disabled={ocupadoFicha} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
+                                {pode.excluir_tutor && <Botao variante="perigo" disabled={ocupadoFicha} onClick={() => { setPedindo({ chave: 'tutor', tipo: 'excluir' }); setMotivo(''); }}>Excluir</Botao>}
+                            </div>}
+                    </div>
                 </article>}
             </section>
         </div>
