@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 // Combobox único: abre a lista, o digitado dentro dela filtra (ignora acento e maiúscula) e só aceita valor da lista.
 // O próprio <input> é o campo do formulário: required e setCustomValidity funcionam no reportValidity() do card.
@@ -9,6 +9,7 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
     const lista = useId();
     const raiz = useRef(null);
     const campo = useRef(null);
+    const painel = useRef(null);
     const [aberto, setAberto] = useState(false);
     const [busca, setBusca] = useState('');
     const [indice, setIndice] = useState(0);
@@ -32,7 +33,7 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
     }, [aberto]);
 
     function abrir() {
-        if (disabled || aberto) return;
+        if (disabled || campo.current?.matches(':disabled') || aberto) return;
         setBusca('');
         const posicao = itens.findIndex((o) => String(o.valor) === String(value));
         setIndice(Math.max(0, posicao));
@@ -40,7 +41,7 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
     }
     function fechar() { setAberto(false); setBusca(''); }
     function escolher(opcao) {
-        if (!opcao) return;
+        if (!opcao || campo.current?.matches(':disabled')) return;
         aoMudar(String(opcao.valor));
         fechar();
     }
@@ -53,6 +54,22 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
         else if (e.key === 'Escape' && aberto) { e.preventDefault(); e.stopPropagation(); fechar(); }
         else if (e.key === 'Tab') fechar();
     }
+    useLayoutEffect(() => {
+        if (!aberto) return;
+        function posicionar() {
+            const caixa = raiz.current.getBoundingClientRect();
+            const escala = caixa.height / raiz.current.offsetHeight || 1;
+            const abaixo = (window.innerHeight - caixa.bottom - 8) / escala;
+            const acima = (caixa.top - 8) / escala;
+            const subir = abaixo < Math.min(260, painel.current.scrollHeight) && acima > abaixo;
+            painel.current.dataset.acima = String(subir);
+            painel.current.style.maxHeight = Math.max(44, Math.min(260, subir ? acima : abaixo)) + 'px';
+        }
+        posicionar();
+        window.addEventListener('resize', posicionar);
+        window.addEventListener('scroll', posicionar, true);
+        return () => { window.removeEventListener('resize', posicionar); window.removeEventListener('scroll', posicionar, true); };
+    }, [aberto, itens.length]);
     useEffect(() => {
         if (aberto) document.getElementById(`${lista}-${indice}`)?.scrollIntoView({ block: 'nearest' });
     }, [aberto, indice, lista]);
@@ -66,8 +83,8 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
             onFocus={abrir} onClick={abrir}
             onChange={(e) => { if (!aberto) setAberto(true); setBusca(e.target.value); setIndice(0); }}
             onKeyDown={tecla} />
-        <span className="combo-seta" aria-hidden="true">▾</span>
-        {aberto && <ul id={lista} role="listbox" className="combo-lista" aria-label="Opções">
+        <span className="combo-seta" aria-hidden="true" />
+        {aberto && <ul ref={painel} id={lista} role="listbox" className="combo-lista" aria-label="Opções">
             {itens.length === 0 && <li className="combo-vazio" role="presentation">Nada encontrado para “{busca}”.</li>}
             {itens.map((o, i) => <li key={`${o.valor}-${i}`} id={`${lista}-${i}`} role="option" aria-selected={String(o.valor) === String(value)}
                 className={`combo-opcao${i === indice ? ' combo-opcao--ativa' : ''}${o.vazio ? ' combo-opcao--vazia' : ''}`}

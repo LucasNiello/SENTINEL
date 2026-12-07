@@ -1,3 +1,6 @@
+// DEFASADO desde 06/12/2026: este roteiro simula o fluxo de DOIS passos (botões Revisar e Confirmar, token). O card agora tem um botão só,
+// Salvar, que confirma em um passo (POST /agente/confirmar com {proposta, valores}). Reescrever o roteiro para esse fluxo antes de usar
+// (precisa de Playwright, que não está instalado nesta máquina). Ver .claude/decisoes/2026-12-06.md e 2026-12-07.md.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';

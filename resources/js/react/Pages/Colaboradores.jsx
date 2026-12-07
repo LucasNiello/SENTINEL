@@ -6,6 +6,7 @@ import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import { csrf } from '../Components/usarCartao';
+import { IconeCadastro } from '../Components/AcoesCadastro';
 
 // Tudo abre dentro da ficha da própria pessoa. As regras são conferidas de novo nas rotas JSON /supervisao/* (dono,
 // Administrador, tenant, senha); aqui só se monta a tela. PIN e senha temporária ficam só no estado da ficha.
@@ -397,11 +398,11 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
     const papeisDaLista = [...new Set((usuarios || []).map((u) => u.papel))];
 
     return <Workspace titulo="Colaboradores">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho">
             <p className="eyebrow">Gestão da equipe</p>
             <h1>Colaboradores</h1>
             <p className="intro">Abra uma pessoa para editar os dados, a supervisão, o PIN e o acesso.</p>
-            <div className="painel__acoes"><Botao variante="primario" aria-expanded={aberta === 'novo'} onClick={() => alternar('novo')}>+ Novo colaborador</Botao></div>
+            <Botao variante="primario" className="cad-novo" aria-expanded={aberta === 'novo'} onClick={() => alternar('novo')}><IconeCadastro tipo="novo" />Novo colaborador</Botao>
         </header>
 
         {aberta === 'novo' && <div className="ficha-colaborador ficha-colaborador--nova" id="linha-novo">
@@ -414,19 +415,22 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
             {novo.segredo && <Segredo segredo={novo.segredo} aoAnotar={() => setNovo(null)} />}
         </div>}
 
-        <div className="colaboradores-filtros">
+        <form className="painel cad-filtros colaboradores-filtros" aria-label="Filtros" onSubmit={(e) => e.preventDefault()}>
             <div className="campo"><label htmlFor="busca-col">Buscar</label><input id="busca-col" type="search" placeholder="Nome ou e-mail" value={busca} onChange={(e) => setBusca(e.target.value)} /></div>
             <div className="campo"><label htmlFor="papel-col">Papel</label>
                 <select id="papel-col" value={papel} onChange={(e) => setPapel(e.target.value)}><option value="">Todos</option>{papeisDaLista.map((p) => <option key={p} value={p}>{rotulosPapeis[p] || p}</option>)}</select></div>
             <div className="campo"><label htmlFor="situacao-col">Mostrar</label>
                 <select id="situacao-col" value={situacao} onChange={(e) => setSituacao(e.target.value)}>{SITUACOES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>
-        </div>
+        </form>
 
         {erro && <Aviso tipo="erro">{erro}</Aviso>}
         {usuarios === null
             ? !erro && <CaixaCarregando texto="Consultando…" />
-            : lista.length === 0 ? <p className="vazio">Ninguém nesta lista.</p>
-            : <div className={`colaboradores${aberta !== null && aberta !== 'novo' ? ' colaboradores--com-ficha' : ''}`}>
+            : lista.length === 0 ? <div className="cad-vazio" role="status"><p>Ninguém nesta lista.</p></div>
+            : <section className="cad-resultados" aria-labelledby="col-titulo">
+                <header className="cad-resumo"><div><h2 id="col-titulo">Colaboradores encontrados</h2>
+                    <span className="cad-conta">{lista.length} {lista.length === 1 ? 'pessoa' : 'pessoas'}</span></div></header>
+                <div className={`colaboradores${aberta !== null && aberta !== 'novo' ? ' colaboradores--com-ficha' : ''}`}>
                 <div className="colaboradores__cabecalho" aria-hidden="true"><span>ID</span><span>Nome</span><span>E-mail</span><span>Setor</span><span>Status</span><span /></div>
                 <ul>{lista.map((u) => <li key={u.id} id={`linha-${u.id}`} className={aberta === u.id ? 'colaboradores__item--aberto' : undefined}>
                     <button type="button" className="colaboradores__linha" aria-expanded={aberta === u.id} aria-controls={`ficha-${u.id}`} onClick={() => alternar(u.id)}>
@@ -434,13 +438,13 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
                         <span><strong>{u.nome}{u.supervisor_setor && <Escudo />}</strong><small>{rotulosPapeis[u.papel] || u.papel}{u.crmv ? ` · ${u.crmv}` : ''}{u.supervisor_setor ? ` · supervisor ${(NOME_DO_SETOR[u.supervisor_setor] || '').toLowerCase()}` : ''}</small></span>
                         <span className="colaboradores__email">{u.email}</span>
                         <span>{SETOR_DO_PAPEL[u.papel] || '—'}</span>
-                        <span className={u.ativo !== false ? 'colaboradores__ativo' : 'colaboradores__inativo'}>{u.ativo !== false ? '● Ativo' : '○ Inativo'}</span>
+                        <span data-rotulo="Status"><span className={`cad-selo ${u.ativo !== false ? 'cad-sucesso' : ''}`}>{u.ativo !== false ? 'Ativo' : 'Inativo'}</span></span>
                         <span aria-hidden="true">{aberta === u.id ? '▾' : '▸'}</span>
                     </button>
                     {aberta === u.id && <Ficha u={u} situacao={situacao} ehAdmin={ehAdmin} eu={usuario.id} papeis={papeis} rotulosPapeis={rotulosPapeis}
                         recarregar={carregar} aoMudar={(v) => { sujo.current = v; }}
                         aoSair={(mensagem) => { sujo.current = false; setAberta(null); setNovo({ mensagem }); carregar(); }} />}
                 </li>)}</ul>
-            </div>}
+            </div></section>}
     </Workspace>;
 }

@@ -118,7 +118,7 @@ class PrecoEditadoTest extends TestCase
         $this->servico->update(['preco_centavos' => 12000]); // a consulta (sem ajuste) é rebaixada
 
         $pago = app(CobrancaService::class)->fechar($c->id, self::T);
-        $pago = app(CobrancaService::class)->registrarPagamento($c->id, 'pix', self::T);
+        $pago = $this->receberCobrancaAtual(app(CobrancaService::class), $c->id, 'pix', self::T);
         $this->assertSame(13000, $linha->fresh()->preco_unitario_centavos, 'preço editado por PIN não é rebaixado');
         $this->assertSame(12000, $c->itens()->where('catalogo_item_id', $this->servico->id)->sole()->preco_unitario_centavos);
         $this->assertSame(25000, $pago->total_centavos);
@@ -149,7 +149,7 @@ class PrecoEditadoTest extends TestCase
         $this->postJson('/agente/confirmar', $this->card($c, [], ['desconto_tipo' => 'reais', 'desconto_valor' => '150,01', 'desconto_motivo' => 'x']))->assertStatus(422);
 
         app(CobrancaService::class)->fechar($c->id, self::T);
-        app(CobrancaService::class)->registrarPagamento($c->id, 'pix', self::T);
+        $this->receberCobrancaAtual(app(CobrancaService::class), $c->id, 'pix', self::T);
         $plano = app(CobrancaService::class)->planoDoEstorno($c->id, 'tudo', [], self::T);
         $this->assertSame(10000, $plano['valor_centavos'], 'o rateio só considera as linhas elegíveis e fecha no total pago');
     }

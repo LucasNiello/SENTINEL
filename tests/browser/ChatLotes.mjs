@@ -1,3 +1,6 @@
+// DEFASADO desde 06/12/2026: este roteiro simula o fluxo de DOIS passos (botões Revisar e Confirmar, token). O card agora tem um botão só,
+// Salvar, que confirma em um passo (POST /agente/confirmar com {proposta, valores}). Reescrever o roteiro para esse fluxo antes de usar
+// (precisa de Playwright, que não está instalado nesta máquina). Ver .claude/decisoes/2026-12-06.md e 2026-12-07.md.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -91,6 +94,12 @@ try {
     await confirmar();
     await page.getByText('2 lançamentos conciliados.', { exact: true }).first().waitFor();
     assert.equal(await page.locator('tbody tr').count(), 2, 'plano permanece no histórico');
+    const planoHistorico = page.getByRole('log').getByRole('table', { name: 'Plano do lote' });
+    assert.equal(await planoHistorico.isVisible(), true);
+    assert.deepEqual(await planoHistorico.locator('tbody tr').allTextContents(), itens.map((item) =>
+        `#${item.id}${item.descricao}${item.data}${item.valor}${item.antes} → ${item.depois}`));
+    assert.equal(await page.getByRole('region', { name: 'Confirmação de ação', exact: true }).getByRole('button').count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.ok((await page.locator('#historico').innerText()).includes('Conciliar o período'));
     await abrir('item-invalido');
     await page.getByRole('button', { name: 'Revisar', exact: true }).click();
@@ -102,6 +111,9 @@ try {
     await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
     await page.getByText('Lote cancelado.', { exact: true }).first().waitFor();
     assert.equal(cancels, 1);
+    assert.equal(await planoHistorico.isVisible(), true, 'plano cancelado permanece no histórico');
+    assert.equal(await planoHistorico.locator('tbody tr').count(), 2);
+    assert.equal(await planoHistorico.locator('.item-erro-texto').textContent(), '✕ O lançamento #8 não está mais pendente.');
     await abrir('permissao');
     await page.getByRole('button', { name: 'Revisar', exact: true }).click();
     await page.getByRole('alert').waitFor();

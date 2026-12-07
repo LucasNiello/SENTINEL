@@ -311,7 +311,7 @@ class ConfirmarEmUmPassoTest extends TestCase
         $cobrancas->adicionarItem($cobranca->id, $vermifugo->id, 2, self::T);
         $cobrancas->fechar($cobranca->id, self::T);
 
-        return $cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function comSupervisor(): User
@@ -333,6 +333,9 @@ class ConfirmarEmUmPassoTest extends TestCase
         // A IA propôs "tudo"; o humano muda para 1 vermífugo no card e confirma de uma vez, com o PIN.
         $proposta = (string) $this->comando('estornar_cobranca', ['id' => $cobranca->id, 'motivo' => 'Cobrado a mais.', 'modo' => 'tudo'])
             ->assertOk()->assertJsonPath('segurar', true)->json('proposta');
+
+        $this->postJson('/agente/revisar?previa=1', ['proposta' => $proposta,
+            'valores' => ['modo' => 'itens', 'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1']]]])->assertOk();
 
         $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'email_admin' => $supervisor->email, 'senha_admin' => self::PIN,
             'valores' => ['modo' => 'itens', 'motivo' => 'Cobrado a mais.', 'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1', 'valor_centavos' => 1]]]])
@@ -398,7 +401,7 @@ class ConfirmarEmUmPassoTest extends TestCase
     private function outroEstornaUmVermifugo(Cobranca $cobranca, User $supervisor): void
     {
         $linha = (int) $cobranca->itens()->where('descricao', 'Vermífugo')->value('id');
-        app(CobrancaService::class)->estornar($cobranca->id, 'Outro usuário.', (int) auth()->id(), $supervisor->id, self::T, true, 'itens', [['item_id' => $linha, 'quantidade' => 1]]);
+        $this->estornarCobrancaAtual(app(CobrancaService::class), $cobranca->id, 'Outro usuário.', (int) auth()->id(), $supervisor->id, self::T, true, 'itens', [['item_id' => $linha, 'quantidade' => 1]]);
     }
 
     public function test_plano_ref_igual_estorna(): void
@@ -442,7 +445,7 @@ class ConfirmarEmUmPassoTest extends TestCase
         $this->assertSame(2, Estorno::count());
     }
 
-    public function test_sem_plano_ref_o_confirmar_e_como_hoje_mesmo_com_o_plano_mudado(): void
+    public function test_sem_plano_ref_o_confirmar_tambem_recusa_plano_mudado(): void
     {
         $supervisor = $this->comSupervisor();
         $this->logarComo('recepcao', self::T);

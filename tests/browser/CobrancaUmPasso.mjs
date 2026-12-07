@@ -71,18 +71,18 @@ try {
         assert.equal(calls.filter(c => c.action === 'confirmar').length, before, 'proposal never auto-confirms');
         await noOverflow();
         if (tool === 'receber_cobranca') {
-            await card().getByRole('button', { name: 'Confirmar', exact: true }).click();
+            await card().getByRole('button', { name: 'Salvar', exact: true }).click();
             assert.equal(calls.filter(c => c.action === 'confirmar').length, before, 'required payment blocks empty submit');
             await card().getByRole('combobox').click();
             await page.getByRole('option', { name: 'Pix', exact: true }).click();
             rejectNext = true;
-            await card().getByRole('button', { name: 'Confirmar', exact: true }).click();
+            await card().getByRole('button', { name: 'Salvar', exact: true }).click();
             await card().getByRole('alert').waitFor(); await settled(); await noOverflow();
             assert.equal(await card().getByRole('button', { name: 'Revisar', exact: true }).count(), 0);
         }
         const count = calls.filter(c => c.action === 'confirmar').length;
-        await card().getByRole('button', { name: 'Confirmar', exact: true }).evaluate(b => { b.click(); b.click(); });
-        await card().getByText(/· Confirmado$/).waitFor(); await settled();
+        await card().getByRole('button', { name: 'Salvar', exact: true }).evaluate(b => { b.click(); b.click(); });
+        await card().getByText(/· Salvo$/).waitFor(); await settled();
         assert.equal(calls.filter(c => c.action === 'confirmar').length, count + 1, 'double click sends once');
         assert.equal(calls.at(-1).body.proposta, proposal.proposta);
         assert.equal(calls.at(-1).body.token, undefined);
@@ -91,26 +91,25 @@ try {
         await noOverflow();
     }
     assert.equal(calls.filter(c => c.action === 'revisar').length, 0);
-    // Destructive cards keep the separate review and two-second hold.
+    // 06/12: nenhum card tem Revisar; os destrutivos também salvam em um passo, mas só com o segurar de 2 s.
     for (const tool of ['cancelar_cobranca', 'estornar_cobranca', 'estornar_venda']) {
-        proposal = { ...proposal, tool, passo_unico: false, segurar: true, risco: 'exclusao', formulario: { titulo: tool, campos: [] } };
+        proposal = { ...proposal, tool, passo_unico: true, segurar: true, risco: 'exclusao', formulario: { titulo: tool, campos: [] } };
         await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__f0-test`);
         await page.locator('#campo-mensagem').fill(tool); await page.locator('#botao-enviar').click();
-        await card().getByRole('button', { name: 'Revisar', exact: true }).waitFor(); await settled();
-        const confirm = card().getByRole('button', { name: 'Confirmar', exact: true });
-        assert.equal(await confirm.isDisabled(), true);
-        await card().getByRole('button', { name: 'Revisar', exact: true }).click(); await settled();
+        const confirm = card().getByRole('button', { name: 'Salvar', exact: true });
+        await confirm.waitFor(); await settled();
+        assert.equal(await card().getByRole('button', { name: 'Revisar', exact: true }).count(), 0);
         const before = calls.filter(c => c.action === 'confirmar').length;
         await confirm.click();
-        assert.equal(calls.filter(c => c.action === 'confirmar').length, before, 'short click cannot confirm destructive action');
+        assert.equal(calls.filter(c => c.action === 'confirmar').length, before, 'short click cannot save a destructive action');
         await noOverflow();
         await confirm.hover(); await page.mouse.down(); await page.waitForTimeout(2100); await page.mouse.up();
-        await card().getByText(/· Confirmado$/).waitFor();
+        await card().getByText(/· Salvo$/).waitFor();
         assert.equal(calls.filter(c => c.action === 'confirmar').length, before + 1);
-        assert.ok(calls.at(-1).body.token);
+        assert.ok(calls.at(-1).body.proposta);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: F0, explicit confirmation, payment, 422 retry, duplicate clicks, history, destructive review/hold and 360x740 without overflow.');
+    console.log('PASS: F0, explicit confirmation, payment, 422 retry, duplicate clicks, history, destructive one-step hold and 360x740 without overflow.');
 } catch (error) {
     console.error({ tool: proposal.tool, calls, card: await card().innerText(), errors });
     throw error;

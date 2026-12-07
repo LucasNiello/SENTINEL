@@ -122,8 +122,13 @@ html[data-tema] .workspace-main button {border-radius: 8px}
 /* ---------- CASCA: sidebar, topo, rodapé ---------- */
 html[data-tema="escuro"] .workspace-sidebar {border-right: 1px solid var(--cor-borda)}
 html[data-tema] .workspace-topbar {background: var(--cor-superficie); border-bottom: 1px solid var(--cor-borda); height: 60px}
-html[data-tema] .workspace-context {font-size: 15px; color: var(--cor-texto-suave)}
-html[data-tema] .workspace-context span:last-child {color: var(--cor-texto); font-weight: 500}
+html[data-tema] .workspace-context {min-width: 0; font-size: 15px; color: var(--cor-texto-suave)}
+html[data-tema] .workspace-context span:last-child {overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cor-texto); font-weight: 500}
+html[data-tema] .workspace-menu-toggle, html[data-tema] .topbar-acoes {flex-shrink: 0}
+@media (max-width: 599px) {
+    html[data-tema] .workspace-topbar, html[data-tema] .workspace-context {gap: 8px}
+    html[data-tema] .workspace-topbar :is(.workspace-menu-toggle, .botao-tema) {min-width: 44px; min-height: 44px}
+}
 html[data-tema] .workspace-topbar__note {color: var(--cor-texto-suave)}
 html[data-tema] .workspace-topbar__note i {background: var(--cor-sucesso)}
 html[data-tema] .workspace-topbar__note span {border-left-color: var(--cor-borda)}
@@ -443,20 +448,89 @@ html[data-tema] .agenda-petshop li {padding: 16px; border: 1px solid var(--cor-b
 html[data-tema] .agenda-petshop h3 {margin: 0 0 8px; overflow-wrap: anywhere}
 html[data-tema] .agenda-petshop button {margin-top: 8px}
 html[data-tema] :is(.agenda-mobile, .financeiro-mobile, .resultados-mobile) td {overflow-wrap: anywhere; min-width: 0}
+html[data-tema] .fin-filtros {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 16px}
+html[data-tema] .fin-filtros .campo {min-width: 0}
+html[data-tema] .fin-indicadores {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px}
+.fin-indicadores dd, .fin-tabela .num {font-variant-numeric: tabular-nums}
+html[data-tema] .fin-indicadores dd {overflow-wrap: anywhere}
+html[data-tema] .fin-tabela .num > div {white-space: nowrap}
+html[data-tema] .fin-tabela tbody td:first-child {font-weight: 600}
+@media (min-width: 600px) {
+    html[data-tema] .fin-tabela :is(th, td) {padding: 10px; vertical-align: middle}
+    html[data-tema] .fin-tabela td > div {max-width: 22ch}
+    html[data-tema] .fin-tabela .cad-col-acoes {text-align: right}
+}
+@media (max-width: 599px) {
+    html[data-tema] .fin-filtros {grid-template-columns: minmax(0, 1fr); gap: 12px}
+    html[data-tema] .fin-indicadores {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}
+    html[data-tema] .fin-indicadores .kpi {min-width: 0; padding: 12px}
+    html[data-tema] .fin-indicadores .kpi--destaque {grid-column: 1 / -1}
+    html[data-tema] .fin-indicadores dd {font-size: 1.125rem}
+}
 html[data-tema] .pets-do-tutor {list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px}
 html[data-tema] .pets-do-tutor li {padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
 @media (min-width: 768px) {html[data-tema] .pets-do-tutor {grid-template-columns: repeat(2, minmax(0, 1fr))}}
 @media (max-width: 767px) {html[data-tema] .ficha-do-pet {grid-template-columns: minmax(0, 1fr)}}
 /* Painel do dono */
-html[data-tema] .painel-dono nav {display: flex; overflow-x: auto; gap: 4px; margin-bottom: 24px; padding: 4px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+.resultado-controles, .resultado-controles form, .resultado-controles nav, .config-salvar {display: flex; align-items: end; flex-wrap: wrap; gap: 8px}
+.resultado-controles {justify-content: space-between; padding: 12px 16px; margin-bottom: 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .resultado-controles nav .botao {min-width: 44px; min-height: 44px; justify-content: center}
+.resultado-controles .campo {min-width: 9ch}
+.resultado-indicadores .kpi dd, .resultado-tabelas .num {font-variant-numeric: tabular-nums}
+.resultado-parte {display: inline-flex; align-items: center; gap: 6px}
+.resultado-tabelas td:first-child {overflow-wrap: anywhere}
+.resultado-tabelas .num {white-space: nowrap}
+html[data-tema] .resultado-indicadores .kpi--negativo dd {color: var(--cor-erro)}
+.config-clinica {padding: clamp(14px, 2vw, 24px); max-width: 780px; background: var(--cor-superficie); border: 1px solid var(--cor-borda); border-radius: var(--raio)}
+.config-clinica fieldset {min-width: 0; margin: 0 0 16px; padding: 0 0 12px; border: 0; border-bottom: 1px solid var(--cor-borda)}
+.config-clinica legend {padding: 0; margin-bottom: 12px; font-weight: 600}
+.config-clinica .campo-info {margin: 0 0 8px}
+.config-salvar {align-items: center}
+@media (max-width: 599px) {
+    .resultado-controles form {display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%}
+    html[data-tema] .resultado-controles form .campo {min-width: 0}
+    html[data-tema] .resultado-indicadores {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}
+    .resultado-indicadores .kpi {padding: 12px}
+    .resultado-indicadores .kpi dd {font-size: 1.125rem}
+    .resultado-parte .proporcao {width: 44px}
+}
+.ficha-acoes {display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px}
+.ficha-cabecalho h1, .clientes strong, .cliente-cabeca h2, .pet-nome, .ficha-do-pet dd, .contato-tutor dd {overflow-wrap: anywhere}
+.vinculos-tutor li {display: grid; gap: 2px; padding: 12px 16px; overflow-wrap: anywhere}
+.vinculos-tutor a {display: inline-flex; align-items: center; min-height: 44px; width: fit-content; max-width: 100%; font-weight: 600}
+.vinculos-tutor span {color: var(--cor-texto-suave)}
+html[data-tema] .ficha.contato-tutor {grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 16px}
+.contato-tutor dd {margin: 4px 0 0}
+.texto-ficha, .prontuario__texto, .prontuario__adendos-lista p {white-space: pre-wrap; overflow-wrap: anywhere}
+html[data-tema] .clientes-sem-selecao {grid-template-columns: minmax(0, 1fr)}
+.clientes-sem-selecao .clientes-itens {grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr))}
+.clientes-lista {padding: 16px; border-radius: var(--raio); border: 1px solid var(--cor-borda); background: var(--cor-superficie)}
+.clientes-lista p {margin: 0}
+.clientes-voltar-busca {display: none}
+.documento-clinico, html[data-tema] .prontuario-form.registro-clinico {max-width: 880px; box-sizing: border-box; padding: clamp(16px, 3vw, 32px); margin: 0 0 24px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+.documento-clinico section, .registro-clinico h2:not(:first-child) {border-top: 1px solid var(--cor-borda); padding-top: 16px}
+.documento-clinico section + section {margin-top: 16px}
+.documento-clinico :is(h2,h3), .registro-clinico h2 {margin: 0}
+.documento-clinico section p {max-width: 78ch; line-height: 1.65; margin: 6px 0 0}
+.documento-clinico header p {color: var(--cor-texto-suave); overflow-wrap: anywhere}
+@media (max-width: 899px) {
+    .clientes-voltar-busca {display: inline-flex; align-items: center; min-height: 44px; width: fit-content}
+}
+@media (max-width: 599px) {
+    .ficha-acoes {justify-content: flex-start}
+    .ficha-acoes > * {flex: 1 1 auto}
+}
+html[data-tema] .painel-dono nav {display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 24px; padding: 4px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
 html[data-tema] .painel-dono nav a {flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border-radius: 8px; color: var(--cor-texto); text-decoration: none}
 html[data-tema] .painel-dono nav a:hover {background: var(--cor-superficie-suave)}
 html[data-tema] .painel-dono nav a[aria-current] {background: var(--cor-marca-forte); color: var(--cor-sobre-primario); font-weight: 600}
 html[data-tema] .painel-cards {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px}
 html[data-tema] .painel-card {display: block; min-width: 0; padding: 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); color: inherit; text-decoration: none}
 html[data-tema] .painel-card:hover {border-color: var(--cor-marca-forte)}
-html[data-tema] .painel-card header {display: flex; align-items: center; justify-content: space-between; color: var(--cor-marca-forte)}
-html[data-tema] .painel-card h3 {margin: 12px 0 4px; font-size: 1rem}
+html[data-tema] .painel-card header {display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--cor-marca-forte)}
+html[data-tema] .painel-card h3 {margin: 0; font-size: 1rem}
+.painel-card, .painel-lista li {overflow-wrap: anywhere}
+.painel-card p {font-variant-numeric: tabular-nums}
 html[data-tema] .painel-card p {margin: 0; font: 1.5rem var(--fonte-mono)}
 html[data-tema] .painel-card small {display: block; margin-top: 4px; font-size: 1rem; color: var(--cor-texto-suave)}
 html[data-tema] .painel-campos {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px}
@@ -473,8 +547,13 @@ html[data-tema] .supervisao-secao > p {color: var(--cor-texto-suave); max-width:
 html[data-tema] .supervisao-acoes {display: flex; flex-wrap: wrap; gap: 8px}
 html[data-tema] .supervisao-aviso {margin: 0 0 24px}
 html[data-tema] .supervisao-aviso:empty {display: none}
-html[data-tema] .supervisao-secao td .campo {min-width: 140px}
-html[data-tema] .supervisao-secao .campo label.sr-only {position: static; width: auto; height: auto; padding: 0; margin: 0; overflow: visible; clip: auto; clip-path: none; white-space: normal}
+html[data-tema] .supervisao-secao .setor-equipe {display: flex; flex-flow: row wrap; align-items: center; gap: 6px; min-width: 0; width: auto}
+html[data-tema] .setor-equipe select {width: auto; max-width: 100%; flex: 1 1 10ch}
+.funcao-equipe {display: block; color: var(--cor-texto-suave); font-weight: 400}
+html[data-tema] .equipe-tabela td > .supervisao-acoes {width: auto; max-width: none}
+@media (max-width: 599px) {
+    html[data-tema] .equipe-tabela .supervisao-acoes {flex: 1; justify-content: flex-end}
+}
 html[data-tema] .chave-conta {display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 12px 4px 4px; border: 1px solid var(--cor-borda-campo); border-radius: 999px; background: var(--cor-superficie); color: var(--cor-texto); font-weight: 500}
 html[data-tema] .chave-conta__trilho {position: relative; flex: none; width: 44px; height: 26px; border-radius: 999px; background: var(--cor-texto-suave)}
 html[data-tema] .chave-conta__bola {position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--cor-superficie)}
@@ -648,3 +727,146 @@ html[data-tema] .perfil__bloco h2 {margin: 0; font-size: 18px}
 html[data-tema] .perfil__fixos {display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0}
 html[data-tema] .perfil__fixos dt {color: var(--cor-texto-suave)}
 html[data-tema] .perfil__fixos dd {margin: 0; overflow-wrap: anywhere}
+/* Cadastros: as regras de tabela e ações se limitam à consulta desta página. */
+html[data-tema] .cad-cabecalho {max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px}
+.cad-cabecalho > :is(p,h1) {grid-column: 1}
+.cad-novo {grid-column: 2; grid-row: 1 / 4; align-self: center}
+html[data-tema] :is(.cad-novo,.cad-exportar .botao) .botao__rotulo {flex-direction: row; gap: 8px}
+.cad-filtros {box-shadow: var(--sombra-suave)}
+.cad-filtros :is(input,select) {min-height: 44px}
+.cad-resultados {min-width: 0}
+.cad-resumo {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px}
+.cad-resumo h2 {margin: 0 0 4px; font-weight: 500}
+.cad-conta,.cad-valor small {font: 12px/1.5 var(--fonte-mono); color: var(--cor-texto-suave)}
+.cad-exportar {display: grid; justify-items: end; gap: 4px}
+html[data-tema] .cad-exportar .exportar {margin: 0}
+.cad-exportar small {color: var(--cor-texto-suave)}
+html[data-tema] .cad-tabela,html[data-tema] .cad-tabela table {width: 100%}
+html[data-tema] .cad-tabela :is(th,td) {padding: 12px; text-transform: none; letter-spacing: normal; white-space: normal; max-width: none}
+.cad-tabela th {font-weight: 500}
+.cad-tabela td > div {min-width: 0; overflow-wrap: break-word}
+.cad-tabela .cad-id,.cad-tabela .cad-col-acoes {width: 1%; white-space: nowrap}
+.cad-tabela .cad-id {color: var(--cor-texto-suave)}
+.cad-tabela .cad-nome {min-width: 12ch; font-weight: 600}
+.cad-tabela .num {text-align: right}
+.cad-valor {display: inline-flex; flex-direction: column; gap: 4px; align-items: inherit}
+.cad-selo {display: inline-block; width: fit-content; border-radius: 6px; padding: 2px 8px; font: 500 12px/1.5 var(--fonte-corpo); color: var(--cor-texto-suave); background: var(--cor-superficie-suave)}
+.cad-sucesso {background: var(--cor-sucesso-faixa); color: var(--cor-sucesso)}
+.cad-atencao {background: var(--cor-atencao-faixa); color: var(--cor-atencao)}
+.cad-nota {min-width: 13ch; white-space: pre-wrap}
+.cad-nota summary {cursor: pointer; color: var(--cor-marca-forte)}
+.cad-nota p {margin: 8px 0 0}
+.cad-acoes {display: flex; gap: 4px; align-items: center; justify-content: flex-end}
+html[data-tema] .cad-acoes .cad-icone {display: inline-grid; place-items: center; flex: 0 0 44px; min-width: 44px; height: 44px; padding: 0; border: 1px solid var(--cor-borda); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-marca-forte)}
+html[data-tema] .cad-acoes .cad-icone:hover {background: var(--cor-marca-suave); border-color: var(--cor-borda-campo)}
+.cad-menu,.cad-dica {position: fixed; inset: auto; margin: 0; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); box-shadow: var(--sombra-suave); white-space: normal; overflow-wrap: anywhere}
+.cad-menu {padding: 4px}
+.cad-menu button {display: flex; align-items: center; gap: 8px; width: 100%; border: 0; text-align: left; background: var(--cor-superficie); color: var(--cor-texto)}
+.cad-menu button:hover,.cad-menu button:focus-visible {background: var(--cor-superficie-suave)}
+.cad-menu .cad-perigo {color: var(--cor-erro)}
+.cad-dica {z-index: 45; pointer-events: none; padding: 4px 8px; font: 14px/1.4 var(--fonte-corpo)}
+.cad-vazio {padding: 24px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); color: var(--cor-texto-suave)}
+.cad-vazio p {margin: 0}
+.cad-vazio > svg {margin-bottom: 8px; color: var(--cor-texto-suave)}
+.cad-vazio button {margin-top: 12px}
+@media (min-width: 600px) {
+    .cad-tabela td > div {width: max-content; max-width: 24ch}
+    .cad-tabela .cad-nome > div {max-width: 28ch}
+    .cad-tabela :is(.num,.cad-valor small) {white-space: nowrap}
+    .cad-tabela .cad-col-acoes {position: sticky; right: 0; z-index: 1; background: var(--cor-superficie); box-shadow: -1px 0 var(--cor-borda)}
+    .cad-tabela th.cad-col-acoes {background: var(--cor-superficie-suave); z-index: 2}
+    .cad-tabela tbody tr:hover .cad-col-acoes {background: var(--cor-superficie-suave)}
+    .cad-tabela td.num > div {margin-left: auto}
+}
+@media (max-width: 599px) {
+    html[data-tema] .cad-cabecalho {display: block}
+    .cad-novo {width: 100%; margin-top: 16px}
+    .cad-resumo {align-items: flex-start}
+    .cad-exportar {justify-items: start}
+    html[data-tema] .cad-tabela {background: transparent; border: 0; overflow: visible}
+    html[data-tema] .cad-tabela td {padding: 6px 0; width: 100%; text-align: end}
+    .cad-tabela td > div {max-width: 65%; overflow-wrap: anywhere}
+    .cad-tabela .cad-nome {font-size: 1.125rem}
+    html[data-tema] .cad-tabela td.cad-col-acoes {border-top: 1px solid var(--cor-borda); margin-top: 8px; padding-top: 12px}
+    .cad-tabela td > .cad-acoes {max-width: 100%; flex-wrap: wrap}
+}
+
+/* Seleção simples continua nativa. O picker estilizado é progressivo no desktop. */
+.agenda-filtros {padding: 0 16px; margin: 0 0 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); box-shadow: var(--sombra-suave)}
+.agenda-filtros summary {cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600}
+.agenda-filtros summary span {margin-inline-start: 8px; color: var(--cor-texto-suave); font-weight: 400}
+.agenda-filtros form {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px; padding-bottom: 16px}
+.agenda-filtros .campo {min-width: 0}
+.agenda-periodo nav, .agenda-acoes {display: flex; gap: 6px; align-items: center}
+html[data-tema] .agenda-periodo nav a.botao {min-width: 44px; min-height: 44px; justify-content: center}
+.agenda-confirmado {color: var(--cor-info); background: var(--cor-info-faixa)}
+.agenda-mobile tbody td:first-child {font-family: var(--fonte-mono); font-weight: 600}
+.dia-agenda h3 {margin: 0 0 12px}
+.dia-agenda h3 .cad-conta {margin-inline-start: 6px}
+.agenda-dado {display: contents}
+.agenda-petshop h4 {margin: 0 0 8px}
+@media (max-width: 599px) {
+    .agenda-filtros form {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    .agenda-periodo {gap: 8px}
+    .agenda-acoes {flex-wrap: wrap; justify-content: flex-end}
+    .agenda-filtros input[type="date"] {min-width: 0; width: 100%}
+}
+
+html[data-tema] .workspace-main {
+    --seta-selecao: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-tema] .workspace-main select:not([multiple]):not([size]),html[data-tema] .campo .combo-campo {
+    min-height: 44px; max-width: 100%; min-width: 0; box-sizing: border-box; font-family: var(--fonte-corpo); text-overflow: ellipsis;
+    padding: 8px 12px; border-radius: 8px;
+}
+html[data-tema] .campo .combo-campo {padding-right: 36px}
+html[data-tema] .combo-seta {width: 16px; height: 16px; background: currentColor; mask: var(--seta-selecao) center / contain no-repeat}
+html[data-tema] .combo:has(:disabled) .combo-seta {opacity: .6}
+html[data-tema] .combo-lista {overscroll-behavior: contain; scroll-padding: 4px}
+html[data-tema] .combo-lista[data-acima="true"] {top: auto; bottom: calc(100% + 4px)}
+html[data-tema] .combo-opcao {gap: 8px}
+html[data-tema] .combo-opcao[aria-selected="true"]::after {content: "✓" / ""; margin-left: auto; color: var(--cor-marca-forte)}
+@supports (appearance: base-select) {
+    @media (pointer: fine) {
+        html[data-tema] .workspace-main select:not([multiple]):not([size]),
+        html[data-tema] .workspace-main select:not([multiple]):not([size])::picker(select) {appearance: base-select}
+        html[data-tema] .workspace-main select:not([multiple]):not([size]) {
+            align-items: center; gap: 12px; white-space: nowrap; overflow: hidden;
+            color: var(--cor-texto); background: var(--cor-superficie); border: 1px solid var(--cor-borda-campo);
+        }
+        html[data-tema] .workspace-main select:not(:disabled):hover {border-color: var(--cor-texto-suave)}
+        html[data-tema] .workspace-main select:focus-visible {outline: 2px solid var(--cor-marca-forte); outline-offset: 2px}
+        html[data-tema] .workspace-main select::picker-icon {
+            content: ""; width: 16px; height: 16px; flex: none; margin-left: auto; background: var(--cor-texto-suave);
+            mask: var(--seta-selecao) center / contain no-repeat;
+        }
+        html[data-tema] .workspace-main select::picker(select) {
+            margin-block: 4px; padding: 4px; max-height: min(260px, 45dvh); overflow: auto; overscroll-behavior: contain;
+            background: var(--cor-superficie); color: var(--cor-texto); border: 1px solid var(--cor-borda-campo);
+            border-radius: 8px; box-shadow: var(--sombra-suave);
+        }
+        html[data-tema] .workspace-main select:not([multiple]):not([size]) option {min-height: 44px; padding: 8px 12px; border-radius: 6px; white-space: normal; overflow-wrap: anywhere}
+        html[data-tema] .workspace-main option:is(:hover,:focus-visible) {background: var(--cor-marca-suave); color: var(--cor-texto)}
+        html[data-tema] .workspace-main option:checked {font-weight: 600; box-shadow: inset 3px 0 var(--cor-marca-forte)}
+        html[data-tema] .workspace-main option::checkmark {order: 1; margin-left: auto; color: var(--cor-marca-forte)}
+    }
+}
+.aud-filtros {display: grid; grid-template-columns: repeat(3,minmax(0,1fr))}
+.aud-filtros .painel__acoes {grid-column: 1/-1}
+html[data-tema] .aud-filtros .campo input {height: 44px}
+.aud-erro {color: var(--cor-erro); background: var(--cor-erro-faixa)}
+.aud-detalhe > header {display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between}
+html[data-tema] .aud-detalhe dl,.aud-valores {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px}
+.aud-detalhe dt {font-size: 14px}
+.aud-detalhe dl > div:last-child {grid-column: 1/-1}
+.aud-valores > div {min-width: 0; padding: 16px; border: 1px solid var(--cor-borda); border-radius: 8px}
+.aud-valores p {margin: 8px 0 0; color: var(--cor-texto-suave); overflow-wrap: anywhere}
+html[data-tema] .aud-valores .tabela-rolagem {width: 100%; margin-top: 8px}
+html[data-tema] .aud-valores :is(th,td) {white-space: normal; overflow-wrap: anywhere; text-transform: none; padding: 8px}
+@media (max-width: 899px) {
+    .aud-filtros,html[data-tema] .aud-detalhe dl {grid-template-columns: repeat(2,minmax(0,1fr))}
+    .aud-valores {grid-template-columns: 1fr}
+}
+@media (max-width: 599px) {
+    .aud-filtros,html[data-tema] .aud-detalhe dl {grid-template-columns: minmax(0,1fr)}
+}

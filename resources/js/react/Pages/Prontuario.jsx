@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
+import VoltarFicha from '../Components/VoltarFicha';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import { csrf, pedir } from '../Components/usarCartao';
@@ -68,20 +69,31 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
         (r) => { setAdendando(false); setTextoAdendo(''); mostrar('sucesso', r.mensagem); router.reload(); });
 
     return <Workspace titulo="Prontuário">
-        <header className="page-header">
+        <header className="page-header cad-cabecalho ficha-cabecalho">
             <p className="eyebrow">Atendimento</p>
             <h1>{novo ? 'Novo prontuário' : 'Prontuário'} · {pet.nome}</h1>
             <p className="intro">
                 {pet.tutor ? `Tutor: ${pet.tutor}. ` : ''}{agendamento ? `Atendimento de ${agendamento.horario}${agendamento.servico ? ` (${agendamento.servico})` : ''}. ` : 'Sem agendamento vinculado. '}
                 {pet.arquivado ? 'Este pet está arquivado. ' : ''}
-                {!novo && <span className={`status-badge ${prontuario.assinado ? 'status--sucesso' : 'status--expirado'}`}>{prontuario.assinado ? 'Assinado' : 'Rascunho'}</span>}
+                {!novo && <span className={`cad-selo ${prontuario.assinado ? 'cad-sucesso' : 'cad-atencao'}`}>{prontuario.assinado ? 'Assinado' : 'Rascunho'}</span>}
             </p>
+            <div className="cad-novo ficha-acoes"><VoltarFicha padrao={`/pets/${pet.id}`} rotulo="Ficha do pet" /></div>
         </header>
-        <p className="acoes-topo"><a className="botao" href={`/pets/${pet.id}`}><span aria-hidden="true">←</span> Ficha do pet</a></p>
 
         {aviso && <Aviso tipo={aviso.tipo} role={aviso.tipo === 'erro' ? 'alert' : 'status'}>{aviso.texto}</Aviso>}
 
-        <form className="prontuario-form" onSubmit={(e) => { e.preventDefault(); if (editavel) salvar(); }}>
+        {prontuario?.assinado ? <article className="documento-clinico" aria-labelledby="titulo-registro">
+            <header><h2 id="titulo-registro">{TIPOS[prontuario.tipo] ?? prontuario.tipo}</h2>
+                <p>{[prontuario.data, prontuario.veterinario].filter(Boolean).join(' · ')}</p>
+            </header>
+            {(prontuario.tipo === 'internacao' || prontuario.entrada_em || prontuario.alta_em) && <dl className="ficha">
+                <dt>Entrada</dt><dd>{v(prontuario.entrada_em?.replace('T', ' '))}</dd>
+                <dt>Alta</dt><dd>{v(prontuario.alta_em?.replace('T', ' '))}</dd>
+            </dl>}
+            {CAMPOS.map(([k, rotulo]) => <section key={k}><h3>{rotulo}</h3>
+                <p className="texto-ficha">{v(prontuario[k])}</p></section>)}
+        </article> : <form className="prontuario-form registro-clinico" onSubmit={(e) => { e.preventDefault(); if (editavel) salvar(); }}>
+            <h2>Dados do atendimento</h2>
             <div className="campo">
                 <label htmlFor="p-tipo">Tipo do atendimento</label>
                 <select id="p-tipo" value={form.tipo} onChange={muda('tipo')} disabled={!editavel || assinando}>{tipos.map((t) => <option key={t} value={t}>{TIPOS[t] ?? t}</option>)}</select>
@@ -90,6 +102,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
                 <div className="campo"><label htmlFor="p-entrada">Entrada</label><input id="p-entrada" type="datetime-local" value={form.entrada_em} onChange={muda('entrada_em')} disabled={!editavel || assinando} /></div>
                 <div className="campo"><label htmlFor="p-alta">Alta</label><input id="p-alta" type="datetime-local" value={form.alta_em} onChange={muda('alta_em')} disabled={!editavel || assinando} /></div>
             </div>}
+            <h2>Evolução clínica</h2>
             {CAMPOS.map(([k, rotulo, dica]) => <div className="campo" key={k}>
                 <label htmlFor={`p-${k}`}>{rotulo}</label>
                 <textarea id={`p-${k}`} rows={4} maxLength={10000} value={form[k]} onChange={muda(k)} disabled={!editavel || assinando} placeholder={editavel ? dica : ''} />
@@ -99,7 +112,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
                 {!novo && !assinando && permissoes.assinar && <Botao variante="secundario" disabled={ocupado || sujo} onClick={() => setAssinando(true)}>Assinar prontuário…</Botao>}
             </div>}
             {editavel && sujo && <p className="campo-info" role="status">Há alterações não salvas. Salve antes de assinar: o que é assinado é a versão gravada.</p>}
-        </form>
+        </form>}
 
         {assinando && permissoes.assinar && <Conferencia rotulo="Assinar o prontuário" textoSegurar="Assinar o prontuário" ocupado={ocupado} aoConfirmar={assinar} aoCancelar={() => setAssinando(false)}>
             <Aviso tipo="atencao" titulo="Assinar é definitivo.">Depois de assinado, o prontuário não pode mais ser alterado: só dá para registrar um adendo. Salve as alterações antes de assinar.</Aviso>
@@ -111,7 +124,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
         </section>}
 
         {!novo && prontuario.assinado && <section className="bloco" aria-labelledby="titulo-adendos">
-            <h2 id="titulo-adendos">Adendos</h2>
+            <h2 id="titulo-adendos">Adendos <span className="cad-conta">({prontuario.adendos.length})</span></h2>
             {prontuario.adendos.length === 0 ? <p className="vazio">Nenhum adendo registrado.</p>
                 : <ul className="prontuario__adendos-lista" role="list">{prontuario.adendos.map((a, i) => <li key={i} className="prontuario">
                     <p className="prontuario__nota"><span className="mono">{a.em}</span> · {v(a.autor)}</p>

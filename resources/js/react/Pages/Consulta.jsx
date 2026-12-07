@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { tiposCadastro } from '../Components/ResultadoCadastros';
+import { IconeCadastro } from '../Components/AcoesCadastro';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import TabelaConsulta from '../Components/TabelaConsulta';
@@ -13,6 +15,9 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
     const [chave, setChave] = useState(cadastroInicial && entidades[cadastroInicial] ? cadastroInicial : chaves[0]);
     const entidade = entidades[chave];
     const [filtros, setFiltros] = useState({});
+    const ehCadastro = titulo === 'Cadastros';
+    const tipo = tiposCadastro[chave] ?? ['Novo registro', entidade.rotulo, 'registro', 'registros'];
+    const [aplicados, setAplicados] = useState({});
     const [consulta, setConsulta] = useState(null);
     const [erro, setErro] = useState('');
     const [aviso, setAviso] = useState('');
@@ -32,6 +37,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
                 body: JSON.stringify({ tool: entidade.consultar, filtros: enviar }) });
             if (numero !== ultimo.current) return;
             if (dados?.tipo !== 'resultado_leitura' || !Array.isArray(dados.resultado)) throw new Error(dados?.mensagem || 'Não consegui fazer a consulta. Tente de novo.');
+            setAplicados(enviar);
             setConsulta(dados);
             setAviso([mensagemDepois, typeof dados.aviso === 'string' ? dados.aviso : ''].filter(Boolean).join(' '));
         } catch (e) { if (numero === ultimo.current) { setConsulta(null); setErro(e.message); } }
@@ -57,21 +63,30 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             else if (podeArquivarItem) extras.push({ tool: 'arquivar_item_catalogo', rotulo: 'Arquivar' });
         }
         if (chave === 'pets') {
-            if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar' }); }
-            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Arquivar' });
+            if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar pet' }); }
+            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Arquivar pet' });
         }
-        if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Excluir', perigo: true });
+        if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
         return extras;
     };
 
+    const cadastro = {
+        chave, tipo, filtrado: Object.keys(aplicados).length > 0,
+        pendente: entidade.filtros.some(({ campo }) => (filtros[campo] ?? '').trim() !== (aplicados[campo] ?? '')),
+        limpar: () => { setFiltros({}); filtrosRef.current = {}; buscar(); },
+    };
+
     return <Workspace titulo={titulo}>
-        <header className="page-header">
+        <header className="page-header cad-cabecalho">
             <p className="eyebrow">{titulo === 'Lixeira' ? 'Gestão de registros' : 'Organização'}</p>
             <h1>{titulo}</h1>
-            <p className="intro">{intro}</p>
+            <p className="intro">{ehCadastro ? 'Consulte e organize seus registros. Toda alteração passa por revisão e confirmação.' :
+                'Consulte os registros removidos. Restaurar ou excluir definitivamente exige revisão e reautenticação.'}</p>
+            {ehCadastro && entidade.criar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir(entidade.criar)}>
+                <IconeCadastro tipo="novo" />{tipo[0]}</Botao>}
         </header>
 
-        <form id="form-consulta" className="painel" aria-label="Filtros" aria-busy={carregando} onSubmit={(e) => { e.preventDefault(); buscar(); }}>
+        <form id="form-consulta" className="painel cad-filtros" aria-label="Filtros" aria-busy={carregando} onSubmit={(e) => { e.preventDefault(); buscar(); }}>
             {chaves.length > 1 && <div className="campo">
                 <label htmlFor="entidade">Cadastro</label>
                 <select id="entidade" value={chave} onChange={(e) => setChave(e.target.value)}>
@@ -91,8 +106,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
                 </div>)}
             </div>
             <div className="painel__acoes">
-                <Botao type="submit" variante="primario" disabled={carregando}>Buscar</Botao>
-                {entidade.criar && <Botao variante="secundario" disabled={ocupado} onClick={() => abrir(entidade.criar)}>Novo</Botao>}
+                <Botao type="submit" variante="secundario" disabled={carregando}>Buscar</Botao>
             </div>
         </form>
 
@@ -103,7 +117,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
             abrirFormulario={(tool, id) => abrir(tool, { id })} />}
         <div id="historico" aria-live="polite">
-            {consulta && <TabelaConsulta key={`${chave}-${consulta.exportar ?? ''}-${consulta.resultado.length}`} consulta={consulta} ocupado={ocupado} abrirFormulario={(tool, id) => abrir(tool, { id })}
+            {consulta && <TabelaConsulta key={`${chave}-${consulta.exportar ?? ''}-${consulta.resultado.length}`} cadastro={cadastro} consulta={consulta} ocupado={ocupado} abrirFormulario={(tool, id) => abrir(tool, { id })}
                 adicionar={(texto) => setAviso(texto)} prepararPedido={() => {}} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} />}
             {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         </div>

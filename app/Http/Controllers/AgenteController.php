@@ -130,6 +130,9 @@ class AgenteController extends Controller
         // O card reabre com o estado de hoje: a versão que a proposta carregava (receber) é trocada; a da edição vem do editor refeito.
         $argumentos = $rascunho['argumentos'];
         unset($argumentos['versao']);
+        // 07/12 (merge com o malaman-react): o plano de estorno do card refeito é o de hoje, e é ESTE que fica guardado: o Confirmar
+        // seguinte o compara sob trava, então um plano velho guardado faria a nova tentativa ser recusada ("não foi revisado").
+        $argumentos = $this->aiAgentService->prepararPlanoEstorno($tool, $argumentos);
         if ($tool === 'receber_cobranca') {
             $argumentos['versao'] = app(\App\Services\CobrancaService::class)->versaoFinanceira((int) ($argumentos['id'] ?? 0), app(\App\Services\ContextoUsuario::class)->tenantId());
         }
@@ -450,7 +453,7 @@ class AgenteController extends Controller
         // Prévia (23/11): avisos e plano para o card, sem token, sem auditoria, sem gravar. Ramo à parte, que nem chama o
         // service->revisar (é lá que mora a auditoria); ver previa().
         if ($request->boolean('previa')) {
-            return $this->previa($proposta, $rascunho, $valores);
+            return $this->previa($request, $proposta, $rascunho, $valores);
         }
 
         $preparo = $this->prepararRevisao($tool, $rascunho, $valores);
@@ -522,7 +525,7 @@ class AgenteController extends Controller
      *
      * @return JsonResponse|array{revisados: array, recusa: ?array, formulario: ?array}
      */
-    private function prepararRevisao(string $tool, array $rascunho, array $valores): JsonResponse|array
+    private function prepararRevisao(string $tool, array $rascunho, array $valores, bool $renovarPlano = true): JsonResponse|array
     {
         // T2: as linhas do estorno só com item_id e quantidade (nada a mais do navegador vai para a sessão ou a auditoria).
         $revisados = $this->aiAgentService->limparLinhasDoEstorno($tool, $this->aiAgentService->aplicarValores($tool, $rascunho['argumentos'], $valores));
@@ -534,7 +537,9 @@ class AgenteController extends Controller
             // T2: o plano do estorno que o card vai mostrar fica congelado em linhas explícitas (o Confirmar não recalcula "tudo").
             if ($recusa === null) {
                 try {
-                    $revisados = $this->aiAgentService->congelarEstorno($tool, $revisados);
+                    if ($renovarPlano || $tool !== 'estornar_cobranca') {
+                        $revisados = $this->aiAgentService->congelarEstorno($tool, $revisados);
+                    }
                 } catch (\App\Exceptions\RegraDeNegocioException $e) {
                     // Corrida entre o conferir e o congelar (ex.: outro estorno esgotou o registro): a frase de negócio, não um 500.
                     $recusa = ['tipo' => 'erro', 'categoria' => 'business_rule', 'codigo' => 'AI_BUSINESS_RULE', 'http_status' => 422,
@@ -590,12 +595,12 @@ class AgenteController extends Controller
     /**
      * Prévia do Revisar (POST /agente/revisar?previa=1): o card refeito com os valores digitados (plano do estorno,
      * agenda ocupada, estoque negativo, campos da cirurgia), para o front mostrar antes do Confirmar. Sem emitir token,
-     * sem auditar, sem tocar na sessão. Nunca lê senha, PIN nem CRMV: o corpo deles é ignorado e, por segurança,
+     * sem auditar. O plano de estorno mostrado fica na sessão para a confirmação. Nunca lê senha, PIN nem CRMV: o corpo deles é ignorado e, por segurança,
      * até as chaves com esses nomes saem de "valores". Não chama o service->revisar (onde estão as auditorias): "sem
      * auditoria" vale por construção. O formulário() só lê; a prévia de cobrança/venda roda numa transação desfeita
      * num finally (previaDaCobranca/previa).
      */
-    private function previa(string $proposta, array $rascunho, array $valores): JsonResponse
+    private function previa(Request $request, string $proposta, array $rascunho, array $valores): JsonResponse
     {
         $tool = $rascunho['tool'];
 
@@ -607,7 +612,12 @@ class AgenteController extends Controller
 
         try {
             $revisados = $this->aiAgentService->limparLinhasDoEstorno($tool, $this->aiAgentService->aplicarValores($tool, $rascunho['argumentos'], $valores));
+            $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
             $formulario = $this->aiAgentService->formulario($tool, $revisados, [], ConfirmacoesPendentes::loteIds($rascunho));
+            if ($tool === 'estornar_cobranca') {
+                // Guarda exatamente o plano devolvido à tela; confirmar nunca o renova silenciosamente.
+                $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
+            }
         } catch (\Illuminate\Auth\AuthenticationException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -619,7 +629,7 @@ class AgenteController extends Controller
         return response()->json([
             'tipo' => 'previa',
             'proposta' => $proposta,
-            // R1 (24/11): referência do plano de estorno mostrado; o front a devolve no Confirmar (opcional) para provar que o plano não mudou.
+            // Referência auxiliar da tela. O plano guardado no servidor é a autoridade na confirmação.
             ...(($ref = $this->aiAgentService->referenciaDoPlano($tool, $revisados)) === null ? [] : ['plano_ref' => $ref]),
             'risco' => $this->aiAgentService->risco($tool),
             'segurar' => $this->aiAgentService->exigeSegurar($tool, $revisados),
@@ -630,7 +640,7 @@ class AgenteController extends Controller
 
     /**
      * Confirmar em um passo (23/11, decisão do Lucas, opção B): faz o Revisar e o Confirmar na mesma requisição.
-     * Aplica os valores, confere, congela o estorno COM ESTES valores, confere senha/CRMV/PIN e executa. Recusa de
+     * Aplica os valores, confere o estorno contra o plano já apresentado, confere senha/CRMV/PIN e executa. Recusa de
      * validação: 422 com o formulário (valores preservados), auditada como revisao_com_erro, e a proposta segue em
      * rascunho para tentar de novo. A proposta só é "concluída" depois da validação (o duplo clique perde aí: 409); a senha/PIN/CRMV vêm depois, e uma recusa deles encerra a proposta (como no contrato antigo).
      *
@@ -645,7 +655,7 @@ class AgenteController extends Controller
         }
 
         ['proposta' => $proposta, 'rascunho' => $rascunho, 'valores' => $valores] = $lido;
-        $preparo = $this->prepararRevisao($rascunho['tool'], $rascunho, $valores);
+        $preparo = $this->prepararRevisao($rascunho['tool'], $rascunho, $valores, renovarPlano: false);
 
         if ($preparo instanceof JsonResponse) {
             return $preparo;
@@ -655,7 +665,7 @@ class AgenteController extends Controller
             return $resposta;
         }
 
-        // R1: com "plano_ref", o plano recalculado (com os valores recebidos) tem de ser o que a prévia mostrou. Sem ele, como antes.
+        // plano_ref continua auxiliando a tela; a proteção obrigatória usa o plano da sessão sob trava no service.
         $mudou = $this->planoMudou($request, $proposta, $rascunho, $preparo['revisados']);
 
         if ($mudou !== null) {
@@ -682,8 +692,8 @@ class AgenteController extends Controller
     /**
      * R1: 422 AI_PLAN_CHANGED se o Confirmar trouxe "plano_ref" e o plano de estorno recalculado é outro (ex.: alguém estornou
      * uma linha depois da prévia). Auditado como revisao_com_erro; nada é gravado e a proposta continua em rascunho (o
-     * rascunho não é tocado). A resposta traz o formulário com o plano NOVO e o plano_ref novo, para a tela mostrar de novo.
-     * Sem plano_ref (ou tool sem plano) devolve null: nada a conferir.
+     * plano mostrado é guardado no rascunho da cobrança). A resposta exige uma nova confirmação após a revisão.
+     * Sem plano_ref, a conferência obrigatória da cobrança permanece no service, dentro da transação.
      */
     private function planoMudou(Request $request, string $proposta, array $rascunho, array $revisados): ?JsonResponse
     {
@@ -698,6 +708,11 @@ class AgenteController extends Controller
 
         if ($atual === null || (is_string($enviada) && hash_equals($atual, $enviada))) {
             return null;
+        }
+
+        if ($tool === 'estornar_cobranca') {
+            $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
+            $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
         }
 
         $mensagem = 'O plano mudou desde a prévia. Revise de novo.';

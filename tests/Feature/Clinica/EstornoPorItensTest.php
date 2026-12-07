@@ -88,7 +88,7 @@ class EstornoPorItensTest extends TestCase
         $this->cobrancas->adicionarItem($cobranca->id, $this->vermifugo()->id, 2, self::T);
         $this->cobrancas->fechar($cobranca->id, self::T);
 
-        return $this->cobrancas->registrarPagamento($cobranca->id, 'pix', self::T);
+        return $this->receberCobrancaAtual($this->cobrancas, $cobranca->id, 'pix', self::T);
     }
 
     private function linha(Cobranca $cobranca, string $descricao): CobrancaItem
@@ -98,7 +98,7 @@ class EstornoPorItensTest extends TestCase
 
     private function estornar(Cobranca $cobranca, string $modo, array $itens = [], ?User $autorizador = null, ?User $solicitante = null): Cobranca
     {
-        return $this->cobrancas->estornar($cobranca->id, 'Cobrado a mais.', ($solicitante ?? $this->recepcao)->id, ($autorizador ?? $this->supervisor)->id, self::T, true, $modo, $itens);
+        return $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, 'Cobrado a mais.', ($solicitante ?? $this->recepcao)->id, ($autorizador ?? $this->supervisor)->id, self::T, true, $modo, $itens);
     }
 
     public function test_parcial_de_1_entre_2_continua_paga_devolve_1_ao_estoque_e_mostra_o_liquido(): void
@@ -214,7 +214,7 @@ class EstornoPorItensTest extends TestCase
 
         $this->recusa(fn () => $this->estornar($cobranca, 'tudo', [], $this->comPin($this->usuarioClinica('admin'))), 'O Administrador não autoriza');
         $this->recusa(fn () => $this->estornar($cobranca, 'tudo', [], $this->usuarioClinica('dono')), 'O dono ainda não tem PIN');
-        $this->recusa(fn () => $this->cobrancas->estornar($cobranca->id, 'Motivo.', $this->recepcao->id, $this->supervisor->id, self::T, false, 'tudo'), 'precisa da confirmação');
+        $this->recusa(fn () => $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, 'Motivo.', $this->recepcao->id, $this->supervisor->id, self::T, false, 'tudo'), 'precisa da confirmação');
         $this->assertSame(0, Estorno::count());
     }
 
@@ -224,7 +224,7 @@ class EstornoPorItensTest extends TestCase
         $venda = $this->vendaPaga();
         $donoDeFora = $this->comPin($this->usuarioClinica('dono', self::OUTRO_TENANT));
 
-        foreach ([fn () => $this->cobrancas->estornar($cobranca->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
+        foreach ([fn () => $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
             fn () => $this->cobrancas->planoDoEstorno($cobranca->id, 'tudo', [], self::OUTRO_TENANT),
             fn () => $this->vendas->estornar($venda->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
             fn () => $this->vendas->planoDoEstorno($venda->id, 'tudo', [], self::OUTRO_TENANT)] as $acao) {
