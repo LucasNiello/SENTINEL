@@ -233,25 +233,30 @@ class CobrancaService
                 }
             }
             foreach (collect($dados['novos'] ?? [])->sortBy('catalogo_item_id') as $novo) {
-                $item = CatalogoItem::where('tenant_id', $tenantId)->lockForUpdate()->find($novo['catalogo_item_id']);
-                if ($item === null) {
+                $item = CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->lockForUpdate()->find($novo['catalogo_item_id']);
+                // Na lixeira só volta o que já foi aplicado no atendimento (linha dispensada desta cobrança).
+                if ($item === null || ($item->trashed() && ! $cobranca->itens()->where('catalogo_item_id', $item->id)
+                    ->where('excluido_financeiramente', true)->whereNotNull('prontuario_item_id')->exists())) {
                     throw new RegraDeNegocioException('Não encontrei o item do catálogo neste tenant.');
                 }
                 if ($item->setor !== $cobranca->setor) {
                     throw new RegraDeNegocioException('Este item não é do setor desta cobrança.');
                 }
                 $quantidade = $this->quantidadeValida((int) $novo['quantidade']);
-                // Item do prontuário que está fora da conta: volta a própria linha (o estoque já saiu no atendimento).
-                $dispensada = $cobranca->itens()->where('catalogo_item_id', $item->id)->where('excluido_financeiramente', true)
-                    ->whereNotNull('prontuario_item_id')->orderBy('id')->lockForUpdate()->first();
-                if ($dispensada !== null) {
-                    if ($quantidade < $dispensada->quantidade) {
-                        throw new RegraDeNegocioException("{$item->nome_comercial} foi aplicado no atendimento: recoloque com a quantidade aplicada ({$dispensada->quantidade}).");
-                    }
-                    $dispensada->forceFill(['excluido_financeiramente' => false])->save();
-                    $quantidade -= $dispensada->quantidade;
+                // Item do prontuário que está fora da conta: voltam as próprias linhas (o estoque já saiu no atendimento).
+                // O mesmo item pode ter sido registrado em mais de uma linha: todas voltam antes de lançar linha nova.
+                $dispensadas = $cobranca->itens()->where('catalogo_item_id', $item->id)->where('excluido_financeiramente', true)
+                    ->whereNotNull('prontuario_item_id')->orderBy('id')->lockForUpdate()->get();
+                $aplicada = (int) $dispensadas->sum('quantidade');
+                if ($quantidade < $aplicada) {
+                    throw new RegraDeNegocioException("{$item->nome_comercial} foi aplicado no atendimento: recoloque com a quantidade aplicada ({$aplicada}).");
                 }
+                $dispensadas->each(fn (CobrancaItem $l) => $l->forceFill(['excluido_financeiramente' => false])->save());
+                $quantidade -= $aplicada;
                 if ($quantidade >= 1) {
+                    if ($item->trashed()) {
+                        throw new RegraDeNegocioException("{$item->nome_comercial} foi excluído do catálogo: recoloque só a quantidade aplicada.");
+                    }
                     $this->lancar($cobranca, $item, $quantidade);
                 }
             }
@@ -324,10 +329,8 @@ class CobrancaService
             $prontuario = Prontuario::where('tenant_id', $tenantId)->where('agendamento_id', $agendamentoId)->first();
 
             // Clínica (07/12): só se cobra com o prontuário assinado. Cancelado e faltou seguem com a frase do status.
-            if ($agendamento->setor === 'clinica' && ! in_array($agendamento->status, Agendamento::STATUS_LIVRES, true) && ! $prontuario?->estaAssinado()) {
-                throw new RegraDeNegocioException(self::AGUARDE_LIBERACAO);
-            }
-            if ($prontuario !== null && ! $prontuario->estaAssinado()) {
+            if (! in_array($agendamento->status, Agendamento::STATUS_LIVRES, true)
+                && ($agendamento->setor === 'clinica' || $prontuario !== null) && ! $prontuario?->estaAssinado()) {
                 throw new RegraDeNegocioException(self::AGUARDE_LIBERACAO);
             }
             if ($prontuario?->eCortesia()) {

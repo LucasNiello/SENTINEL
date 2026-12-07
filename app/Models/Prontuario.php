@@ -87,6 +87,9 @@ class Prontuario extends Model
         return max(1, $dias);
     }
 
+    /** Preenchido só pelo ProntuarioService::assinar (não é coluna). */
+    public array $baixadosNaAssinatura = [];
+
     /** O veterinário marcou o serviço e todos os itens como não cobrados: o atendimento não gera cobrança. */
     public function eCortesia(): bool
     {

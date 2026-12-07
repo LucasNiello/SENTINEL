@@ -25,6 +25,7 @@ return new class extends Migration
                 app(CatalogoService::class)->criar([
                     'tipo' => 'produto', 'setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => $servico->nome_comercial,
                     'preco_centavos' => (int) $servico->preco_centavos, 'cobranca_por' => 'unidade', 'controla_estoque' => true, 'estoque' => 0,
+                    'permite_desconto' => (bool) $servico->permite_desconto,
                 ], (int) $servico->tenant_id);
                 $servico->forceFill(['inativado_em' => now()])->save();
             }

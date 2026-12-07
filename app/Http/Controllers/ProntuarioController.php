@@ -188,7 +188,8 @@ class ProntuarioController extends Controller
             return response()->json(['tipo' => 'erro', 'mensagem' => 'Prontuário não encontrado.'], 404);
         }
 
-        $this->auditar(self::TOOL_ASSINAR, 'assinar', $prontuario->id, [], 'sucesso', 'Prontuário assinado.');
+        $baixas = $prontuario->baixadosNaAssinatura;
+        $this->auditar(self::TOOL_ASSINAR, 'assinar', $prontuario->id, $baixas === [] ? [] : ['estoque_baixado' => $baixas], 'sucesso', 'Prontuário assinado.');
 
         return response()->json(['tipo' => 'ok', 'id' => $prontuario->id, 'mensagem' => 'Prontuário assinado. Para corrigir, registre um adendo.']);
     }

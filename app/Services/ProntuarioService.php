@@ -115,6 +115,10 @@ class ProntuarioService
         $prontuario->itens()->get()->each->delete();
 
         foreach ($itens as $linha) {
+            $excluido = CatalogoItem::onlyTrashed()->where('tenant_id', $tenantId)->find((int) ($linha['catalogo_item_id'] ?? 0));
+            if ($excluido !== null) {
+                throw new RegraDeNegocioException("{$excluido->nome_comercial} foi excluído do catálogo: remova essa linha.");
+            }
             $item = $this->doTenant(CatalogoItem::class, $linha['catalogo_item_id'] ?? null, $tenantId, 'o item do catálogo');
             if ($item->inativado_em !== null && ! in_array($item->id, $jaEstavam, true)) {
                 throw new RegraDeNegocioException("{$item->nome_comercial} está arquivado.");
@@ -150,7 +154,7 @@ class ProntuarioService
                 'assinado_por_crmv' => trim((string) $veterinario->crmv),
             ]);
             $this->encerrarAtendimento($prontuario->agendamento_id, $tenantId);
-            $this->baixarCortesia($prontuario, $tenantId);
+            $prontuario->baixadosNaAssinatura = $this->baixarSemCobranca($prontuario, $tenantId);
 
             return $prontuario;
         });
@@ -221,16 +225,28 @@ class ProntuarioService
             ->whereIn('status', ['agendado', 'confirmado'])->first()?->update(['status' => 'realizado']);
     }
 
-    /** Tudo marcado como não cobrado: não haverá cobrança, mas o que foi aplicado sai do estoque. */
-    private function baixarCortesia(Prontuario $prontuario, int $tenantId): void
+    /**
+     * Quando não haverá cobrança (tudo marcado como não cobrado, ou agendamento já cancelado/faltou), o que foi aplicado
+     * sai do estoque na assinatura. Devolve o que saiu, para a auditoria.
+     *
+     * @return list<array{catalogo_item_id: int, quantidade: int}>
+     */
+    private function baixarSemCobranca(Prontuario $prontuario, int $tenantId): array
     {
-        if (! $prontuario->eCortesia()) {
-            return;
+        $semAgendaValida = $prontuario->agendamento_id !== null && Agendamento::query()->where('tenant_id', $tenantId)
+            ->whereKey($prontuario->agendamento_id)->whereIn('status', Agendamento::STATUS_LIVRES)->exists();
+        if (! $semAgendaValida && ! $prontuario->eCortesia()) {
+            return [];
         }
+        $baixados = [];
         foreach ($prontuario->itens()->orderBy('catalogo_item_id')->orderBy('id')->get() as $linha) {
             $item = CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->findOrFail($linha->catalogo_item_id);
-            $this->catalogo->baixarEstoque($item, $linha->quantidade, $tenantId);
+            if ($this->catalogo->baixarEstoque($item, $linha->quantidade, $tenantId)) {
+                $baixados[] = ['catalogo_item_id' => $item->id, 'quantidade' => $linha->quantidade];
+            }
         }
+
+        return $baixados;
     }
 
     /** O que a recepção vê: pet, veterinário, data e tipo. Nenhum campo clínico sai daqui. */

@@ -421,4 +421,20 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
             $this->comando($tool)->assertStatus(422)->assertJsonPath('codigo', 'AI_UNSUPPORTED_OPERATION');
         }
     }
+
+    public function test_agendar_para_pet_que_ja_tem_consulta_no_dia_avisa_e_nao_grava(): void
+    {
+        $vet = $this->usuarioClinica('veterinario');
+        $pet = $this->pet();
+        $consulta = $this->item();
+        $dia = now()->addDay()->format('Y-m-d');
+        $this->agendamentoDireto($pet, $vet, $consulta, ['inicio' => $dia.' 10:00', 'fim' => $dia.' 11:00', 'status' => 'agendado']);
+
+        $resposta = $this->comando('agendar_atendimento', ['pet_id' => $pet->id, 'profissional_id' => $vet->id,
+            'catalogo_item_id' => $consulta->id, 'inicio' => $dia.' 15:00'])->assertOk();
+
+        $this->assertStringContainsString('já tem consulta neste dia, às 10:00', implode(' ', (array) $resposta->json('formulario.avisos')));
+        $this->assertSame(1, Agendamento::count());
+    }
+
 }

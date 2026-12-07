@@ -110,7 +110,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             <fieldset className="bloco" disabled={!editavel || assinando}>
                 <legend>Itens usados e cobrança</legend>
                 <p className="campo-info">Marque o que deve ser cobrado. Os valores aparecem só na cobrança.</p>
-                {agendamento && <label><input type="checkbox" checked={form.cobrar_servico} onChange={(e) => setForm({ ...form, cobrar_servico: e.target.checked })} /> Cobrar o atendimento{agendamento.servico ? ` (${agendamento.servico})` : ''}</label>}
+                <label><input type="checkbox" checked={form.cobrar_servico} onChange={(e) => setForm({ ...form, cobrar_servico: e.target.checked })} /> Cobrar o atendimento{agendamento?.servico ? ` (${agendamento.servico})` : ''}</label>
                 {form.itens.length === 0 && <p className="vazio">Nenhum item registrado.</p>}
                 {form.itens.map((item, i) => <div className="prontuario-form__linha" key={i}>
                     <span>{nomes[item.catalogo_item_id] ?? `Item #${item.catalogo_item_id}`}</span>

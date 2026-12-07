@@ -208,4 +208,52 @@ class ProntuarioCobrancaTest extends TestCase
         $this->assertNotNull($servico->fresh()->inativado_em);
         $this->assertSame(2, CatalogoItem::count());
     }
+
+    public function test_agendamento_cancelado_com_rascunho_baixa_na_assinatura_e_audita(): void
+    {
+        [$vet, $agendamento, $vacina] = $this->cenario();
+        $p = $this->atender($vet, $agendamento, [['catalogo_item_id' => $vacina->id, 'quantidade' => 2, 'cobrar' => true]], assinar: false);
+        $agendamento->update(['status' => 'cancelado']);
+
+        $assinado = app(ProntuarioService::class)->assinar($p->id, $vet->id, self::T);
+
+        $this->assertSame([['catalogo_item_id' => $vacina->id, 'quantidade' => 2]], $assinado->baixadosNaAssinatura);
+        $this->assertSame(['cancelado', 8], [$agendamento->fresh()->status, $vacina->fresh()->estoque]);
+        try {
+            $this->cobrar($agendamento);
+            $this->fail('cancelado não se cobra');
+        } catch (RegraDeNegocioException $e) {
+            $this->assertNotSame(CobrancaService::AGUARDE_LIBERACAO, $e->getMessage());
+        }
+        $this->assertSame([0, 8], [Cobranca::count(), $vacina->fresh()->estoque]);
+    }
+
+    public function test_mesmo_item_em_duas_linhas_dispensadas_volta_inteiro_sem_baixar_de_novo(): void
+    {
+        [$vet, $agendamento, $vacina] = $this->cenario();
+        $linha = ['catalogo_item_id' => $vacina->id, 'quantidade' => 1, 'cobrar' => false];
+        $this->atender($vet, $agendamento, [$linha, $linha]);
+        $cobranca = $this->cobrar($agendamento);
+        $this->assertSame([15000, 8], [$cobranca->total_centavos, $vacina->fresh()->estoque]);
+
+        $service = app(CobrancaService::class);
+        $service->editarItens($cobranca->id, ['versao' => $service->editor($cobranca->id, self::T)['versao'], 'linhas' => [],
+            'novos' => [['catalogo_item_id' => $vacina->id, 'quantidade' => 2]]], self::T);
+
+        $this->assertSame([33000, 8, 3], [$cobranca->fresh()->total_centavos, $vacina->fresh()->estoque, $cobranca->itens()->count()]);
+    }
+
+    public function test_emergencia_sem_agendamento_tambem_pode_dispensar_o_atendimento(): void
+    {
+        [$vet, $agendamento, $vacina] = $this->cenario();
+        $service = app(ProntuarioService::class);
+        $p = $service->abrir(['pet_id' => $agendamento->pet_id, 'tipo' => 'emergencia', 'cobrar_servico' => false,
+            'itens' => [['catalogo_item_id' => $vacina->id, 'quantidade' => 1, 'cobrar' => false]]], $vet->id, self::T);
+
+        $assinado = $service->assinar($p->id, $vet->id, self::T);
+
+        $this->assertFalse($assinado->fresh()->cobrar_servico);
+        $this->assertSame(9, $vacina->fresh()->estoque);
+    }
+
 }

@@ -15,10 +15,10 @@
 - Testes pelo `test-runner`; `reviewer` 2 passadas no fim (permissão, auditoria, CRMV).
 
 ## Andamento
-- [ ] Linha de base dos testes
-- [ ] 1 Receita liberada
-- [ ] 2 Itens + "Cobrar" no prontuário
-- [ ] 3 Bloqueio da cobrança, assinar = realizado, vincular emergência
-- [ ] 4 Vacina vira produto
-- [ ] 5 Chat
-- [ ] Revisão e relatório
+- [x] Linha de base dos testes
+- [x] 1 Receita liberada
+- [x] 2 Itens + "Cobrar" no prontuário
+- [x] 3 Bloqueio da cobrança, assinar = realizado, vincular emergência
+- [x] 4 Vacina vira produto
+- [x] 5 Chat
+- [x] Revisão e relatório
