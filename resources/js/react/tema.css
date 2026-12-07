@@ -692,6 +692,18 @@ html[data-tema] .colaboradores__item--aberto .ficha-bloco, html[data-tema] .fich
 html[data-tema] .ficha-bloco--escrita {border-left: 4px solid var(--cor-atencao)}
 html[data-tema] .ficha-acoes-fim {display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end}
 html[data-tema] .ficha-bloco .segredo {padding: 0; border: 0; background: transparent}
+/* Clientes e pets (07/12): a ficha do cliente é um cartão destacado, como a de Colaboradores; os pets abrem dentro da linha com os campos
+   editáveis, afiliados à ficha do cliente (um SALVAR só, no fim dela). */
+html[data-tema] .cliente-ficha {border: 2px solid var(--cor-marca-forte); box-shadow: var(--sombra-suave); background: var(--cor-fundo); gap: 16px}
+html[data-tema] .cliente-ficha .ficha-bloco {padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .cliente-ficha .pet-corpo {padding: 4px 12px 14px}
+html[data-tema] .cliente-ficha .pet-item {background: var(--cor-superficie)}
+html[data-tema] .cliente-ficha .pet-item--arquivado {background: transparent}
+html[data-tema] .ficha-campos .campo--largo {grid-column: 1 / -1}
+html[data-tema] .campo textarea {width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit; background: var(--cor-superficie); color: var(--cor-texto); border: 1px solid var(--cor-borda-campo); border-radius: 8px; resize: vertical}
+html[data-tema] .campo textarea:hover {border-color: var(--cor-texto-suave)}
+html[data-tema] .campo textarea:focus {border-color: var(--cor-marca-forte)}
+html[data-tema] .campo--erro textarea {border: 2px solid var(--cor-erro)}
 html[data-tema] .selo-supervisor {display: inline-block; margin-left: 6px; vertical-align: -2px; fill: var(--cor-marca); stroke: var(--cor-marca-forte); stroke-width: 1.6; stroke-linejoin: round}
 html[data-tema] .ficha-bloco h3 {color: var(--cor-texto); font-size: 13px}
 html[data-tema] .ficha-campos {grid-template-columns: repeat(auto-fit, minmax(240px, 320px))}

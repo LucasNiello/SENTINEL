@@ -57,3 +57,9 @@ Falhas NOVAS encontradas e o que foi feito:
 
 Mensagem de commit sugerida (uma só, sem Co-Authored-By):
 `merge: integra o malaman-react (recebimento versionado, plano de estorno, despesas em centavos, padrão cad-*) à Manveru`
+
+## Atualização 3 (Fase 4 feita; merge commitado e publicado)
+- Merge commitado e publicado na Manveru: `7f253ec`.
+- **Fase 4 feita (sem commit ainda):** `Components/cadastroApi.js` (`gravarCadastro`), `Components/FichaCadastro.jsx` (campos de tutor e pet), `Pages/Clientes.jsx` (fichas afiliadas, um SALVAR, Arquivar/Reativar/Excluir), CSS em `tema.css`, `tipo_pessoa` no payload de `ClientesController::detalhe`. Testes de Clientes/equipe/supervisão/agente: 109/109.
+- Skill `sentinel-visual` §6b, CLAUDE.md e `.claude/decisoes/2026-12-07.md` atualizados; relatório para o Matheus completo (seções 7 e 8).
+- **Falta apenas:** conferir o resultado da suíte completa (rodada em andamento), pôr o número na mensagem do commit, `git add -A`, `git commit` e `git push origin Manveru` (pedem aprovação do Lucas). O Lucas confere as telas à tarde (Clientes, Colaboradores, Financeiro, nos dois temas e no celular).

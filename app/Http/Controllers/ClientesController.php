@@ -114,6 +114,7 @@ class ClientesController extends Controller
             'id' => $tutor->id,
             'nome' => $tutor->nome,
             'documento' => $tutor->documento,
+            'tipo_pessoa' => $tutor->tipo_pessoa,
             'email' => $tutor->email,
             'telefone' => $tutor->telefone,
             'endereco' => $tutor->endereco,

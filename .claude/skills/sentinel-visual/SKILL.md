@@ -86,6 +86,15 @@ A borda é o único sinal de risco. Não varie animação por risco.
 - O card mostra em texto o que vai acontecer (ação + dados principais) antes de o usuário segurar.
 - O servidor aceita a confirmação (token de uso único) sem prazo e sem espera mínima (29/11: a proposta fica guardada até confirmar, cancelar ou apagar, e volta como card ao recarregar). Se o estado mudou (preço, estoque...), o card **não some calado**: mostra a recusa e segue aberto. PIN errado: erro no próprio campo (borda `erro`, texto junto ao campo), sem fechar o card.
 
+## 6b. Telas de cadastro e fichas (decisões do Lucas, 07/12) — React
+
+- **Padrão das telas: `cad-*`** (criado pelo Matheus): `page-header cad-cabecalho` com o botão de ação no canto (`cad-novo` + `IconeCadastro`), filtros em `painel cad-filtros`, `cad-resumo` (título + contagem), tabela `cad-tabela` com selos `cad-selo` (`cad-sucesso`, `cad-atencao`), vazio `cad-vazio`, ações compactas (`AcoesCadastro`). Tela nova segue esse padrão; não inventar outro cabeçalho.
+- **Ficha em cartão** (Colaboradores, Clientes e pets): abre **dentro da linha**, cartão destacado (borda de 2 px na cor da marca, sombra, 16 px de respiro); cada bloco com fundo e título próprios; borda lateral de risco só nos blocos que geram credencial (`ficha-bloco--escrita`). Um **SALVAR** só (texto `SALVAR`), **sem caixa nem mensagem em volta**: apagado sem alteração e **pulsando** (`botao--pendente`, brilho de cometa em laço de 1,6 s; parado com `prefers-reduced-motion`) enquanto há algo a salvar; apagado também durante a confirmação de excluir/arquivar.
+- **Linha de baixo da ficha:** SALVAR na ponta esquerda; na direita, Arquivar e Excluir (botões, sem caixa). **Excluir** abre a confirmação no lugar dos botões: **"Segure para excluir" ou "Cancelar"** (Cancelar com contorno, na ponta direita, onde estava o Excluir). O primeiro clique em Excluir nunca exclui.
+- **Fichas afiliadas** (Clientes): a ficha do cliente carrega as dos pets; **um SALVAR para tudo**, que grava tutor e depois cada pet alterado, em sequência, e diz o que já gravou se um passo falhar. A proposta do agente só nasce **ao salvar** (`gravarCadastro`: formulário + confirmar na mesma ação): abrir uma ficha não deixa card pendurado no chat.
+- **Código gerado (PIN, senha temporária)** aparece **dentro do quadro de onde saiu**, uma vez, com "Já anotei" (nunca no histórico nem na auditoria). **Selo de supervisor:** escudo azul à direita do nome (cor do farol), com "cargo · supervisor setor" na linha de baixo.
+- **Loader:** só o farol, sem caixa nem fundo (`CaixaCarregando`).
+
 ## 7. Mensagens e estados
 
 - Resposta com sucesso: faixa `sucesso-faixa`, texto `sucesso`.

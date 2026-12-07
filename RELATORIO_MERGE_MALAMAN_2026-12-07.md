@@ -49,5 +49,15 @@ Branch: `Manveru`. O merge de `origin/malaman-react` foi resolvido e testado; es
 - **`tema.css`:** os dois blocos ficaram, sem sobreposição de seletores.
 - **`instalar.bat`:** ficou a versão da Manveru (o passo de testes que você ajustou já tinha sido removido do instalador).
 
-## 7. O que vem a seguir (Fase 4)
-Fichas em cartão para **pet e cliente** na tela Clientes, no mesmo padrão de Colaboradores (cartão dentro da linha, SALVAR único, Excluir com "Segure para excluir ou Cancelar", cliente com os pets afiliados). Uma observação técnica para você: `/agente/formulario` **persiste uma proposta aberta**, então a ficha só a cria **ao salvar** (formulário e confirmação na mesma ação), para não deixar propostas penduradas ao abrir várias linhas.
+## 7. Fichas de cliente e pet (feito depois do merge)
+A tela Clientes ganhou o mesmo cartão de Colaboradores, no padrão `cad-*`:
+- A ficha do cliente é um cartão destacado com os campos do tutor; **cada pet abre dentro da linha com os campos editáveis**, afiliados à ficha do cliente.
+- **Um SALVAR só** grava o que mudou: tutor primeiro, depois cada pet alterado, em sequência; se um passo falhar, o que já gravou fica gravado e a tela diz qual falhou.
+- **Arquivar** (com motivo), **Reativar** e **Excluir** ficam na linha de baixo; Arquivar e Excluir pedem "Segure para ... ou Cancelar".
+- **Observação técnica:** `/agente/formulario` **persiste uma proposta aberta** (ela voltaria como card no chat). Por isso a ficha só cria a proposta **ao salvar** (`gravarCadastro` em `Components/cadastroApi.js`: formulário + confirmar na mesma ação), e cancela a proposta na hora se a confirmação for recusada. Permissão, tenant, validação, PIN e auditoria seguem sendo do servidor, pelo mesmo caminho do card.
+- Fora desta fase: as páginas Pet e Tutor (ficha cheia) e as listas de Cadastros continuam com "Editar" abrindo o card.
+
+## 8. Resultado dos testes
+- **Suíte completa (07/12, no fim): 1695 testes, 1685 passaram, 10 falharam, e as 10 são antigas** (existiam antes deste merge): `ReciboTest` ×5 (documento do cliente na nota; 404 no POST do recibo da venda), `ToolsDeCadastroDaClinicaTest` ×2 e `TelasDaClinicaTest` ×1 (catálogo: coluna `inativado_em` e permissão de criar item), `ToolsDeAtendimentoDaClinicaTest` ×1 (campo `documento` no card de venda), `IsolamentoDeTenantTest::test_nenhum_metodo_publico_ficou_sem_caso` (4 métodos de `CatalogoService` sem caso de tenant). Nenhuma falha nova.
+- Antes do merge, a mesma suíte tinha 17 falhas; 7 foram corrigidas (regras de 29/11 e de 03/12 que os testes não acompanhavam), e as 10 restantes seguem pendentes e sem relação com a integração.
+- Não rodou: o teste de concorrência em MySQL (`tests/Concurrency/mysql.php`) e os testes de navegador `.mjs` (sem Playwright nesta máquina); 4 `.mjs` de chat estão marcados DEFASADO.
