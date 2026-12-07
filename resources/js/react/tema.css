@@ -560,3 +560,56 @@ html[data-tema] .prontuario > details[open] > summary {margin-bottom: 12px}
 
 /* 27/11: a linha da lista que abriu o card (Receber, Cancelar...) fica realçada enquanto o card está aberto. */
 html[data-tema] tr.linha-em-edicao {outline: 2px solid var(--cor-marca-forte); outline-offset: -2px; background: color-mix(in srgb, var(--cor-marca-forte) 12%, transparent)}
+
+/* Colaboradores (03/12): lista em linhas; a ficha abre dentro da própria linha. */
+html[data-tema] .colaboradores-filtros {display: grid; grid-template-columns: minmax(220px, 2fr) 1fr 1fr; gap: 12px; margin: 0 0 16px}
+html[data-tema] .colaboradores {border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .colaboradores ul {list-style: none; margin: 0; padding: 0}
+html[data-tema] .colaboradores li {border-top: 1px solid var(--cor-borda); scroll-margin-top: 80px}
+html[data-tema] .colaboradores__cabecalho, html[data-tema] .colaboradores__linha {display: grid; grid-template-columns: 48px minmax(140px, 1.4fr) minmax(160px, 1.6fr) minmax(140px, 1.3fr) 90px 20px; gap: 12px; align-items: center; padding: 10px 16px; text-align: left}
+html[data-tema] .colaboradores__cabecalho {font-family: var(--fonte-mono); font-size: 12px; text-transform: uppercase; color: var(--cor-texto-suave)}
+html[data-tema] .colaboradores__linha {width: 100%; min-height: 56px; border: 0; background: transparent; color: var(--cor-texto); font: inherit; cursor: pointer}
+html[data-tema] .colaboradores__linha:hover, html[data-tema] .colaboradores__linha[aria-expanded="true"] {background: var(--cor-marca-suave)}
+html[data-tema] .colaboradores__linha > span {min-width: 0; overflow-wrap: anywhere}
+html[data-tema] .colaboradores__linha small {display: block; color: var(--cor-texto-suave)}
+html[data-tema] .colaboradores__id {font-family: var(--fonte-mono); color: var(--cor-texto-suave)}
+html[data-tema] .colaboradores__ativo {color: var(--cor-sucesso); font-weight: 500}
+html[data-tema] .colaboradores__inativo {color: var(--cor-texto-suave)}
+html[data-tema] .ficha-colaborador {display: grid; gap: 16px; padding: 16px; border-top: 1px solid var(--cor-borda)}
+html[data-tema] .ficha-colaborador--nova {margin: 0 0 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .ficha-colaborador > div[aria-live]:empty {display: none}
+html[data-tema] .ficha-bloco {display: grid; gap: 12px; margin: 0; padding-top: 12px; border-top: 1px solid var(--cor-borda)}
+html[data-tema] .ficha-colaborador--nova .ficha-bloco {border-top: 0; padding-top: 0}
+html[data-tema] .ficha-bloco h3 {margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--cor-texto-suave)}
+html[data-tema] .ficha-campos {display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: end}
+html[data-tema] .ficha-senha {max-width: 320px}
+html[data-tema] .ficha-conta, html[data-tema] .ficha-linha {display: flex; flex-wrap: wrap; gap: 12px; align-items: center}
+html[data-tema] .ficha-linha--pontas {justify-content: space-between}
+html[data-tema] .ficha-opcoes {display: flex; gap: 16px; align-items: center; margin: 0; padding: 0; border: 0}
+html[data-tema] .ficha-opcoes legend {margin-bottom: 4px; font-weight: 500}
+html[data-tema] .ficha-opcoes label {display: inline-flex; gap: 6px; align-items: center; min-height: 44px}
+html[data-tema] .ficha-confirmar {display: grid; gap: 12px; max-width: 480px; padding: 12px; border: 1px solid var(--cor-borda); border-radius: var(--raio)}
+html[data-tema] .ficha-confirmar p {margin: 0}
+html[data-tema] .colaboradores-resultado {display: grid; gap: 12px; margin: 0 0 16px}
+html[data-tema] .segredo {padding: 16px; border: 2px solid var(--cor-marca-forte); border-radius: var(--raio); background: var(--cor-superficie); color: var(--cor-texto)}
+html[data-tema] .segredo p {margin: 0 0 8px}
+html[data-tema] .segredo__codigo {font-family: var(--fonte-mono); font-variant-numeric: tabular-nums; font-size: 32px; letter-spacing: .2em; overflow-wrap: anywhere}
+html[data-tema] .segredo__atencao {color: var(--cor-atencao); font-weight: 500}
+@media (max-width: 760px) {
+    html[data-tema] .colaboradores-filtros {grid-template-columns: 1fr}
+    html[data-tema] .colaboradores__cabecalho, html[data-tema] .colaboradores__email {display: none}
+    html[data-tema] .colaboradores__linha {grid-template-columns: 32px 1fr auto 16px}
+    html[data-tema] .colaboradores__linha > span:nth-child(4) {grid-column: 2 / -1; grid-row: 2}
+}
+
+/* Meu perfil (03/12): o bloco do avatar, no canto inferior esquerdo, é o link para o perfil. */
+html[data-tema] .sidebar-account .sidebar-perfil {display: flex; flex: 1 1 100%; grid-column: 1 / -1; gap: 12px; align-items: center; min-width: 0; padding: 6px; margin: -6px; border-radius: var(--raio); color: inherit; text-decoration: none}
+html[data-tema] .sidebar-account .sidebar-perfil:hover, html[data-tema] .sidebar-account .sidebar-perfil:focus-visible {background: rgba(168, 200, 230, .14)}
+html[data-tema] .sidebar-perfil__seta {margin-left: auto; font-size: 20px}
+html[data-tema] .account-initials img {display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover}
+html[data-tema] .perfil {display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start}
+html[data-tema] .perfil__bloco {display: grid; gap: 12px; margin: 0; padding: 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .perfil__bloco h2 {margin: 0; font-size: 18px}
+html[data-tema] .perfil__fixos {display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0}
+html[data-tema] .perfil__fixos dt {color: var(--cor-texto-suave)}
+html[data-tema] .perfil__fixos dd {margin: 0; overflow-wrap: anywhere}

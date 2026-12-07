@@ -25,8 +25,16 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AutenticacaoController::class, 'entrar'])->middleware('throttle:login');
 });
 
-Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
+Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\ExigirTrocaDeSenha::class])->group(function () {
     Route::post('/logout', [AutenticacaoController::class, 'sair']);
+
+    // 03/12: "Meu perfil", só o do próprio usuário (nenhuma rota recebe id).
+    Route::get('/perfil', [\App\Http\Controllers\PerfilController::class, 'mostrar'])->middleware(HandleInertiaRequests::class);
+    Route::get('/perfil/foto', [\App\Http\Controllers\PerfilController::class, 'foto'])->middleware('throttle:120,1,perfil-foto');
+    Route::post('/perfil', [\App\Http\Controllers\PerfilController::class, 'salvar'])->middleware('throttle:20,1,perfil');
+    Route::post('/perfil/foto', [\App\Http\Controllers\PerfilController::class, 'enviarFoto'])->middleware('throttle:10,1,perfil');
+    Route::post('/perfil/foto/remover', [\App\Http\Controllers\PerfilController::class, 'removerFoto'])->middleware('throttle:10,1,perfil');
+    Route::post('/perfil/senha', [\App\Http\Controllers\PerfilController::class, 'trocarSenha'])->middleware('throttle:10,1,perfil');
 
     // Migração para React (18/11): página de teste da infraestrutura. 404 com SENTINEL_FRONT=blade (padrão).
     Route::get('/react-teste', ReactTesteController::class)->middleware(HandleInertiaRequests::class);
@@ -56,6 +64,7 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::get('/auditoria', [TelasController::class, 'auditoria'])->middleware([HandleInertiaRequests::class, 'throttle:auditoria']);
         // Item I (clínica vet): a tela usa as rotas JSON /supervisao/* abaixo, que conferem tudo de novo.
         Route::get('/supervisao', [TelasController::class, 'supervisao'])->middleware(HandleInertiaRequests::class);
+        Route::get('/colaboradores', [TelasController::class, 'supervisao'])->middleware(HandleInertiaRequests::class);
 
         // Front de 14/11 (F2): telas de LEITURA da clínica + petshop. Cada uma confere domínio, papel (o da tool de leitura) e tenant.
         // Teto próprio (60/min por usuário, 429 em HTML): as cinco telas gravam uma linha de auditoria por acesso,

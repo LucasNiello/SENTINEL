@@ -57,6 +57,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'tenant_id' => 'integer',
             'ativo' => 'boolean',
+            'trocar_senha' => 'boolean',
             'arquivado_em' => 'datetime',
         ];
     }

@@ -107,8 +107,12 @@ export default function Workspace({ titulo = 'Sentinel', cheia = false, children
                             </div>
                         </div>
                         <div className="sidebar-account">
-                            <span className="account-initials" aria-hidden="true">{usuario.iniciais}</span>
-                            <span className="usuario"><span>{usuario.nome}</span><span className="papel-tag"><span className="sr-only">Papel: </span>{usuario.rotuloPapel}</span>{usuario.crmv && <span className="papel-tag crmv-tag"><span className="sr-only">Registro: </span>CRMV {usuario.crmv}</span>}</span>
+                            <a className="sidebar-perfil" href="/perfil" title="Abrir meu perfil">
+                                <span className="account-initials" aria-hidden="true">{usuario.foto ? <img src={usuario.foto} alt="" /> : usuario.iniciais}</span>
+                                <span className="usuario"><span>{usuario.nome}</span><span className="papel-tag"><span className="sr-only">Papel: </span>{usuario.rotuloPapel}</span>{usuario.crmv && <span className="papel-tag crmv-tag"><span className="sr-only">Registro: </span>CRMV {usuario.crmv}</span>}</span>
+                                <span className="sr-only">Abrir meu perfil</span>
+                                <span className="sidebar-perfil__seta" aria-hidden="true">›</span>
+                            </a>
                             <form method="POST" action="/logout">
                                 <input type="hidden" name="_token" value={csrf} />
                                 <button type="submit">Sair <span aria-hidden="true">↗</span></button>

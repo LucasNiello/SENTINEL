@@ -76,7 +76,7 @@ export default function Painel({ abas, aba, indicadores, valores, maxVagas, func
                 </div>}
                 {aba === 'clinica' && <><FormularioClinica valores={valores} maxVagas={maxVagas} />{empresa && <FormularioEmpresa empresa={empresa} setor="clinica" />}</>}
                 {aba === 'funcionarios' && <>
-                    <p><a className="botao" href="/supervisao">Supervisores e PINs</a></p>
+                    <p><a className="botao" href="/colaboradores">Gerenciar colaboradores</a></p>
                     <ul className="painel-lista">
                         {funcionarios.length === 0 ? <li>Nenhum funcionário cadastrado.</li> : funcionarios.map((f) => <li key={`${f.nome}-${f.papel}`}>
                             <strong>{f.nome}</strong> · {f.papel}{f.supervisor ? ` · supervisor de ${f.supervisor === 'clinica' ? 'clínica' : 'petshop'}` : ''}

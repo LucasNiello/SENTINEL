@@ -35,7 +35,8 @@ class AgenteController extends Controller
     public function index(Request $request)
     {
         if (app(\App\Services\ContextoUsuario::class)->ehAdminDaClinica()) {
-            return redirect('/supervisao');
+            // 03/12: o Administrador não usa o agente; a tela inicial dele avisa que o módulo está em desenvolvimento.
+            return Front::react() ? \Inertia\Inertia::render('InicioAdministrador') : redirect('/supervisao');
         }
 
         return Front::tela('agente', 'Agente', Front::react()

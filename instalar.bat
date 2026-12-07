@@ -4,20 +4,10 @@ pushd "%~dp0"
 if errorlevel 1 exit /b 1
 set "SENTINEL_BOOTSTRAP_FILE=%~f0"
 REM PowerShell stays embedded; secrets never pass through cmd.exe.
-REM Todo o fluxo abaixo fica num unico bloco: o cmd ja o leu inteiro antes de executar, entao o "git merge" que o
-REM instalador faz pode trocar este arquivo no meio da execucao sem quebrar o cmd (codigo 10 = reiniciar com o arquivo novo).
-(
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:SENTINEL_BOOTSTRAP_FILE); & ([scriptblock]::Create(($s -split '(?m)^# POWERSHELL_PAYLOAD\r?$',2)[1]))"
-if errorlevel 10 if not errorlevel 11 (
-    echo.
-    echo O instalador foi atualizado pelo GitHub. Reiniciando com a versao nova...
-    set "SENTINEL_NO_PULL=1"
-    call "%~f0"
-    set "SENTINEL_RESTARTED=1"
-)
 REM So um exit no bloco inteiro: dois exit em blocos aninhados perdem o codigo de saida no cmd.
 set "SENTINEL_FAIL="
-if errorlevel 1 if not defined SENTINEL_RESTARTED set "SENTINEL_FAIL=1"
+if errorlevel 1 set "SENTINEL_FAIL=1"
 call set "SENTINEL_EXIT=%%ERRORLEVEL%%"
 if defined SENTINEL_FAIL (
     echo.
@@ -26,7 +16,6 @@ if defined SENTINEL_FAIL (
 )
 popd
 call exit /b %%SENTINEL_EXIT%%
-)
 # POWERSHELL_PAYLOAD
 # Windows PowerShell 5.1. Only this BAT is needed; helpers are temporary.
 # Current lock: PHP >=8.4.1 <8.6 (Symfony/Nette), Vite 8 Node engines.
@@ -63,7 +52,7 @@ function Redact([string]$text) {
     return ($text -replace '(?i)(://)[^\s/@]+:[^\s/@]+@','$1[REDACTED]@')
 }
 function Log([string]$text) { [IO.File]::AppendAllText($log,('{0:s} [{1}] {2}' -f (Get-Date),$stage,(Redact $text))+"`r`n",$utf8) }
-function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(14,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
+function Step($name) { $script:stage=$name; $script:etapa++; $total=[Math]::Max(13,$script:etapa); Write-Host "`n[$($script:etapa)/$total] $name" -ForegroundColor Cyan; Log 'Inicio' }
 function Ok($text) { Write-Host "[OK] $text" -ForegroundColor Green; Log $text }
 function Aviso($text) { Write-Host "[AVISO] $text" -ForegroundColor Yellow; Log $text; $avisos.Add($text) }
 function Run($exe,[string[]]$arguments,[switch]$AllowFailure) {
@@ -96,15 +85,41 @@ function New-Password {
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     $value=[Convert]::ToBase64String($bytes).TrimEnd('='); $secrets.Add($value); return $value
 }
-function Download($url,$destination,$hash='',$algorithm='SHA256') {
+function Barra([int]$pct,[string]$texto) {
+    # Reescreve a mesma linha do console ("`r"), sem Write-Progress.
+    $pct=[Math]::Max(0,[Math]::Min(100,$pct)); $cheio=[int][Math]::Floor($pct/4)
+    Write-Host ("`r  ["+('#'*$cheio).PadRight(25,'.')+"] "+"$pct% $texto".PadRight(40)) -NoNewline
+}
+function Save-ComBarra($url,$destination) {
+    # Prazos curtos: em rede que derruba a conexao, o padrao do .NET deixava a tela parada por varios minutos.
+    Write-Host "  Conectando em $(([uri]$url).Host)..."
+    $pedido=[Net.WebRequest]::Create($url); $pedido.Timeout=30000; $pedido.ReadWriteTimeout=60000
+    $resposta=$pedido.GetResponse(); $entrada=$null; $saida=$null
+    try {
+        $total=$resposta.ContentLength; $entrada=$resposta.GetResponseStream(); $saida=[IO.File]::Create($destination)
+        $buffer=New-Object byte[] 1048576; $lido=[long]0; $relogio=[Diagnostics.Stopwatch]::StartNew()
+        while (($n=$entrada.Read($buffer,0,$buffer.Length)) -gt 0) {
+            $saida.Write($buffer,0,$n); $lido+=$n
+            if ($relogio.ElapsedMilliseconds -ge 500) {
+                $mb=[int]($lido/1MB)
+                if ($total -gt 0) { Barra ([int](100*$lido/$total)) "($mb de $([int]($total/1MB)) MB)" } else { Write-Host "`r  $mb MB baixados" -NoNewline }
+                $relogio.Restart()
+            }
+        }
+        if ($total -gt 0 -and $lido -ne $total) { throw 'Download incompleto.' }
+        Barra 100 'concluido'; Write-Host ''
+    } finally { if ($saida) { $saida.Dispose() }; if ($entrada) { $entrada.Dispose() }; $resposta.Close() }
+}
+function Download($url,$destination,$hash='',$algorithm='SHA256',[switch]$ComBarra) {
     $uri=[uri]$url
-    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com)$') { throw 'Origem de download nao autorizada.' }
+    if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)(php\.net|getcomposer\.org|nodejs\.org|mysql\.com|microsoft\.com|aka\.ms|curl\.se|google\.com|adoptium\.net)$') { throw 'Origem de download nao autorizada.' }
     for ($attempt=1; $attempt -le 3; $attempt++) {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300
-            if ($hash -and (Get-FileHash -LiteralPath $destination -Algorithm $algorithm).Hash -ne $hash) { throw 'Checksum divergente.' }
+            if ($ComBarra) { Save-ComBarra $url $destination }
+            else { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination -TimeoutSec 300 }
+            if ($hash-and (Get-FileHash -LiteralPath $destination -Algorithm $algorithm).Hash -ne $hash) { throw 'Checksum divergente.' }
             return
-        } catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds 2 }
+        } catch { if ($attempt -eq 3) { throw }; Log "Download falhou (tentativa $attempt de 3): $($_.Exception.Message)"; if ($ComBarra) { Write-Host "`n  Falhou (tentativa $attempt de 3); tentando de novo..." }; Start-Sleep -Seconds 2 }
     }
 }
 function Candidates($name,[string[]]$patterns) {
@@ -238,7 +253,7 @@ function Ensure-Php {
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
     $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
-    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3')   # pdo_sqlite/sqlite3: a suite de testes roda em SQLite em memoria (sem MySQL nem Laragon)
+    $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3','gd')   # pdo_sqlite/sqlite3: testes em SQLite em memoria; gd: foto do Meu perfil
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
     foreach ($package in @($lock.packages)+@($lock.'packages-dev')+@((Get-Content composer.json -Raw | ConvertFrom-Json))) {
         $required+=@($package.require.PSObject.Properties | Where-Object Name -like 'ext-*' | ForEach-Object { $_.Name.Substring(4) })
@@ -492,53 +507,50 @@ function Own-Server([int]$port) {
         if ($process.Name -eq 'php.exe' -and $process.CommandLine -match [regex]::Escape($root.TrimEnd('\')+'\') -and $process.CommandLine -match '(server\.php|artisan.+serve)') { return $true }
     }; return $false
 }
-function Git-Run([string[]]$arguments,[int]$timeoutMs=60000) {
-    $out=Join-Path $tmp 'git-out.txt'; $err=Join-Path $tmp 'git-err.txt'
-    $child=Start-Process $script:git -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-    if (!$child.WaitForExit($timeoutMs)) { try { $child.Kill() } catch {}; return @{Code=124;Text='git excedeu o prazo'} }
-    $child.WaitForExit(); $text=([IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)).Trim(); Log $text
-    return @{Code=$child.ExitCode;Text=$text}
+function Find-Avd([string]$avdHome,[string]$preferido) {
+    # Celular virtual que ja existe e usa a imagem Android 35 com Google Play: o do instalador primeiro, depois qualquer outro.
+    $nomes=@($preferido)+@(Get-ChildItem -Path (Join-Path $avdHome '*.ini') -ErrorAction SilentlyContinue | ForEach-Object BaseName)
+    foreach ($nome in $nomes) {
+        $config=Join-Path $avdHome "$nome.avd\config.ini"
+        if ((Test-Path -LiteralPath (Join-Path $avdHome "$nome.ini")) -and (Test-Path -LiteralPath $config) -and
+            [IO.File]::ReadAllText($config) -match '(?m)^image\.sysdir\.1\s*=\s*system-images[\\/]android-35[\\/]google_apis_playstore[\\/]x86_64') { return $nome }
+    }
+    return $null
 }
-function Update-Codigo {
-    # Melhor esforco, sem GitHub CLI: git fetch + merge --ff-only no upstream da branch atual. Nunca forca, nunca descarta,
-    # nunca pede credencial. Qualquer problema vira aviso e o instalador segue com os arquivos que ja estao na pasta.
-    Step 'Atualizar codigo (GitHub)'
-    if ($env:SENTINEL_NO_PULL -eq '1') { Ok 'Atualizacao do codigo desligada (SENTINEL_NO_PULL=1)'; return $false }
-    $found=Get-Command git.exe -ErrorAction SilentlyContinue
-    if (!$found -or !(Test-Path -LiteralPath (Join-Path $root '.git'))) { Aviso 'Codigo nao atualizado: git nao instalado ou pasta sem repositorio. Seguindo com os arquivos atuais.'; return $false }
-    $script:git=$found.Source; $oldPrompt=$env:GIT_TERMINAL_PROMPT; $oldGcm=$env:GCM_INTERACTIVE
-    $env:GIT_TERMINAL_PROMPT='0'; $env:GCM_INTERACTIVE='never'
-    try {
-        $dirty=Git-Run @('status','--porcelain','--untracked-files=no')
-        if ($dirty.Code -ne 0) { Aviso 'Codigo nao atualizado: git status falhou. Seguindo com os arquivos atuais.'; return $false }
-        if ($dirty.Text) { Aviso 'Codigo nao atualizado: ha alteracoes locais nao salvas (commit ou stash antes). Seguindo com os arquivos atuais.'; return $false }
-        $upstream=Git-Run @('rev-parse','--abbrev-ref','@{u}')
-        if ($upstream.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch atual nao tem upstream no GitHub. Seguindo com os arquivos atuais.'; return $false }
-        if ((Git-Run @('fetch','--quiet')).Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel falar com o GitHub (rede ou login). Seguindo com os arquivos atuais.'; return $false }
-        $behind=Git-Run @('rev-list','--count','HEAD..@{u}')
-        if ($behind.Code -ne 0) { Aviso 'Codigo nao atualizado: nao foi possivel comparar com o GitHub.'; return $false }
-        if ([int]$behind.Text -eq 0) { Ok ('Codigo ja esta igual ao GitHub ('+$upstream.Text+')'); return $false }
-        $self=(Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash
-        $merge=Git-Run @('merge','--ff-only','--quiet','@{u}')
-        if ($merge.Code -ne 0) { Aviso 'Codigo nao atualizado: a branch local divergiu do GitHub (nada foi alterado). Resolva a mao e rode de novo.'; return $false }
-        Ok ("Codigo atualizado: $($behind.Text) commit(s) novos de $($upstream.Text)")
-        return ((Get-FileHash -LiteralPath $env:SENTINEL_BOOTSTRAP_FILE -Algorithm SHA256).Hash -ne $self)
-    } finally { $env:GIT_TERMINAL_PROMPT=$oldPrompt; $env:GCM_INTERACTIVE=$oldGcm }
+function Find-Java([string]$proprio) {
+    # So vale o Java 17+ que realmente executa (ha jbr quebrado do Android Studio que existe em disco e nao abre).
+    $pastas=@($env:JAVA_HOME,$proprio)
+    foreach ($padrao in @('Android\*\jbr','Java\*','Microsoft\jdk-*','Eclipse Adoptium\*')) { $pastas+=@(Get-Item -Path (Join-Path $env:ProgramFiles $padrao) -ErrorAction SilentlyContinue | ForEach-Object FullName) }
+    foreach ($pasta in $pastas) {
+        if (!$pasta -or !(Test-Path -LiteralPath (Join-Path $pasta 'bin\java.exe'))) { continue }
+        try { $r=Run (Join-Path $pasta 'bin\java.exe') @('-version') -AllowFailure } catch { continue }
+        if ($r.Code -eq 0 -and $r.Text -match 'version "(\d+)' -and [int]$Matches[1] -ge 17) { return $pasta }
+    }
+    return $null
 }
-
 function Install-Emulador {
     # Etapa opcional (01/12/2026): emulador Android para apresentar o Sentinel na tela de um celular. Tudo no perfil do usuario
     # (%LOCALAPPDATA%\Android, sem administrador). Qualquer falha aqui vira aviso: nunca derruba a instalacao do Sentinel.
     Step 'Emulador Android (opcional)'
     $androidDir=$env:SENTINEL_ANDROID_DIR; if (!$androidDir) { $androidDir=Join-Path $env:LOCALAPPDATA 'Android' }
-    $sdk=Join-Path $androidDir 'Sdk'; $jdk=Join-Path $androidDir 'jdk-17'; $avd='Sentinel_Pixel7'
+    $jdk=Join-Path $androidDir 'jdk-17'; $avd='Sentinel_Pixel7'
     $avdHome=Join-Path $env:USERPROFILE '.android\avd'; $avdHomeCustom=$false
     if ($env:SENTINEL_ANDROID_DIR) { $avdHome=Join-Path $androidDir 'avd'; $avdHomeCustom=$true }
+    # Antes de perguntar ou baixar: procura um Android SDK completo ja instalado (o do instalador ou o do Android Studio).
+    $sdk=Join-Path $androidDir 'Sdk'; $temSdk=$false
+    $candidatos=@($sdk)
+    if (!$env:SENTINEL_ANDROID_DIR) { $candidatos+=@($env:ANDROID_SDK_ROOT,$env:ANDROID_HOME,'C:\Android\sdk') }
+    foreach ($candidato in $candidatos) {
+        if (!$candidato) { continue }
+        $faltam=@('emulator\emulator.exe','platform-tools\adb.exe','system-images\android-35\google_apis_playstore\x86_64\system.img' | Where-Object { !(Test-Path -LiteralPath (Join-Path $candidato $_)) })
+        if (!$faltam.Count) { $sdk=$candidato; $temSdk=$true; break }
+    }
     $emu=Join-Path $sdk 'emulator\emulator.exe'; $adbExe=Join-Path $sdk 'platform-tools\adb.exe'
     $imagem=Join-Path $sdk 'system-images\android-35\google_apis_playstore\x86_64\system.img'
     $sm=Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'; $am=Join-Path $sdk 'cmdline-tools\latest\bin\avdmanager.bat'
-    $pronto=(Test-Path -LiteralPath $emu) -and (Test-Path -LiteralPath $adbExe) -and (Test-Path -LiteralPath $imagem) -and (Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))
-    if ($pronto) { }
+    $existente=Find-Avd $avdHome $avd; if ($existente) { $avd=$existente }
+    $pronto=$temSdk -and [bool]$existente
+    if ($pronto) { Ok "Emulador Android ja instalado (SDK em $sdk, celular virtual $avd): nada a baixar" }
     elseif ($env:SENTINEL_EMULADOR -eq '1') { }
     elseif ($env:SENTINEL_NONINTERACTIVE) { Ok 'Emulador Android pulado (modo automatico). Para instalar: SENTINEL_EMULADOR=1'; return }
     elseif ($state.emulador -eq 'nao') { Ok 'Emulador Android pulado (voce recusou antes; apague .sentinel\state.json ou use SENTINEL_EMULADOR=1 para mudar)'; return }
@@ -556,27 +568,51 @@ function Install-Emulador {
             # Start-Process com entrada redirecionada: responde "y" as licencas sem depender de aspas do cmd.
             $saida=Join-Path $tmp ('sdk-'+[guid]::NewGuid().ToString('N')+'.txt')
             $filho=Start-Process -FilePath $file -ArgumentList $argumentos -RedirectStandardInput $entrada -RedirectStandardOutput $saida -RedirectStandardError ($saida+'.err') -WindowStyle Hidden -PassThru
-            if (!$filho.WaitForExit($minutos*60000)) { try { $filho.Kill() } catch {}; throw "Tempo esgotado em $(Split-Path $file -Leaf)." }
+            # Enquanto espera, mostra o ultimo percentual que o sdkmanager escreveu (reinicia a cada fase dele) e o tempo decorrido.
+            $relogio=[Diagnostics.Stopwatch]::StartNew(); $mostrou=$false
+            while (!$filho.WaitForExit(2000)) {
+                if ($relogio.Elapsed.TotalMinutes -ge $minutos) { try { $filho.Kill() } catch {}; throw "Tempo esgotado em $(Split-Path $file -Leaf)." }
+                $pct=0
+                try {
+                    $leitor=New-Object IO.StreamReader([IO.File]::Open($saida,'Open','Read','ReadWrite'))
+                    try { $achados=[regex]::Matches($leitor.ReadToEnd(),'(\d{1,3})%') } finally { $leitor.Dispose() }
+                    if ($achados.Count) { $pct=[int]$achados[$achados.Count-1].Groups[1].Value }
+                } catch {}
+                Barra $pct ('- '+$relogio.Elapsed.ToString('mm\:ss')); $mostrou=$true
+            }
+            if ($mostrou) { Write-Host '' }
             $filho.WaitForExit()
             $texto=[IO.File]::ReadAllText($saida)+[IO.File]::ReadAllText($saida+'.err')
             Log ($texto.Substring([Math]::Max(0,$texto.Length-1500)))
             return @{Code=$filho.ExitCode;Text=$texto}
         }
-        if (!(Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe'))) {
-            Write-Host '  Baixando o Java 17 (Microsoft)...'
-            $zip=Join-Path $tmp 'jdk.zip'; Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip
-            $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-            $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
-            if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
-            Move-Item -LiteralPath $pasta.FullName -Destination $jdk
-            if ((Get-AuthenticodeSignature (Join-Path $jdk 'bin\java.exe')).Status -ne 'Valid') { Remove-Item -LiteralPath $jdk -Recurse -Force; throw 'Assinatura do Java invalida.' }
-        }
-        $env:JAVA_HOME=$jdk; $env:ANDROID_SDK_ROOT=$sdk; $env:ANDROID_HOME=$sdk
+        $env:ANDROID_SDK_ROOT=$sdk; $env:ANDROID_HOME=$sdk
         if ($avdHomeCustom) { New-Item -ItemType Directory -Force -Path $avdHome | Out-Null; $env:ANDROID_AVD_HOME=$avdHome }
-        if (!(Test-Path -LiteralPath $sm)) {
+        # Java e ferramentas de linha de comando so servem para baixar o SDK ou criar o celular virtual.
+        if (!$pronto) {
+            $java=Find-Java $jdk
+            if ($java) { Ok "Java ja instalado ($java)" }
+            else {
+                Write-Host '  Baixando o Java 17...'
+                $zip=Join-Path $tmp 'jdk.zip'
+                try { Download 'https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip' $zip -ComBarra }
+                catch {
+                    Write-Host '  A Microsoft nao respondeu; baixando o Java 17 da Adoptium...'
+                    Download 'https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse' $zip -ComBarra
+                }
+                $dest=Join-Path $tmp 'jdk-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+                $pasta=Get-ChildItem -LiteralPath $dest -Directory | Select-Object -First 1
+                if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
+                Move-Item -LiteralPath $pasta.FullName -Destination $jdk
+                if ((Get-AuthenticodeSignature (Join-Path $jdk 'bin\java.exe')).Status -ne 'Valid') { Remove-Item -LiteralPath $jdk -Recurse -Force; throw 'Assinatura do Java invalida.' }
+                $java=$jdk
+            }
+            $env:JAVA_HOME=$java
+        }
+        if (!$pronto -and !(Test-Path -LiteralPath $sm)) {
             Write-Host '  Baixando as ferramentas do Android (Google)...'
             $zip=Join-Path $tmp 'cmdline.zip'
-            Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862'
+            Download 'https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip' $zip '4D6931209EEBB1BFB7C7E8B240A6A3CB3AB24479EA294F3539429574B1EEC862' -ComBarra
             $dest=Join-Path $tmp 'cmdline-x'; Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
             New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'cmdline-tools') | Out-Null
             if (Test-Path -LiteralPath (Join-Path $sdk 'cmdline-tools\latest')) { Remove-Item -LiteralPath (Join-Path $sdk 'cmdline-tools\latest') -Recurse -Force }
@@ -584,13 +620,13 @@ function Install-Emulador {
         }
         $sim=Join-Path $tmp 'yes.txt'; Write-Utf8 $sim ((1..80 | ForEach-Object { 'y' }) -join "`r`n")
         $nao=Join-Path $tmp 'no.txt'; Write-Utf8 $nao 'no'
-        if (!(Test-Path -LiteralPath $imagem) -or !(Test-Path -LiteralPath $emu) -or !(Test-Path -LiteralPath $adbExe) -or !(Test-Path -LiteralPath (Join-Path $sdk 'platforms\android-35'))) {
+        if (!$temSdk) {
             Write-Host '  Aceitando as licencas do Android SDK e baixando o emulador (cerca de 3 GB, aguarde)...'
             $null=Invoke-Sdk $sm @('--licenses') $sim 10
             $r=Invoke-Sdk $sm @('platform-tools','emulator','platforms;android-35','system-images;android-35;google_apis_playstore;x86_64') $sim 60
             if (!(Test-Path -LiteralPath $imagem)) { throw "O sdkmanager nao instalou a imagem do Android (codigo $($r.Code)). Consulte o log." }
         }
-        if (!(Test-Path -LiteralPath (Join-Path $avdHome "$avd.ini"))) {
+        if (!$existente) {
             Write-Host '  Criando o celular virtual (Pixel)...'
             $lista=(Invoke-Sdk $am @('list','device','-c') $nao 3).Text
             $aparelho='pixel'; foreach ($candidato in @('pixel_6','pixel_7')) { if ($lista -match "(?m)^$candidato\s*$") { $aparelho=$candidato } }
@@ -599,7 +635,7 @@ function Install-Emulador {
         }
         # O padrao do avdmanager (1,5 GB) deixa o Android lento no primeiro boot e o Chrome trava: 4 GB e 4 nucleos.
         $cfg=Join-Path $avdHome "$avd.avd\config.ini"
-        if (Test-Path -LiteralPath $cfg) {
+        if ($avd -eq 'Sentinel_Pixel7' -and (Test-Path -LiteralPath $cfg)) {   # celular virtual de outra origem nao e alterado
             $c=[IO.File]::ReadAllText($cfg)
             $c=[regex]::Replace($c,'(?m)^hw\.ramSize\s*=.*$','hw.ramSize = 4096M'); $c=[regex]::Replace($c,'(?m)^hw\.cpu\.ncore\s*=.*$','hw.cpu.ncore = 4')
             [IO.File]::WriteAllText($cfg,$c,$utf8)
@@ -615,19 +651,21 @@ setlocal
 REM Abre o Sentinel (rodando neste PC em 127.0.0.1:8000) dentro do emulador Android, para apresentar na tela do celular.
 REM Pre-requisito: o Sentinel precisa estar no ar (rode o instalar.bat do projeto antes).
 set "SDK=@@SDK@@"
+set "ANDROID_SDK_ROOT=%SDK%"
+set "ANDROID_HOME=%SDK%"
 @@AVDHOMELINE@@
 set "ADB=%SDK%\platform-tools\adb.exe"
 set "EMU=%SDK%\emulator\emulator.exe"
 set "AVD=@@AVD@@"
-set "URL=http://localhost:8000"
+set "URL=http://localhost:@@PORT@@"
 
 echo.
 echo  SENTINEL no emulador Android
 echo  ----------------------------
 
-powershell.exe -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/up' -TimeoutSec 5).StatusCode | Out-Null; exit 0 } catch { exit 1 }"
+powershell.exe -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:@@PORT@@/up' -TimeoutSec 5).StatusCode | Out-Null; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
-    echo  [ERRO] O Sentinel nao esta respondendo em http://127.0.0.1:8000
+    echo  [ERRO] O Sentinel nao esta respondendo em http://127.0.0.1:@@PORT@@
     echo         Rode o instalar.bat do projeto primeiro e tente de novo.
     pause
     exit /b 1
@@ -646,13 +684,13 @@ echo  Esperando o Android iniciar...
 :esperar
 for /f "delims=" %%b in ('"%ADB%" shell getprop sys.boot_completed 2^>nul') do set "BOOT=%%b"
 if not "%BOOT%"=="1" (
-    timeout /t 3 /nobreak >nul
+    "%SystemRoot%System32	imeout.exe" /t 3 /nobreak >nul
     goto esperar
 )
 echo  [OK] Android pronto.
 
-"%ADB%" reverse tcp:8000 tcp:8000 >nul
-echo  [OK] Ponte ligada: localhost:8000 do celular = Sentinel deste PC.
+"%ADB%" reverse tcp:@@PORT@@ tcp:@@PORT@@ >nul
+echo  [OK] Ponte ligada: localhost:@@PORT@@ do celular = Sentinel deste PC.
 
 REM Depois do boot, o Google Play ainda se atualiza por alguns minutos e deixa o Android lento: espera a carga baixar.
 echo  Esperando o Android assentar ^(ate 2 minutos^)...
@@ -665,7 +703,7 @@ echo  Login: vet1@clinica.sentinel.br   Senha: Sentinel@2026
 echo.
 endlocal
 '@
-        $texto=$modelo.Replace('@@SDK@@',$sdk).Replace('@@AVD@@',$avd).Replace('@@AVDHOMELINE@@',$linhaAvd) -replace "`r?`n","`r`n"
+        $texto=$modelo.Replace('@@SDK@@',$sdk).Replace('@@AVD@@',$avd).Replace('@@AVDHOMELINE@@',$linhaAvd).Replace('@@PORT@@',[string]$port) -replace "`r?`n","`r`n"
         $launcher=Join-Path $androidDir 'abrir-sentinel-no-emulador.bat'
         Write-Utf8 $launcher $texto
         if ($env:SENTINEL_ANDROID_DIR) { $script:emuInfo=$launcher }   # pasta personalizada (avancado/teste): nao mexe no atalho da Area de Trabalho
@@ -673,7 +711,7 @@ endlocal
             Copy-Item -LiteralPath $launcher -Destination (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Abrir Sentinel no emulador.bat') -Force
             $script:emuInfo='Abrir Sentinel no emulador.bat (Area de Trabalho)'; $script:emuLauncher=$launcher
         }
-        Ok 'Emulador Android pronto (Pixel, Android 35 com Google Play, 4 GB)'
+        Ok "Emulador Android pronto ($avd, Android 35 com Google Play)"
     } catch {
         Aviso "Nao foi possivel preparar o emulador Android: $($_.Exception.Message) O Sentinel nao foi afetado; rode o instalar.bat de novo para tentar outra vez."
     }
@@ -695,7 +733,6 @@ try {
     if (Test-Path -LiteralPath (Join-Path $local 'state.json')) {
         try { $saved=Get-Content -LiteralPath (Join-Path $local 'state.json') -Raw | ConvertFrom-Json; foreach ($p in $saved.PSObject.Properties) { $state[$p.Name]=$p.Value } } catch { Log 'Estado ilegivel; verificacoes completas serao repetidas.' }
     }
-    if (Update-Codigo) { throw 'SENTINEL_REINICIAR' }
     if (!(Test-Path composer.lock)) { throw 'composer.lock ausente. Restaure o arquivo versionado.' }
     $envNovo=!(Test-Path .env)
     if (!(Test-Path .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
@@ -880,12 +917,9 @@ try {
     Log 'SENTINEL pronto'
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
-    if ($_.Exception.Message -eq 'SENTINEL_REINICIAR') { $exitCode=10 }
-    else {
         $message=Redact $_.Exception.Message
         Write-Host "`nERRO na etapa: $stage`nCausa: $message`nSugestao: consulte $log e execute instalar.bat novamente." -ForegroundColor Red
         if (Test-Path -LiteralPath (Split-Path $log)) { Log ($message+' (linha '+$_.InvocationInfo.ScriptLineNumber+')') }
-    }
 } finally {
     if ($lockHandle) { $lockHandle.Dispose() }
     if ($tmp) {
