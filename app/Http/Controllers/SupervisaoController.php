@@ -65,7 +65,7 @@ class SupervisaoController extends Controller
         // 01/12: "pode_gerir" diz se o gestor pode editar, arquivar e excluir a pessoa (nunca a si, nem o dono; admin só o dono).
         $eu = $this->contexto->usuario();
         $usuarios = $this->equipe->listar($situacao, $this->contexto->tenantId())
-            ->map(fn (User $u) => ['id' => $u->id, 'nome' => $u->name, 'email' => $u->email, 'crmv' => $u->crmv, 'papel' => $u->papel,
+            ->map(fn (User $u) => ['id' => $u->id, 'nome' => $u->name, 'email' => $u->email, 'crmv' => $u->crmv, 'telefone' => (string) $u->telefone, 'papel' => $u->papel,
                 'supervisor_setor' => $u->supervisor_setor, 'tem_pin' => $u->pin_autorizacao !== null,
                 'pode_pin' => SupervisaoService::podeTerPin($u), 'ativo' => $u->ativo !== false,
                 'arquivado' => $u->arquivado_em !== null, 'excluido_em' => $u->deleted_at?->format('Y-m-d'),
@@ -123,15 +123,13 @@ class SupervisaoController extends Controller
         }
         $validador = Validator::make($request->all(), [
             'name' => 'required|string|max:120', 'email' => 'required|string|max:190', 'papel' => 'required|string|max:20', 'crmv' => 'nullable|string|max:20',
-            'senha_atual' => 'required|string|max:255',
-        ], ['*' => 'Preencha nome, e-mail e papel, e informe a sua senha de login.']);
+            'telefone' => 'nullable|string|max:20',
+        ], ['*' => 'Preencha o nome, o e-mail e o papel.']);
         if ($validador->fails()) {
             return $this->erro(422, 'AI_VALIDATION_ERROR', 'validation_error', $validador->errors()->first());
         }
         $dados = $validador->validated();
-        if ($resposta = $this->conferirSenhaDoGestor('editar_usuario', $id, $dados['senha_atual'])) {
-            return $resposta;
-        }
+        // 07/12 (decisão do Lucas): editar o cadastro não pede mais a senha de login; só dono e Administração chegam aqui (barrar acima).
         $gestor = $this->contexto->usuario();
         $antes = User::query()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->first(['name', 'email', 'papel', 'crmv']);
 
@@ -173,16 +171,16 @@ class SupervisaoController extends Controller
             fn (int $gestorId, int $tenant) => $this->equipe->desarquivar($id, $gestorId, $tenant));
     }
 
-    /** POST /supervisao/usuarios/{id}/excluir {senha_atual}: vai para a lixeira (90 dias). */
+    /** POST /supervisao/usuarios/{id}/excluir: vai para a lixeira (90 dias). 07/12 (Lucas): sem senha; a tela exige segurar 2 s. */
     public function excluirUsuario(Request $request, int $id): JsonResponse
     {
-        return $this->acaoNaEquipe('excluir_usuario', 'excluir', $id, $request, 'foi para a lixeira e perdeu o acesso (dá para restaurar em 90 dias).',
+        return $this->acaoNaEquipe('excluir_usuario', 'excluir', $id, null, 'foi para a lixeira e perdeu o acesso (dá para restaurar em 90 dias).',
             fn (int $gestorId, int $tenant) => $this->equipe->excluir($id, $gestorId, $tenant));
     }
 
     public function restaurarUsuario(Request $request, int $id): JsonResponse
     {
-        return $this->acaoNaEquipe('restaurar_usuario', 'restaurar', $id, $request, 'foi restaurado com a conta desligada.',
+        return $this->acaoNaEquipe('restaurar_usuario', 'restaurar', $id, null, 'foi restaurado com a conta desligada.',
             fn (int $gestorId, int $tenant) => $this->equipe->restaurar($id, $gestorId, $tenant), true);
     }
 
@@ -190,13 +188,13 @@ class SupervisaoController extends Controller
     {
         $nome = User::onlyTrashed()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->value('name');
 
-        return $this->acaoNaEquipe('excluir_definitivo_usuario', 'excluir_definitivo', $id, $request, 'foi apagado de vez.',
+        return $this->acaoNaEquipe('excluir_definitivo_usuario', 'excluir_definitivo', $id, null, 'foi apagado de vez.',
             fn (int $gestorId, int $tenant) => $this->equipe->excluirDeVez($id, $gestorId, $tenant), true, $nome);
     }
 
     /**
-     * Ações sobre uma pessoa da equipe: barra quem não é dono/Administrador, pede a senha de login de quem age (quando $request
-     * vem), executa e audita na mesma transação. $naLixeira: o nome vem da lixeira (excluir de vez, restaurar).
+     * Ações sobre uma pessoa da equipe: barra quem não é dono/Administrador, pede a senha de login de quem age (só quando $request
+     * vem; desde 07/12 nenhuma das chamadas atuais manda: excluir, restaurar e apagar de vez confiam no segurar 2 s da tela), executa e audita na mesma transação. $naLixeira: o nome vem da lixeira (excluir de vez, restaurar).
      */
     private function acaoNaEquipe(string $tool, string $acao, int $id, ?Request $request, string $fim, callable $operacao, bool $naLixeira = false, ?string $nomeFixo = null): JsonResponse
     {

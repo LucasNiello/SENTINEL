@@ -497,7 +497,8 @@ html[data-tema] .paginacao {display: flex; flex-wrap: wrap; align-items: center;
 html[data-tema] .empty-state {padding: 16px; border: 1px dashed var(--cor-borda-campo); border-radius: var(--raio); color: var(--cor-texto-suave)}
 
 /* ---------- CARREGAMENTO: farol 2D com o facho varrendo esquerda e direita (ciclo de 1,5 s) ---------- */
-html[data-tema] .caixa-carregando {display: grid; place-items: center; min-height: 160px; padding: 24px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-marca-forte); border-radius: var(--raio); background: var(--cor-superficie); box-shadow: var(--sombra-suave)}
+/* 07/12 (Lucas): só o farol, sem caixa nem fundo; a altura mínima segura o lugar para a página não pular quando o conteúdo chega. */
+html[data-tema] .caixa-carregando {display: grid; place-items: center; min-height: 140px; padding: 24px}
 html[data-tema] .caixa-carregando__farol {width: 56px; height: 56px}
 html[data-tema] .farol-carregando {color: var(--cor-marca-forte); overflow: visible}
 html[data-tema] .farol-carregando .lighthouse-window {fill: var(--cor-fundo)}
@@ -595,8 +596,42 @@ html[data-tema] .segredo {padding: 16px; border: 2px solid var(--cor-marca-forte
 html[data-tema] .segredo p {margin: 0 0 8px}
 html[data-tema] .segredo__codigo {font-family: var(--fonte-mono); font-variant-numeric: tabular-nums; font-size: 32px; letter-spacing: .2em; overflow-wrap: anywhere}
 html[data-tema] .segredo__atencao {color: var(--cor-atencao); font-weight: 500}
+/* Colaboradores (07/12): a ficha aberta vira um cartão destacado (borda de 2 px na cor da marca, sombra, 16 px de respiro);
+   cada bloco tem fundo e título próprios; a borda lateral do bloco segue a linguagem de risco dos cards do agente
+   (escrita = atenção, exclusão = erro). O realce da linha sob o mouse é mais leve que o da linha aberta. */
+html[data-tema] .colaboradores li.colaboradores__item--aberto {margin: 16px 0; border: 2px solid var(--cor-marca-forte); border-radius: var(--raio); box-shadow: var(--sombra-suave); overflow: clip}
+html[data-tema] .colaboradores li.colaboradores__item--aberto:first-child {margin-top: 0}
+html[data-tema] .colaboradores li.colaboradores__item--aberto:last-child {margin-bottom: 0}
+html[data-tema] .colaboradores__item--aberto > .colaboradores__linha {background: var(--cor-marca-suave); border-bottom: 1px solid var(--cor-marca-forte); font-weight: 500}
+html[data-tema] .colaboradores__linha:hover {background: var(--cor-superficie-suave)}
+html[data-tema] .colaboradores__item--aberto > .colaboradores__linha:hover {background: var(--cor-marca-suave)}
+html[data-tema] .colaboradores--com-ficha li:not(.colaboradores__item--aberto) .colaboradores__linha {color: var(--cor-texto-suave)}
+html[data-tema] .colaboradores--com-ficha li:not(.colaboradores__item--aberto) .colaboradores__linha strong {font-weight: 500}
+html[data-tema] .colaboradores__item--aberto .ficha-colaborador {background: var(--cor-fundo); border-top: 0; padding: 16px}
+html[data-tema] .ficha-edicao {display: grid; gap: 16px}
+html[data-tema] .colaboradores__item--aberto .ficha-bloco, html[data-tema] .ficha-colaborador--nova .ficha-bloco {padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .ficha-bloco--escrita {border-left: 4px solid var(--cor-atencao)}
+html[data-tema] .ficha-acoes-fim {display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end}
+html[data-tema] .ficha-bloco .segredo {padding: 0; border: 0; background: transparent}
+html[data-tema] .selo-supervisor {display: inline-block; margin-left: 6px; vertical-align: -2px; fill: var(--cor-marca); stroke: var(--cor-marca-forte); stroke-width: 1.6; stroke-linejoin: round}
+html[data-tema] .ficha-bloco h3 {color: var(--cor-texto); font-size: 13px}
+html[data-tema] .ficha-campos {grid-template-columns: repeat(auto-fit, minmax(240px, 320px))}
+html[data-tema] .ficha-acoes-fim--pontas {justify-content: space-between; align-items: center}
+html[data-tema] .ficha-acoes-fim--ou {align-items: center}
+html[data-tema] .ficha-acoes-fim--ou > span {color: var(--cor-texto-suave)}
+/* Só o botão avisa que há algo a salvar: o brilho dos cometas do login, que acende e apaga em laço (1,6 s) até salvar.
+   Com "reduzir movimento", fica um brilho fixo, sem animação. */
+html[data-tema] .botao--pendente {box-shadow: 0 0 10px 2px color-mix(in srgb, var(--cor-marca) 80%, transparent)}
+@media (prefers-reduced-motion: no-preference) {
+    html[data-tema] .botao--pendente {animation: botao-brilho 1.6s ease-in-out infinite}
+}
+@keyframes botao-brilho {
+    0%, 100% {box-shadow: 0 0 0 0 transparent}
+    50% {box-shadow: 0 0 14px 4px color-mix(in srgb, var(--cor-marca) 90%, transparent)}
+}
 @media (max-width: 760px) {
     html[data-tema] .colaboradores-filtros {grid-template-columns: 1fr}
+    html[data-tema] .ficha-campos {grid-template-columns: 1fr}
     html[data-tema] .colaboradores__cabecalho, html[data-tema] .colaboradores__email {display: none}
     html[data-tema] .colaboradores__linha {grid-template-columns: 32px 1fr auto 16px}
     html[data-tema] .colaboradores__linha > span:nth-child(4) {grid-column: 2 / -1; grid-row: 2}

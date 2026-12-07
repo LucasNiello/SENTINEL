@@ -127,7 +127,7 @@ export default function Agente({ historico = [], propostas = [] }) {
         setTimeout(() => { const c = campo.current; if (c) c.setSelectionRange(c.value.length, c.value.length); }, 0);
     }
 
-    // "Nova conversa": o servidor apaga o que a conversa guardou (as propostas abertas NÃO são descartadas: ficam no banco e voltam ao recarregar); aqui a tela volta ao início.
+    // "Nova conversa": o servidor apaga o que a conversa guardou e cancela as propostas abertas dela (recarregar mantém, nova conversa encerra); aqui a tela volta ao início.
     async function novaConversa() {
         if (requisicao.current) return;
         setConfirmandoNova(false);
@@ -260,8 +260,8 @@ export default function Agente({ historico = [], propostas = [] }) {
                         </form>
                         <p className="composer-note"><span aria-hidden="true">◇</span> Você revisa. Você decide. Nenhuma gravação sem confirmação.
                             {mensagens.length > 0 && (confirmandoNova
-                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Limpar a conversa? As propostas abertas continuam guardadas e voltam ao recarregar.
-                                    <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={novaConversa}>Sim, limpar</button>
+                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Começar uma nova conversa? As propostas ainda abertas nesta serão canceladas.
+                                    <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={novaConversa}>Sim, começar</button>
                                     <button type="button" className="nova-conversa__btn" onClick={() => setConfirmandoNova(false)}>Voltar</button></span>
                                 : <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={() => setConfirmandoNova(true)}>Nova conversa</button>)}
                         </p>

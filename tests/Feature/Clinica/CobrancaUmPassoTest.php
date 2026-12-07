@@ -108,20 +108,18 @@ class CobrancaUmPassoTest extends TestCase
         $this->assertSame(1, AuditLog::where('tool', 'receber_cobranca')->where('resultado', 'sucesso')->count());
     }
 
-    public function test_cancelamento_e_estornos_continuam_com_revisao_e_protecao(): void
+    // 06/12 (Lucas): nenhum card tem Revisar; cancelar e estornar também confirmam em um passo, mantendo o segurar de 2 s e o PIN.
+    public function test_cancelamento_e_estornos_confirmam_em_um_passo_e_continuam_com_protecao(): void
     {
         $cobranca = $this->fechada();
-        $card = $this->comando('cancelar_cobranca', ['id' => $cobranca->id])->assertOk()->assertJsonPath('segurar', true);
-        $this->assertFalse($card->json('passo_unico') === true);
+        $card = $this->comando('cancelar_cobranca', ['id' => $cobranca->id])->assertOk()->assertJsonPath('segurar', true)->assertJsonPath('passo_unico', true);
         $proposta = $card->json('proposta');
-        $this->postJson('/agente/confirmar', ['token' => $proposta])->assertStatus(422);
         $this->assertSame('fechada', $cobranca->fresh()->status);
-        $revisada = $this->postJson('/agente/revisar', ['proposta' => $proposta])->assertOk()->assertJsonPath('segurar', true);
-        $this->postJson('/agente/confirmar', ['token' => $revisada->json('token')])->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => ['id' => $cobranca->id]])->assertOk();
         $this->assertSame('cancelada', $cobranca->fresh()->status);
         $agente = app(AiAgentService::class);
         foreach (['estornar_cobranca', 'estornar_venda'] as $tool) {
-            $this->assertFalse($agente->confirmaEmUmPasso($tool));
+            $this->assertTrue($agente->confirmaEmUmPasso($tool));
             $this->assertTrue($agente->exigeSegurar($tool, []));
             $this->assertTrue($agente->exigeReautenticacao($tool));
         }

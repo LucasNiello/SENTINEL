@@ -245,7 +245,7 @@ class SupervisaoEndpointsTest extends TestCase
 
         $lista = $this->getJson('/supervisao/supervisores')->assertOk()->json('usuarios');
         // 01/12: o e-mail e o CRMV vão para o formulário de editar; continua sem hash, sem PIN e sem senha.
-        $this->assertSame(['id', 'nome', 'email', 'crmv', 'papel', 'supervisor_setor', 'tem_pin', 'pode_pin', 'ativo', 'arquivado', 'excluido_em', 'restaurar_ate', 'pode_ativar', 'pode_gerir'],
+        $this->assertSame(['id', 'nome', 'email', 'crmv', 'telefone', 'papel', 'supervisor_setor', 'tem_pin', 'pode_pin', 'ativo', 'arquivado', 'excluido_em', 'restaurar_ate', 'pode_ativar', 'pode_gerir'],
             array_keys($lista[0]), 'sem hash nem PIN');
 
         $this->postJson("/supervisao/supervisores/{$outro->id}", ['setor' => 'petshop'])->assertOk();

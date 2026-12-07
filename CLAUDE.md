@@ -38,6 +38,10 @@
   mora na tabela `propostas_abertas` (`PropostaAberta`; conteúdo criptografado),
   presa ao tenant e ao usuário que a criou, e reaparece como card ao recarregar.
   Só sai por confirmar, cancelar ou apagar (apagar = cancelar na auditoria).
+  **"Nova conversa" encerra a atual (decisão do Lucas, 07/12):** cancela as
+  propostas que o agente fez nela (auditadas como "cancelado"), que não voltam
+  ao recarregar; recarregar sem usar "Nova conversa" mantém tudo. Cards abertos
+  por uma tela (origem `formulario`) não são da conversa e não são tocados.
   Antes de gravar, o Confirmar confere se o estado de que a proposta depende
   (preço, estoque, versão da cobrança, o que resta estornar) ainda é o mesmo; se
   mudou, recusa (`AI_STATE_CHANGED`) e a proposta segue aberta.
@@ -98,6 +102,11 @@
     redefinem senha, arquivam (conta desligada e escondida, sem prazo),
     excluem (lixeira de 90 dias, na própria tela: filtro Excluídos), restauram
     e apagam de vez (só sem vínculo; o comando diário também apaga o vencido).
+    **Desde 07/12 (decisão do Lucas: dono e Administração têm PC de uso
+    exclusivo):** editar o cadastro, excluir, restaurar e apagar de vez NÃO
+    pedem senha (excluir e apagar de vez só exigem segurar 2 s); continuam
+    pedindo a senha de login: cadastrar funcionário novo, gerar PIN e gerar
+    senha temporária.
     Travas: ninguém mexe na própria conta nem na do dono; a conta de um
     Administrador, e a criação de um, é só do dono. `EquipeService`,
     `SupervisaoController`; `users.arquivado_em` e `SoftDeletes` em `User`

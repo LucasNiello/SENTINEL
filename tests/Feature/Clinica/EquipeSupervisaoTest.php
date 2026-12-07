@@ -205,10 +205,8 @@ class EquipeSupervisaoTest extends TestCase
         $recepcao = $this->usuarioClinica('recepcao');
         $this->como('dono');
 
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}/excluir", ['senha_atual' => 'errada'])->assertStatus(403);
-        $this->assertNull($recepcao->fresh()->deleted_at);
-
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}/excluir", ['senha_atual' => self::SENHA])->assertOk();
+        // 07/12 (Lucas): excluir, restaurar e apagar de vez não pedem senha (só dono e Administração; a tela exige segurar 2 s).
+        $this->postJson("/supervisao/usuarios/{$recepcao->id}/excluir")->assertOk();
         $this->assertNull(User::query()->find($recepcao->id), 'sai das consultas e do login');
         $this->assertNotNull(User::onlyTrashed()->find($recepcao->id));
         $this->assertFalse(Auth::guard()->getProvider()->retrieveById($recepcao->id) instanceof User);
@@ -217,28 +215,26 @@ class EquipeSupervisaoTest extends TestCase
         $this->assertSame([$recepcao->id], $lixeira->pluck('id')->all());
         $this->assertNotNull($lixeira->first()['restaurar_ate']);
 
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}/restaurar", ['senha_atual' => 'errada'])->assertStatus(403);
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}/restaurar", ['senha_atual' => self::SENHA])->assertOk();
+        $this->postJson("/supervisao/usuarios/{$recepcao->id}/restaurar")->assertOk();
         $restaurado = User::query()->find($recepcao->id);
         $this->assertNotNull($restaurado);
         $this->assertFalse($restaurado->ativo);
     }
 
-    public function test_apagar_de_vez_pede_senha_e_nao_apaga_quem_tem_historico(): void
+    public function test_apagar_de_vez_nao_pede_senha_e_nao_apaga_quem_tem_historico(): void
     {
         $semHistorico = $this->usuarioClinica('recepcao');
         $comHistorico = $this->usuarioClinica('veterinario');
         $this->agendamentoDireto($this->pet(), $comHistorico, $this->item());
         $this->como('admin');
         foreach ([$semHistorico, $comHistorico] as $u) {
-            $this->postJson("/supervisao/usuarios/{$u->id}/excluir", ['senha_atual' => self::SENHA])->assertOk();
+            $this->postJson("/supervisao/usuarios/{$u->id}/excluir")->assertOk();
         }
 
-        $this->postJson("/supervisao/usuarios/{$semHistorico->id}/excluir-definitivo", ['senha_atual' => 'errada'])->assertStatus(403);
-        $this->postJson("/supervisao/usuarios/{$semHistorico->id}/excluir-definitivo", ['senha_atual' => self::SENHA])->assertOk();
+        $this->postJson("/supervisao/usuarios/{$semHistorico->id}/excluir-definitivo")->assertOk();
         $this->assertNull(User::withTrashed()->find($semHistorico->id));
 
-        $this->postJson("/supervisao/usuarios/{$comHistorico->id}/excluir-definitivo", ['senha_atual' => self::SENHA])->assertStatus(422);
+        $this->postJson("/supervisao/usuarios/{$comHistorico->id}/excluir-definitivo")->assertStatus(422);
         $this->assertNotNull(User::onlyTrashed()->find($comHistorico->id), 'o histórico fica: o cadastro continua na lixeira');
     }
 
@@ -302,19 +298,20 @@ class EquipeSupervisaoTest extends TestCase
         $this->assertSame($recepcao->id, AuditLog::query()->where('tool', 'criar_tutor')->value('user_id'));
     }
 
-    public function test_editar_pede_a_senha_de_login_e_a_auditoria_guarda_o_antes(): void
+    public function test_editar_nao_pede_senha_grava_o_telefone_e_a_auditoria_guarda_o_antes(): void
     {
         $recepcao = $this->usuarioClinica('recepcao');
         $emailAntes = $recepcao->email;
         $this->como('admin');
-        $corpo = ['name' => 'Nome Novo', 'email' => 'trocado@harasvet.test', 'papel' => 'recepcao'];
+        $corpo = ['name' => 'Nome Novo', 'email' => 'trocado@harasvet.test', 'papel' => 'recepcao', 'telefone' => '(11) 98888-7777'];
 
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}", $corpo)->assertStatus(422);
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}", [...$corpo, 'senha_atual' => 'errada'])->assertStatus(403);
+        // 07/12 (Lucas): editar o cadastro não pede senha; o telefone é opcional e validado.
+        $this->postJson("/supervisao/usuarios/{$recepcao->id}", [...$corpo, 'telefone' => 'abc'])->assertStatus(422);
         $this->assertSame($emailAntes, $recepcao->fresh()->email);
 
-        $this->postJson("/supervisao/usuarios/{$recepcao->id}", [...$corpo, 'senha_atual' => self::SENHA])->assertOk();
+        $this->postJson("/supervisao/usuarios/{$recepcao->id}", $corpo)->assertOk();
         $this->assertSame('trocado@harasvet.test', $recepcao->fresh()->email);
+        $this->assertSame('(11) 98888-7777', $recepcao->fresh()->telefone);
         $log = AuditLog::query()->where('tool', 'editar_usuario')->where('resultado', 'sucesso')->sole();
         $this->assertArrayHasKey('email_anterior', (array) $log->parametros);
         $this->assertStringNotContainsString(self::SENHA, (string) json_encode(AuditLog::all()->toArray()));
