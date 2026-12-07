@@ -388,11 +388,19 @@ class AgendaService
      */
     public function localizarEmAberto(?int $id, ?string $busca, int $tenantId, ?array $setores = null): Collection
     {
+        [$nome, $quando] = $this->separarQuando((string) $busca);
+
         return $this->comColunasDaAgenda(Agendamento::query())
             ->where('agendamentos.tenant_id', $tenantId)
             ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereIn('agendamentos.status', array_keys(self::TRANSICOES))
-            ->when($id, fn ($query) => $query->where('agendamentos.id', $id), fn ($query) => $this->nomeContem($query, (string) $busca, 'pets.nome'))
+            ->when($id, fn ($query) => $query->where('agendamentos.id', $id), function ($query) use ($nome, $quando) {
+                $this->filtrarPorQuando($query, $quando);
+                // Só data/hora na busca: o filtro de nome fica de fora.
+                if ($nome !== '' || $quando === []) {
+                    $this->nomeContem($query, $nome, 'pets.nome');
+                }
+            })
             ->orderBy('agendamentos.inicio')
             ->limit(6)
             ->get($this->selecaoDaAgenda())
@@ -944,7 +952,8 @@ class AgendaService
      */
     public function localizarParaRemarcar(?int $id, ?string $busca, int $tenantId, ?array $setores = null): Collection
     {
-        $palavras = $id ? [] : $this->palavrasDaBusca((string) $busca);
+        [$texto, $quando] = $this->separarQuando($id ? '' : (string) $busca);
+        $palavras = $this->palavrasDaBusca($texto);
 
         // "O último", "o mais recente": ordem de criação, não palavra para casar com nome. Sobram as demais palavras como filtro.
         $maisRecente = ! $id && $this->pedeOMaisRecente($palavras);
@@ -952,7 +961,7 @@ class AgendaService
             $palavras = array_values(array_filter($palavras, fn (string $p) => ! in_array(Str::ascii($p), self::PALAVRAS_DO_MAIS_RECENTE, true)));
         }
 
-        if (! $id && ! $maisRecente && $palavras === []) {
+        if (! $id && ! $maisRecente && $palavras === [] && $quando === []) {
             return new Collection;
         }
 
@@ -961,6 +970,7 @@ class AgendaService
             ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereIn('agendamentos.status', array_keys(self::TRANSICOES))
             ->when($id, fn ($query) => $query->where('agendamentos.id', $id));
+        $this->filtrarPorQuando($consulta, $quando);
 
         foreach ($palavras as $palavra) {
             $consulta->where(function ($grupo) use ($palavra) {
@@ -1409,6 +1419,50 @@ class AgendaService
         $palavras = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($busca), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         return array_values(array_unique(array_filter($palavras, fn (string $p) => mb_strlen($p) >= 3 && ! in_array($p, $ignoradas, true))));
+    }
+
+    /**
+     * Separa da busca o dia e a hora em que o agendamento ESTÁ marcado ("Zeus consulta 16/12 15h"): dd/mm(/aaaa), "dia 16",
+     * "15h", "15h30" e "15:30". O horário gravado é o local (app.timezone). Devolve o texto que sobra e o que foi reconhecido.
+     *
+     * @return array{0: string, 1: array<string, int|string>}
+     */
+    private function separarQuando(string $busca): array
+    {
+        $quando = [];
+        $texto = preg_replace_callback('~(?:\b(?:no |do |de )?dia |\b(?:de|do|em) )?\b(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}|\d{2}))?\b~iu', function (array $m) use (&$quando) {
+            $quando += ['dia' => (int) $m[1], 'mes' => (int) $m[2]];
+            if (isset($m[3])) {
+                $quando['ano'] = strlen($m[3]) === 2 ? 2000 + (int) $m[3] : (int) $m[3];
+            }
+
+            return ' ';
+        }, $busca);
+        $texto = preg_replace_callback('~\b(?:no |do |de )?dia (0?[1-9]|[12]\d|3[01])\b~iu', function (array $m) use (&$quando) {
+            $quando += ['dia' => (int) $m[1]];
+
+            return ' ';
+        }, (string) $texto);
+        $texto = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(?:às|as|das) )?([01]?\d|2[0-3])(?::([0-5]\d)|\s?h(?:oras?|rs?)?\s?([0-5]\d)?)(?![\p{L}\p{N}])~iu', function (array $m) use (&$quando) {
+            $minuto = ($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? '');
+            $hora = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+            // "15h" vale a hora cheia inteira (15:00 a 15:59); "15h30" é exato.
+            $quando += ['de' => $hora.':'.($minuto !== '' ? $minuto : '00').':00', 'ate' => $hora.':'.($minuto !== '' ? $minuto : '59').':59'];
+
+            return ' ';
+        }, (string) $texto);
+
+        return [trim((string) preg_replace('~[\s,;]+~u', ' ', (string) $texto)), $quando];
+    }
+
+    /** @param  array<string, int|string>  $quando  o que separarQuando() reconheceu */
+    private function filtrarPorQuando(Builder $consulta, array $quando): void
+    {
+        $consulta
+            ->when(isset($quando['dia']), fn ($q) => $q->whereDay('agendamentos.inicio', $quando['dia']))
+            ->when(isset($quando['mes']), fn ($q) => $q->whereMonth('agendamentos.inicio', $quando['mes']))
+            ->when(isset($quando['ano']), fn ($q) => $q->whereYear('agendamentos.inicio', $quando['ano']))
+            ->when(isset($quando['de']), fn ($q) => $q->whereRaw('time(agendamentos.inicio) between ? and ?', [$quando['de'], $quando['ate']]));
     }
 
     /** "8 h" ou "45 min": a duração máxima como aparece na frase de recusa. */

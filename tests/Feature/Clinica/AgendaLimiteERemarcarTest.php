@@ -292,6 +292,29 @@ class AgendaLimiteERemarcarTest extends TestCase
         $this->assertCount(0, $this->agenda->localizarParaRemarcar(null, '100%', self::T), 'o % não é curinga');
     }
 
+    public function test_o_dia_e_a_hora_marcados_ditos_na_busca_identificam_o_agendamento_mesmo_alem_do_sexto(): void
+    {
+        $rafael = User::factory()->papel('veterinario')->doTenant(self::T)->create(['name' => 'Rafael Lima', 'crmv' => 'CRMV-SP 1']);
+        $consulta = $this->item(['nome_comercial' => 'Consulta clínica']);
+        $zeus = $this->pet(null, self::T, ['nome' => 'Zeus']);
+        $marcar = fn (string $inicio) => $this->agendamentoDireto($zeus, $rafael, $consulta, ['inicio' => $inicio, 'fim' => substr($inicio, 0, 14).'59', 'status' => 'agendado']);
+        foreach (range(1, 6) as $dia) {
+            $marcar("2026-12-0{$dia} 10:00");
+        }
+        $alvo = $marcar('2026-12-16 15:00');
+        $maisTarde = $marcar('2026-12-16 17:30');
+
+        foreach (['Zeus consulta 16/12 15h', 'zeus 16/12/2026 às 15:00', 'Zeus consulta de 16/12 as 15 horas', 'Zeus dia 16 15h', '16/12 15h'] as $busca) {
+            $this->assertSame([$alvo->id], $this->agenda->localizarParaRemarcar(null, $busca, self::T)->pluck('id')->all(), $busca);
+        }
+        $this->assertSame([$alvo->id, $maisTarde->id], $this->agenda->localizarParaRemarcar(null, 'zeus 16/12', self::T)->pluck('id')->all(), 'sem hora, o dia todo');
+        $this->assertSame([$maisTarde->id], $this->agenda->localizarParaRemarcar(null, 'zeus 17h30', self::T)->pluck('id')->all());
+        $this->assertCount(0, $this->agenda->localizarParaRemarcar(null, 'zeus 16/12 9h', self::T), 'hora errada não cai em outro agendamento');
+        $this->assertCount(6, $this->agenda->localizarParaRemarcar(null, 'zeus', self::T), 'sem data, segue como antes');
+        $this->assertSame([$alvo->id], $this->agenda->localizarEmAberto(null, 'Zeus 16/12 às 15h', self::T)->pluck('id')->all(), 'mudar o status acha do mesmo jeito');
+        $this->assertSame([$alvo->id], $this->agenda->localizarEmAberto(null, '16/12 15h', self::T)->pluck('id')->all());
+    }
+
     public function test_o_ultimo_ou_o_mais_recente_e_o_ultimo_criado_em_aberto_do_tenant_e_nao_palavra_de_busca(): void
     {
         $rafael = User::factory()->papel('veterinario')->doTenant(self::T)->create(['name' => 'Rafael Lima', 'crmv' => 'CRMV-SP 1']);
