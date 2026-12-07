@@ -183,8 +183,9 @@ class ClinicaSeeder extends Seeder
             'consulta' => $servico('clinica', 'consulta', 'Consulta clínica', 15000),
             'retorno' => $servico('clinica', 'consulta', 'Retorno', 8000),
             'emergencia' => $servico('clinica', 'consulta', 'Consulta de emergência', 25000),
-            'v10' => $servico('clinica', 'vacina', 'Vacina V10', 9000),
-            'antirrabica' => $servico('clinica', 'vacina', 'Vacina antirrábica', 7000),
+            // Vacina é produto aplicado no atendimento (07/12), não serviço de agenda.
+            'v10' => $produto('clinica', 'farmacia', 'Vacina V10', 9000, 30),
+            'antirrabica' => $produto('clinica', 'farmacia', 'Vacina antirrábica', 7000, 30),
             'hemograma' => $servico('clinica', 'exame', 'Hemograma completo', 6500),
             'microchip' => $servico('clinica', 'microchipagem', 'Microchipagem', 12000),
             'castracao' => $servico('clinica', 'cirurgia', 'Castração', 45000),

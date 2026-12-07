@@ -489,6 +489,7 @@ class AgendaService
             throw new RegraDeNegocioException("{$pet->nome} está arquivado: reative o cadastro antes de agendar.");
         }
         $servico = $this->servicoDoTenant($dados['catalogo_item_id'] ?? null, $tenantId);
+        $this->conferirServicoAtivo($servico);
         // Em branco = "qualquer profissional" (escolhido abaixo, depois do início). Encaixe de emergência não escolhe: exige o profissional.
         if (blank($dados['profissional_id'] ?? null) && ($dados['origem'] ?? 'normal') === 'encaixe_emergencia') {
             throw new RegraDeNegocioException('O encaixe de emergência exige o profissional: escolha quem atendeu.');
@@ -586,6 +587,14 @@ class AgendaService
         }
 
         return $servico;
+    }
+
+    /** Só para marcação NOVA (agendar e trocar o serviço): o que já está na agenda segue remarcável e cancelável. */
+    private function conferirServicoAtivo(CatalogoItem $servico): void
+    {
+        if ($servico->inativado_em !== null) {
+            throw new RegraDeNegocioException("{$servico->nome_comercial} está arquivado: escolha um serviço ativo.");
+        }
     }
 
     private function profissionalDoSetor(mixed $id, string $setor, int $tenantId): User
@@ -898,6 +907,7 @@ class AgendaService
         if ((int) $servico->id === (int) $agendamento->catalogo_item_id) {
             throw new RegraDeNegocioException('O agendamento já é deste serviço: escolha o serviço novo.');
         }
+        $this->conferirServicoAtivo($servico);
         $restritas = $this->categoriasRestritas();
         $atual = CatalogoItem::query()->where('tenant_id', $tenantId)->whereKey($agendamento->catalogo_item_id)->value('categoria');
         if (in_array($servico->categoria, $restritas, true) || in_array($atual, $restritas, true)) {

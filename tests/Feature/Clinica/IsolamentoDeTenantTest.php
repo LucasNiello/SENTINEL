@@ -171,7 +171,7 @@ class IsolamentoDeTenantTest extends TestCase
 
             'CatalogoService::criar' => function () use ($catalogo) {
                 $criado = $catalogo->criar(['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Novo', 'preco_centavos' => 100,
-                    'cobranca_por' => 'unidade', 'controla_estoque' => false, 'exige_receita' => false], self::B); // item A: sem padrão no service
+                    'cobranca_por' => 'unidade', 'controla_estoque' => false], self::B); // item A: sem padrão no service
                 $this->assertSame([self::B, 0], [$criado->tenant_id, CatalogoItem::where('tenant_id', self::T)->count()], 'grava no tenant que o servidor passou');
             },
             'CatalogoService::atualizar' => function () use ($catalogo) {
@@ -380,7 +380,7 @@ class IsolamentoDeTenantTest extends TestCase
             },
             'CobrancaService::cobrarAtendimento' => fn () => $this->inexistente(fn () => $cobrancas->cobrarAtendimento($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item())->id, self::B), \App\Models\Cobranca::class),
             'CobrancaService::previaDaCobranca' => function () use ($cobrancas) {
-                $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());
+                $agendamento = $this->liberado($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item()));
                 $this->assertSame(15000, $cobrancas->previaDaCobranca($agendamento->id, self::T)['total_centavos'], 'no tenant dono, a prévia sai');
                 $this->inexistente(fn () => $cobrancas->previaDaCobranca($agendamento->id, self::B), \App\Models\Cobranca::class);
             },

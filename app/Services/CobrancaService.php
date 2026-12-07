@@ -29,7 +29,6 @@ use Illuminate\Validation\ValidationException;
  *   por ninguém, nunca pela IA;
  * - itens do prontuário entram só depois da assinatura, uma única vez cada; item por diária cobra os
  *   dias de calendário entre a entrada e a alta (mínimo 1);
- * - item que exige receita não entra avulso: só pelo prontuário (decisão do veterinário);
  * - produto com controle de estoque baixa o estoque ao entrar na cobrança (mesma transação; sem saldo, fica
  *   negativo e o card avisa, decisão de 10/11). Item removido devolve. Cobrança cancelada ou estornada devolve só os itens avulsos: o que
  *   veio do prontuário foi aplicado no animal (não volta, e não baixa de novo numa cobrança seguinte);
@@ -41,6 +40,8 @@ use Illuminate\Validation\ValidationException;
 class CobrancaService
 {
     use ConfereAutorizadorDoSetor, ConfereTenant, EstornoPorItens, FiltroPorNome;
+
+    public const AGUARDE_LIBERACAO = 'O atendimento ainda não acabou. Espere a liberação.';
 
     public function __construct(private CatalogoService $catalogo) {}
 
@@ -81,9 +82,6 @@ class CobrancaService
 
             if ($item->setor !== $cobranca->setor) {
                 throw new RegraDeNegocioException("{$item->nome_comercial} não é do setor desta cobrança.");
-            }
-            if ($item->exige_receita) {
-                throw new RegraDeNegocioException("{$item->nome_comercial} exige receita: entra na cobrança só pelo prontuário.");
             }
 
             $this->lancar($cobranca, $item, $this->quantidadeValida($quantidade));
@@ -137,7 +135,7 @@ class CobrancaService
                     'bruto_centavos' => (int) $l->preco_unitario_centavos * (int) $l->quantidade,
                     'clinico' => $l->prontuario_item_id !== null, 'remover' => false, 'motivo' => ''])->all(),
             'catalogo' => CatalogoItem::where('tenant_id', $tenantId)->where('setor', $cobranca->setor)
-                ->where('exige_receita', false)->orderBy('nome_comercial')->get(['id', 'nome_comercial'])->toArray()];
+                ->orderBy('nome_comercial')->get(['id', 'nome_comercial'])->toArray()];
     }
 
     /** @param  string[]|null  $setores */
@@ -239,10 +237,23 @@ class CobrancaService
                 if ($item === null) {
                     throw new RegraDeNegocioException('Não encontrei o item do catálogo neste tenant.');
                 }
-                if ($item->setor !== $cobranca->setor || $item->exige_receita) {
-                    throw new RegraDeNegocioException('Item incompatível com o setor ou dependente de receita.');
+                if ($item->setor !== $cobranca->setor) {
+                    throw new RegraDeNegocioException('Este item não é do setor desta cobrança.');
                 }
-                $this->lancar($cobranca, $item, $this->quantidadeValida((int) $novo['quantidade']));
+                $quantidade = $this->quantidadeValida((int) $novo['quantidade']);
+                // Item do prontuário que está fora da conta: volta a própria linha (o estoque já saiu no atendimento).
+                $dispensada = $cobranca->itens()->where('catalogo_item_id', $item->id)->where('excluido_financeiramente', true)
+                    ->whereNotNull('prontuario_item_id')->orderBy('id')->lockForUpdate()->first();
+                if ($dispensada !== null) {
+                    if ($quantidade < $dispensada->quantidade) {
+                        throw new RegraDeNegocioException("{$item->nome_comercial} foi aplicado no atendimento: recoloque com a quantidade aplicada ({$dispensada->quantidade}).");
+                    }
+                    $dispensada->forceFill(['excluido_financeiramente' => false])->save();
+                    $quantidade -= $dispensada->quantidade;
+                }
+                if ($quantidade >= 1) {
+                    $this->lancar($cobranca, $item, $quantidade);
+                }
             }
             if (! $cobranca->itens()->where('excluido_financeiramente', false)->exists()) {
                 throw new RegraDeNegocioException('A cobrança não pode ficar sem itens. Cancele a cobrança.');
@@ -309,12 +320,26 @@ class CobrancaService
     public function cobrarAtendimento(int $agendamentoId, int $tenantId): Cobranca
     {
         return DB::transaction(function () use ($agendamentoId, $tenantId) {
-            $cobranca = $this->abrir($agendamentoId, $tenantId);
+            $agendamento = Agendamento::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($agendamentoId);
             $prontuario = Prontuario::where('tenant_id', $tenantId)->where('agendamento_id', $agendamentoId)->first();
 
+            // Clínica (07/12): só se cobra com o prontuário assinado. Cancelado e faltou seguem com a frase do status.
+            if ($agendamento->setor === 'clinica' && ! in_array($agendamento->status, Agendamento::STATUS_LIVRES, true) && ! $prontuario?->estaAssinado()) {
+                throw new RegraDeNegocioException(self::AGUARDE_LIBERACAO);
+            }
+            if ($prontuario !== null && ! $prontuario->estaAssinado()) {
+                throw new RegraDeNegocioException(self::AGUARDE_LIBERACAO);
+            }
+            if ($prontuario?->eCortesia()) {
+                throw new RegraDeNegocioException('Nada a cobrar neste atendimento: o veterinário marcou tudo como não cobrado.');
+            }
+
+            $cobranca = $this->abrir($agendamentoId, $tenantId);
+
             if ($prontuario !== null) {
-                if (! $prontuario->estaAssinado()) {
-                    throw new RegraDeNegocioException('O prontuário deste atendimento ainda não foi assinado: o veterinário assina antes de cobrar.');
+                // O serviço dispensado entra e sai da conta (fica o rastro, como no "Editar").
+                if (! $prontuario->cobrar_servico) {
+                    $cobranca->itens()->get()->each(fn (CobrancaItem $l) => $l->forceFill(['excluido_financeiramente' => true])->save());
                 }
                 $this->lancarDoProntuario($cobranca, $prontuario, $tenantId);
                 $this->recalcular($cobranca);
@@ -430,7 +455,8 @@ class CobrancaService
             // Diária: os dias de calendário da internação; sem entrada/alta, vale a quantidade registrada.
             $quantidade = $item->cobranca_por === 'diaria' ? ($prontuario->diarias() ?? $itemDoProntuario->quantidade) : $itemDoProntuario->quantidade;
 
-            if (! $abatido && $item->id === $cobranca->agendamento->catalogo_item_id) {
+            // Com o serviço dispensado, não há unidade já cobrada para abater.
+            if (! $abatido && $prontuario->cobrar_servico && $item->id === $cobranca->agendamento->catalogo_item_id) {
                 $abatido = true;
                 $quantidade--;
             }
@@ -443,7 +469,11 @@ class CobrancaService
         foreach ($paraLancar as [$itemDoProntuario, $item, $quantidade]) {
             // Já consumido numa cobrança cancelada antes (lá ficou baixou_estoque = true e não voltou): não baixa de novo.
             $jaConsumido = CobrancaItem::where('tenant_id', $tenantId)->where('prontuario_item_id', $itemDoProntuario->id)->where('baixou_estoque', true)->exists();
-            $this->lancar($cobranca, $item, $quantidade, $itemDoProntuario->id, baixar: ! $jaConsumido);
+            $linha = $this->lancar($cobranca, $item, $quantidade, $itemDoProntuario->id, baixar: ! $jaConsumido);
+            // Não cobrado (decisão do veterinário): baixa o estoque do mesmo jeito e fica fora da conta.
+            if (! $itemDoProntuario->cobrar) {
+                $linha->forceFill(['excluido_financeiramente' => true])->save();
+            }
         }
 
         return count($paraLancar);
@@ -773,11 +803,11 @@ class CobrancaService
      * Uma linha com a CÓPIA do nome comercial e do preço de agora; subtotal em centavos (inteiro).
      * Produto com controle de estoque baixa aqui (sem saldo: exceção e rollback de tudo).
      */
-    private function lancar(Cobranca $cobranca, CatalogoItem $item, int $quantidade, ?int $prontuarioItemId = null, bool $baixar = true): void
+    private function lancar(Cobranca $cobranca, CatalogoItem $item, int $quantidade, ?int $prontuarioItemId = null, bool $baixar = true): CobrancaItem
     {
         $baixou = $baixar && $this->catalogo->baixarEstoque($item, $quantidade, $cobranca->tenant_id);
 
-        CobrancaItem::create([
+        return CobrancaItem::create([
             'cobranca_id' => $cobranca->id,
             'catalogo_item_id' => $item->id,
             'prontuario_item_id' => $prontuarioItemId,

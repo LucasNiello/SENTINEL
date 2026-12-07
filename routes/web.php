@@ -88,6 +88,7 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::post('/prontuarios', [\App\Http\Controllers\ProntuarioController::class, 'criar'])->middleware('throttle:30,1,prontuario-escrita');
         Route::post('/prontuarios/{id}', [\App\Http\Controllers\ProntuarioController::class, 'atualizar'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,prontuario-escrita');
         Route::post('/prontuarios/{id}/assinar', [\App\Http\Controllers\ProntuarioController::class, 'assinar'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,prontuario-escrita');
+        Route::post('/prontuarios/{id}/vincular', [\App\Http\Controllers\ProntuarioController::class, 'vincular'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,prontuario-escrita');
         Route::post('/prontuarios/{id}/adendos', [\App\Http\Controllers\ProntuarioController::class, 'adendar'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,prontuario-escrita');
         Route::get('/resultados', [ClinicaTelasController::class, 'resultados'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 23/11: painel do dono. Só o dono (o controller confere papel e tenant); só a aba Clínica grava, e com teto próprio.

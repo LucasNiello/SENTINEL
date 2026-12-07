@@ -25,7 +25,8 @@ use Illuminate\Support\Facades\DB;
  * - a emergência sem agendamento é vinculada depois a um encaixe_emergencia do mesmo pet e do mesmo
  *   veterinário, uma única vez, guardando quem vinculou e quando; quem vincula (recepção) só recebe
  *   os metadados de volta.
- * Este service nunca toca em dinheiro: a cobrança puxa os itens (CobrancaService).
+ * Este service nunca toca em dinheiro: a cobrança puxa os itens (CobrancaService). 07/12: o veterinário marca o que
+ * se cobra (só sim/não); assinar encerra o atendimento (agendamento realizado).
  */
 class ProntuarioService
 {
@@ -36,7 +37,9 @@ class ProntuarioService
     /** Quem pode vincular a emergência ao agendamento (regra do dado; o RBAC da tool vem na Fase B). */
     private const PAPEIS_VINCULO = ['recepcao', 'veterinario', 'dono'];
 
-    private const CAMPOS_EDITAVEIS = ['tipo', 'anamnese', 'exame_fisico', 'diagnostico', 'conduta', 'entrada_em', 'alta_em'];
+    private const CAMPOS_EDITAVEIS = ['tipo', 'anamnese', 'exame_fisico', 'diagnostico', 'conduta', 'entrada_em', 'alta_em', 'cobrar_servico'];
+
+    public function __construct(private CatalogoService $catalogo) {}
 
     /** @param  array{pet_id: mixed, tipo: string, agendamento_id?: mixed}  $dados  e, opcionais, os CAMPOS_EDITAVEIS */
     public function abrir(array $dados, int $veterinarioId, int $tenantId): Prontuario
@@ -51,13 +54,16 @@ class ProntuarioService
                 $agendamentoId = $this->agendamentoParaVincular($dados['agendamento_id'], $pet->id, $veterinarioId, $tenantId, null)->id;
             }
 
-            return Prontuario::create([
+            $prontuario = Prontuario::create([
                 ...$campos,
                 'pet_id' => $pet->id,
                 'veterinario_id' => $veterinarioId,
                 'agendamento_id' => $agendamentoId,
                 'tenant_id' => $tenantId,
             ]);
+            $this->gravarItens($prontuario, $dados['itens'] ?? null, $tenantId);
+
+            return $prontuario;
         });
     }
 
@@ -67,15 +73,16 @@ class ProntuarioService
         return DB::transaction(function () use ($id, $dados, $veterinarioId, $tenantId) {
             $prontuario = $this->rascunhoDoAutor($id, $veterinarioId, $tenantId);
             $prontuario->update($this->camposClinicos($dados, $prontuario));
+            $this->gravarItens($prontuario, $dados['itens'] ?? null, $tenantId);
 
             return $prontuario;
         });
     }
 
     /** O que foi realizado (sem preço). Só item da clínica, só no rascunho, só pelo autor. */
-    public function adicionarItem(int $prontuarioId, int $catalogoItemId, int $quantidade, int $veterinarioId, int $tenantId): ProntuarioItem
+    public function adicionarItem(int $prontuarioId, int $catalogoItemId, int $quantidade, int $veterinarioId, int $tenantId, bool $cobrar = true): ProntuarioItem
     {
-        return DB::transaction(function () use ($prontuarioId, $catalogoItemId, $quantidade, $veterinarioId, $tenantId) {
+        return DB::transaction(function () use ($prontuarioId, $catalogoItemId, $quantidade, $veterinarioId, $tenantId, $cobrar) {
             $prontuario = $this->rascunhoDoAutor($prontuarioId, $veterinarioId, $tenantId);
             $item = $this->doTenant(CatalogoItem::class, $catalogoItemId, $tenantId, 'o item do catálogo');
 
@@ -89,9 +96,31 @@ class ProntuarioService
                 // Cópia do nome de agora: renomear ou excluir o item do catálogo não muda o prontuário.
                 'nome_item' => $item->nome_comercial,
                 'quantidade' => $this->quantidadeValida($quantidade),
+                'cobrar' => $cobrar,
                 'tenant_id' => $tenantId,
             ]);
         });
+    }
+
+    /**
+     * A tela salva a lista inteira junto com o texto: troca os itens do rascunho (null = não mexe). Item arquivado só
+     * fica se já estava no rascunho. Rascunho nunca tem linha de cobrança, então recriar as linhas não solta vínculo.
+     */
+    private function gravarItens(Prontuario $prontuario, ?array $itens, int $tenantId): void
+    {
+        if ($itens === null) {
+            return;
+        }
+        $jaEstavam = $prontuario->itens()->pluck('catalogo_item_id')->all();
+        $prontuario->itens()->get()->each->delete();
+
+        foreach ($itens as $linha) {
+            $item = $this->doTenant(CatalogoItem::class, $linha['catalogo_item_id'] ?? null, $tenantId, 'o item do catálogo');
+            if ($item->inativado_em !== null && ! in_array($item->id, $jaEstavam, true)) {
+                throw new RegraDeNegocioException("{$item->nome_comercial} está arquivado.");
+            }
+            $this->adicionarItem($prontuario->id, $item->id, (int) ($linha['quantidade'] ?? 0), $prontuario->veterinario_id, $tenantId, (bool) ($linha['cobrar'] ?? true));
+        }
     }
 
     public function removerItem(int $prontuarioItemId, int $veterinarioId, int $tenantId): void
@@ -120,6 +149,8 @@ class ProntuarioService
                 'assinado_por_nome' => $veterinario->name,
                 'assinado_por_crmv' => trim((string) $veterinario->crmv),
             ]);
+            $this->encerrarAtendimento($prontuario->agendamento_id, $tenantId);
+            $this->baixarCortesia($prontuario, $tenantId);
 
             return $prontuario;
         });
@@ -172,9 +203,34 @@ class ProntuarioService
             $agendamento = $this->agendamentoParaVincular($agendamentoId, $prontuario->pet_id, $prontuario->veterinario_id, $tenantId, 'encaixe_emergencia');
 
             $prontuario->update(['agendamento_id' => $agendamento->id, 'vinculado_por' => $usuarioId, 'vinculado_em' => now()]);
+            if ($prontuario->estaAssinado()) {
+                $this->encerrarAtendimento($agendamento->id, $tenantId);
+            }
 
             return Prontuario::query()->select([...Prontuario::CAMPOS_METADADOS, 'vinculado_por', 'vinculado_em'])->find($prontuario->id);
         });
+    }
+
+    /** Atendimento acabou (07/12): o agendamento em aberto vira realizado, o que libera a cobrança. */
+    private function encerrarAtendimento(?int $agendamentoId, int $tenantId): void
+    {
+        if ($agendamentoId === null) {
+            return;
+        }
+        Agendamento::query()->where('tenant_id', $tenantId)->lockForUpdate()->whereKey($agendamentoId)
+            ->whereIn('status', ['agendado', 'confirmado'])->first()?->update(['status' => 'realizado']);
+    }
+
+    /** Tudo marcado como não cobrado: não haverá cobrança, mas o que foi aplicado sai do estoque. */
+    private function baixarCortesia(Prontuario $prontuario, int $tenantId): void
+    {
+        if (! $prontuario->eCortesia()) {
+            return;
+        }
+        foreach ($prontuario->itens()->orderBy('catalogo_item_id')->orderBy('id')->get() as $linha) {
+            $item = CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->findOrFail($linha->catalogo_item_id);
+            $this->catalogo->baixarEstoque($item, $linha->quantidade, $tenantId);
+        }
     }
 
     /** O que a recepção vê: pet, veterinário, data e tipo. Nenhum campo clínico sai daqui. */

@@ -245,10 +245,9 @@ trait CatalogoDaClinica
                     'cobranca_por' => ['type' => 'string', 'enum' => CatalogoItem::COBRANCA_POR],
                     'controla_estoque' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Só preencha se o usuário disser se o item controla estoque; se ele não disse, deixe de fora, mesmo para serviço: quem cadastra escolhe no card. Nunca presuma.'],
                     'estoque' => ['type' => 'integer', 'description' => 'Estoque inicial, só produto que controla estoque.'],
-                    'exige_receita' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Só preencha se o usuário disser se o item exige receita; se ele não disse, deixe de fora: quem cadastra escolhe no card. Nunca presuma. Só item de farmácia da clínica pode ser "sim".'],
                     'permite_desconto' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Se o item aceita desconto (padrão sim). Só preencha se o usuário disser que o item NÃO aceita desconto.'],
                 ],
-                obrigatorios: ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'exige_receita'],
+                obrigatorios: ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque'],
                 propriedadesAtualizar: [
                     'categoria' => ['type' => 'string'],
                     'nome_comercial' => ['type' => 'string', 'description' => 'Nome novo, só se for mudar.'],
@@ -269,7 +268,7 @@ trait CatalogoDaClinica
                         $negativo = $i->controla_estoque && $i->estoque < 0;
 
                         return [
-                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em']),
+                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em']),
                             'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : null,
                             ...($negativo ? ['destaque' => 'aviso'] : []),
                         ];
@@ -281,10 +280,9 @@ trait CatalogoDaClinica
                     // O formulário e a IA falam "sim"/"nao"; o service guarda verdadeiro/falso.
                     // Obrigatórios e já validados (sem padrão); só o estoque inicial tem padrão (0, falha segura).
                     'controla_estoque' => $dados['controla_estoque'] === 'sim',
-                    'exige_receita' => $dados['exige_receita'] === 'sim',
                     'estoque' => $dados['estoque'] ?? 0,
                 ], $tenantId),
-                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em', 'alerta'],
+                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
                 colunaRotulo: 'nome_comercial',
                 // 01/12: cadastrar, alterar (inclusive preço) e dar entrada é da equipe, no seu setor; excluir, arquivar e recontar pedem PIN.
                 papeisLeitura: self::PAPEIS_EQUIPE,
@@ -779,7 +777,7 @@ trait CatalogoDaClinica
             ), [
                 ['nome' => 'agendar_atendimento', 'origem' => 'normal', 'papeis' => self::PAPEIS_DA_AGENDA,
                     'titulo' => 'Agendar', 'sucesso' => 'Atendimento agendado',
-                    'descricao' => 'Agenda um NOVO atendimento da clínica ou do banho e tosa, de agora em diante. Informe só o início: o servidor calcula o fim. Para mudar o horário de um agendamento que já existe, use remarcar_agendamento; para trocar o serviço dele, alterar_servico_agendamento. Na clínica o horário é por bloco de 1 h (08:00 … 17:00): consultas dividem o bloco (até o limite de vagas por bloco configurado pelo dono, por veterinário), os demais serviços ocupam o bloco inteiro e a cirurgia 2 blocos; cirurgia só o próprio veterinário com CRMV agenda, para si. No banho e tosa, 1 por vez.'],
+                    'descricao' => 'Vacina e medicamento NÃO são serviços: são produtos que o veterinário aplica no atendimento. Pedido de vacina ("marca a V10 pro Thor") é agendamento de uma consulta. Agenda um NOVO atendimento da clínica ou do banho e tosa, de agora em diante. Informe só o início: o servidor calcula o fim. Para mudar o horário de um agendamento que já existe, use remarcar_agendamento; para trocar o serviço dele, alterar_servico_agendamento. Na clínica o horário é por bloco de 1 h (08:00 … 17:00): consultas dividem o bloco (até o limite de vagas por bloco configurado pelo dono, por veterinário), os demais serviços ocupam o bloco inteiro e a cirurgia 2 blocos; cirurgia só o próprio veterinário com CRMV agenda, para si. No banho e tosa, 1 por vez.'],
                 ['nome' => 'registrar_encaixe_emergencia', 'origem' => 'encaixe_emergencia', 'papeis' => ['recepcao', 'veterinario', 'dono'],
                     'titulo' => 'Registrar encaixe de emergência', 'sucesso' => 'Encaixe de emergência registrado',
                     'descricao' => 'Registra na agenda da clínica um atendimento de emergência que já começou (início agora ou antes); não confere vaga nem horário. Só da clínica.'],
@@ -828,7 +826,7 @@ trait CatalogoDaClinica
             ),
             $this->definirAcao(
                 nome: 'cobrar_atendimento',
-                descricao: 'Cobra um atendimento já realizado: abre a cobrança com o serviço do agendamento, inclui o que o veterinário registrou no prontuário assinado e deixa a cobrança a receber. Achado pelo id do agendamento ou pelo nome do pet. Os preços vêm do catálogo: nunca informe valor.',
+                descricao: 'Cobra um atendimento já realizado: abre a cobrança com o serviço do agendamento, inclui o que o veterinário registrou no prontuário assinado e deixa a cobrança a receber. Na clínica só depois que o veterinário assina o prontuário; antes disso o servidor responde que o atendimento ainda não acabou. Achado pelo id do agendamento ou pelo nome do pet. Os preços vêm do catálogo: nunca informe valor.',
                 acao: 'cobrar',
                 entidade: 'Cobranca',
                 papeis: $quemCobra,
@@ -978,7 +976,7 @@ trait CatalogoDaClinica
             // ---------------------------------------------------------------- venda avulsa (decisão de 09/11)
             $this->definirAcao(
                 nome: 'registrar_venda',
-                descricao: 'Registra uma venda avulsa de itens do catálogo (produto ou serviço, todos do mesmo setor), opcionalmente ligada a um tutor, a um pet e a um atendimento. Os preços vêm do catálogo: nunca informe valor. Sem forma de pagamento, a venda fica em aberto. Item que exige receita não é vendido.',
+                descricao: 'Registra uma venda avulsa de itens do catálogo (produto ou serviço, todos do mesmo setor), opcionalmente ligada a um tutor, a um pet e a um atendimento. Os preços vêm do catálogo: nunca informe valor. Sem forma de pagamento, a venda fica em aberto.',
                 acao: 'vender',
                 entidade: 'Venda',
                 papeis: self::PAPEIS_EQUIPE,
@@ -1272,6 +1270,17 @@ trait CatalogoDaClinica
                 null, $this->autorizacaoDaAgenda(null));
             if ($motivo !== null) {
                 $avisos[] = $motivo.' Escolha outro horário no calendário.';
+            }
+        }
+
+        // 07/12: já tem consulta no dia? A vacina (ou o que for) pode ser aplicada nela, sem um segundo horário.
+        if ($acao === 'agendar' && $pet !== null && $servico?->setor === 'clinica' && $inicio !== null) {
+            $outra = Agendamento::query()->where('tenant_id', $tenantId)->where('pet_id', $pet->id)->where('setor', 'clinica')
+                ->whereDate('inicio', $inicio)->whereNotIn('status', Agendamento::STATUS_LIVRES)
+                ->whereIn('catalogo_item_id', CatalogoItem::query()->where('tenant_id', $tenantId)->where('categoria', 'consulta')->select('id'))
+                ->orderBy('inicio')->first();
+            if ($outra !== null) {
+                $avisos[] = $pet->nome.' já tem consulta neste dia, às '.$outra->inicio->format('H:i').' (#'.$outra->id.'). Vacina ou medicamento podem ser aplicados nela: só confirme se quiser mesmo um segundo horário.';
             }
         }
 

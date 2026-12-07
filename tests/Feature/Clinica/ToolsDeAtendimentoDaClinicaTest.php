@@ -63,6 +63,8 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
                 $prontuarios->adicionarItem($prontuario->id, $item->id, $quantidade, $vet->id, self::T);
             }
             $prontuarios->assinar($prontuario->id, $vet->id, self::T);
+        } else {
+            $this->liberado($agendamento); // assinado e sem itens: só o serviço é cobrado
         }
 
         return $agendamento;
@@ -147,9 +149,9 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
         app(ProntuarioService::class)->abrir(['pet_id' => $pet->id, 'tipo' => 'consulta', 'agendamento_id' => $agendamento->id], $vet->id, self::T);
 
         $resposta = $this->comando('cobrar_atendimento', ['id' => $agendamento->id])->assertOk();
-        $this->assertStringContainsString('ainda não foi assinado', (string) $resposta->json('formulario.erro'));
+        $this->assertStringContainsString('O atendimento ainda não acabou. Espere a liberação.', (string) $resposta->json('formulario.erro'));
 
-        $this->recusadaNoRevisar('cobrar_atendimento', ['id' => $agendamento->id], 'ainda não foi assinado');
+        $this->recusadaNoRevisar('cobrar_atendimento', ['id' => $agendamento->id], 'O atendimento ainda não acabou. Espere a liberação.');
         $this->assertSame(0, Cobranca::count());
     }
 
@@ -313,12 +315,11 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
 
     public function test_venda_recusada_pela_regra_aparece_antes_de_segurar(): void
     {
-        $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico', 'exige_receita' => true]);
+        $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico']);
         $racao = $this->produto();
 
         $resposta = $this->comando('registrar_venda', ['itens' => [['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]]])->assertOk();
-        $this->assertStringContainsString('exige receita', (string) $resposta->json('formulario.erro'));
-        $this->recusadaNoRevisar('registrar_venda', ['itens' => [['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]]], 'exige receita');
+        $this->assertEmpty($resposta->json('formulario.erro'), 'não há controle de receita: a venda segue');
 
         // A recepção vende a clínica, não a loja.
         $this->recusadaNoRevisar('registrar_venda', ['itens' => [['catalogo_item_id' => $racao->id, 'quantidade' => 1]]], 'Itens do petshop são vendidos pela loja');

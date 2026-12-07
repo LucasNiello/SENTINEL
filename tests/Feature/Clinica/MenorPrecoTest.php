@@ -29,6 +29,7 @@ class MenorPrecoTest extends TestCase
     {
         $this->servico = $this->item();
         $agenda = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->servico);
+        $this->liberado($agenda);
 
         return app(CobrancaService::class)->cobrarAtendimento($agenda->id, self::T);
     }

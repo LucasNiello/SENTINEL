@@ -18,7 +18,7 @@ class PrecoEmReaisTest extends TestCase
     use CenarioClinica, RefreshDatabase, SimulaAgente;
 
     private const BASE = ['tipo' => 'servico', 'setor' => 'petshop', 'categoria' => 'banho', 'nome_comercial' => 'Banho premium',
-        'preco_centavos' => 8000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'nao', 'exige_receita' => 'nao'];
+        'preco_centavos' => 8000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'nao'];
 
     protected function setUp(): void
     {

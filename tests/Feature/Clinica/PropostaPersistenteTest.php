@@ -257,6 +257,7 @@ class PropostaPersistenteTest extends TestCase
     public function test_estado_que_mudou_recusa_o_confirmar_mantem_a_proposta_e_o_segundo_confirmar_vale_o_estado_novo(): void
     {
         $agenda = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());
+        $this->liberado($agenda);
         $c = app(CobrancaService::class)->cobrarAtendimento($agenda->id, self::T);
         $servico = $c->itens()->orderBy('id')->firstOrFail();
         $proposta = $this->comando('receber_cobranca', ['id' => $c->id])->assertOk()->json('proposta');
