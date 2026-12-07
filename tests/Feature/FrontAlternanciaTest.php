@@ -112,7 +112,8 @@ class FrontAlternanciaTest extends TestCase
         config(['sentinel.front' => 'react', 'sentinel.tenants_clinica' => [3]]);
         $this->get('/agente')->assertRedirect('/login');
         $this->logarComo('admin', 3);
-        $this->get('/agente')->assertRedirect('/supervisao');
+        // 03/12: no React o Administrador cai na tela inicial "Em desenvolvimento" (não usa o agente); no Blade segue para /supervisao.
+        $this->get('/agente')->assertOk()->assertInertia(fn (Assert $p) => $p->component('InicioAdministrador'));
         config(['sentinel.front' => 'blade']);
         $this->get('/agente')->assertRedirect('/supervisao');
     }

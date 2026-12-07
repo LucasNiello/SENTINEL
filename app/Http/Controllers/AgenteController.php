@@ -46,7 +46,7 @@ class AgenteController extends Controller
 
     /**
      * 29/11: o histórico da conversa e as propostas ABERTAS do usuário (tabela propostas_abertas). A proposta não expira e sobrevive a
-     * recarregar, a sair e a "nova conversa": as que a conversa já mostra não se repetem; as demais voltam como card, com Confirmar e Cancelar.
+     * recarregar e a sair (a "nova conversa" cancela as do chat, desde 07/12): as que a conversa já mostra não se repetem; as demais voltam como card, com Confirmar e Cancelar.
      *
      * @return array{historico: list<array<string, mixed>>, propostas: list<array<string, mixed>>}
      */
@@ -380,9 +380,32 @@ class AgenteController extends Controller
     public function nova(Request $request)
     {
         $this->descartarPendencias($request);
+        $this->cancelarPropostasDaConversa($request);
         $this->conversa->esquecer($request->session());
 
         return response()->json(['tipo' => 'ok']);
+    }
+
+    /**
+     * 07/12 (Lucas): recarregar a página mantém a conversa e os cards abertos, mas "Nova conversa" ENCERRA a atual: as propostas que o
+     * agente fez nela são canceladas (auditadas como "cancelado", nada é gravado) e não voltam ao recarregar. Os cards abertos por uma
+     * tela (Cadastros, Agenda, fichas: origem "formulario") não são da conversa e ficam como estão.
+     */
+    private function cancelarPropostasDaConversa(Request $request): void
+    {
+        foreach ($this->pendentes->abertas() as $aberta) {
+            if (ConfirmacoesPendentes::origem($aberta) === 'formulario' || ! isset($aberta['proposta_id'])) {
+                continue;
+            }
+            // Mesma marca do /cancelar: se uma requisição concorrente já confirmou esta proposta, não há o que cancelar.
+            if (! $this->pendentes->concluir($aberta['proposta_id'])) {
+                continue;
+            }
+            $this->pendentes->encerrar($request->session(), $aberta['proposta_id']);
+            $this->aiAgentService->auditarDesfecho($aberta['tool'], ConfirmacoesPendentes::propostos($aberta), 'cancelado',
+                'Conversa encerrada pelo usuário (nova conversa). Nada foi gravado.', ConfirmacoesPendentes::origem($aberta),
+                entidadeId: ConfirmacoesPendentes::entidadeId($aberta), tempoIaMs: ConfirmacoesPendentes::tempoIa($aberta));
+        }
     }
 
     /**
