@@ -501,7 +501,7 @@ class CorrecoesDaRevisaoTest extends TestCase
 
         $this->assertMatchesRegularExpression('/^\d{6}$/', $pin, 'sem espaço nem letra: nada a aparar na geração');
         $this->actingAs($this->usuarioClinica('recepcao'));
-        $this->assertSame(['admin' => $usuario->id], app(ReautenticacaoAdmin::class)->autorizarEstorno($usuario->email, '  '.$pin.'  '));
-        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarEstorno($usuario->email, $pin.'0'));
+        $this->assertSame(['admin' => $usuario->id], app(ReautenticacaoAdmin::class)->autorizarPorPin('  '.$pin.'  '));
+        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarPorPin($pin.'0'));
     }
 }

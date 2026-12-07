@@ -1051,7 +1051,7 @@ class AiAgentService
         // Leitura devolve só as colunas declaradas na tool (nada de tenant_id, timestamps, etc.).
         // A mesma máscara LGPD da auditoria vale para o que a leitura exibe (ex.: CPF no documento de cliente/fornecedor).
         if ($resultado instanceof Collection && $definicao['colunas']) {
-            $resultado = $resultado->map(fn (Model $m) => AuditoriaService::mascararCamposSensiveis(Arr::only($m->toArray(), $definicao['colunas'])))->values()->all();
+            $resultado = $resultado->map(fn (Model $m) => AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $definicao['colunas'])))->values()->all();
         }
 
         if ($definicao['tipo'] === 'escrita') {
@@ -1061,9 +1061,9 @@ class AiAgentService
                 // Frase fixa do servidor, sem valores e sem chamar a IA de novo: o que gravou e o que ficou vazio.
                 'mensagem' => $tool === 'conciliar_lancamentos_em_lote'
                     ? $resultado['conciliados'].($resultado['conciliados'] === 1 ? ' lançamento conciliado.' : ' lançamentos conciliados.')
-                    : $this->fraseDeSucesso($definicao, $argumentos).$this->fraseDoProfissionalEscolhido($tool, $resultado, $argumentos),
+                    : $this->fraseDeSucesso($definicao, $argumentos).$this->fraseDoProfissionalEscolhido($tool, $resultado, $argumentos).$this->fraseDoMenorPreco($resultado),
                 // O registro gravado volta ao front com a mesma máscara LGPD da auditoria.
-                'resultado' => $resultado instanceof Model ? AuditoriaService::mascararCamposSensiveis($resultado->toArray()) : $resultado,
+                'resultado' => $resultado instanceof Model ? AuditoriaService::mascararParaTela($resultado->toArray()) : $resultado,
             ];
         }
 
@@ -1146,6 +1146,14 @@ class AiAgentService
     public function exigeCrmv(string $tool, array $valores): bool
     {
         $regra = $this->catalogo()[$tool]['exige_crmv'] ?? null;
+
+        return $regra !== null && (bool) $regra($valores, $this->contexto->tenantId());
+    }
+
+    /** 29/11: o Confirmar desta proposta pede o PIN (supervisor ou dono)? Só nas tools com regra por valores (editar cobrança). */
+    public function exigePin(string $tool, array $valores): bool
+    {
+        $regra = $this->catalogo()[$tool]['exige_pin'] ?? null;
 
         return $regra !== null && (bool) $regra($valores, $this->contexto->tenantId());
     }
@@ -1285,7 +1293,7 @@ class AiAgentService
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararCamposSensiveis(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
+                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
                 'colunas' => $colunas,
                 ...($acao === [] ? ['editar' => $tool] : []),
                 // 25/11: conversa, não "aviso de sistema": diz quantos achou, de quê, e como seguir.
@@ -1391,7 +1399,7 @@ class AiAgentService
      * tenant da proposta pelo agente; registro de outro tenant ou na lixeira responde
      * igual a inexistente.
      */
-    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null): array
+    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null, ?array $itens = null): array
     {
         $definicao = $this->catalogo()[$tool] ?? null;
 
@@ -1423,6 +1431,15 @@ class AiAgentService
         // registros do tenant, e o Revisar valida o vínculo de novo).
         if ($tutorId !== null && $tool === 'criar_pet' && $definicao['localizar'] === null) {
             $argumentos['tutor_id'] = $tutorId;
+        }
+
+        // 01/12: a tela Nova venda abre o card já com o carrinho (só catalogo_item_id e quantidade, nunca preço).
+        if ($tool === 'registrar_venda') {
+            if ($itens === null || $itens === []) {
+                return ['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_VALIDATION_ERROR',
+                    'http_status' => 422, 'mensagem' => 'Escolha ao menos um item para a venda.'];
+            }
+            $argumentos['itens'] = array_values(array_map(fn (array $i) => ['catalogo_item_id' => (int) $i['catalogo_item_id'], 'quantidade' => (int) $i['quantidade']], $itens));
         }
 
         if ($definicao['preparar'] !== null) {
@@ -1495,7 +1512,7 @@ class AiAgentService
             try {
                 $linhas = collect(($definicao['executar'])($argumentos))
                     ->map(function ($linha) use ($definicao) {
-                        $dados = AuditoriaService::mascararCamposSensiveis(Arr::only($linha instanceof Model ? $linha->toArray() : (array) $linha, $definicao['colunas']));
+                        $dados = AuditoriaService::mascararParaTela(Arr::only($linha instanceof Model ? $linha->toArray() : (array) $linha, $definicao['colunas']));
 
                         return array_map(fn (string $coluna) => $dados[$coluna] ?? null, array_combine($definicao['colunas'], $definicao['colunas']));
                     })->values()->all();
@@ -1684,7 +1701,7 @@ class AiAgentService
     /** Tools cujo Revisar devolve o card refeito com os avisos do que foi revisado (agendar/remarcar: quantos já ocupam o horário). */
     public function avisaNoRevisar(string $tool): bool
     {
-        return in_array($tool, ['agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento'], true);
+        return in_array($tool, ['agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento', 'registrar_venda'], true);
     }
 
     /**
@@ -1712,6 +1729,10 @@ class AiAgentService
         $formulario = $this->formularios->montar($titulo, $definicao['regras'], $valores, $erros, self::ROTULOS_CAMPOS,
             $this->contexto->tenantId(), $revelados);
 
+        if (isset($valores['revisao_financeira'])) {
+            $formulario['revisao_financeira'] = $valores['revisao_financeira'];
+        }
+
         // Bloco 4 (lixeira): o card mostra o registro, só para leitura, e pode pedir a senha de um admin.
         // A senha não é campo do formulário: não vai no Revisar nem fica na sessão (ver /agente/confirmar).
         if ($definicao['resumo'] !== []) {
@@ -1734,6 +1755,10 @@ class AiAgentService
                     $formulario['itens_estorno'] = array_values($resumido['itens_estorno']);
                     $formulario['campos'] = array_values(array_filter($formulario['campos'], fn (array $c) => $c['nome'] !== 'linhas'));
                 }
+                if (isset($resumido['edicao_venda'])) {
+                    $formulario['edicao_venda'] = $resumido['edicao_venda'];
+                    $formulario['campos'] = array_values(array_filter($formulario['campos'], fn (array $c) => ! in_array($c['nome'], ['ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'], true)));
+                }
                 if (isset($resumido['edicao_cobranca'])) {
                     $formulario['edicao_cobranca'] = $resumido['edicao_cobranca'];
                     $formulario['campos'] = [];
@@ -1748,6 +1773,10 @@ class AiAgentService
             if ($definicao['reautenticar'] === 'estorno') {
                 $formulario['tipo_autorizacao'] = 'estorno'; // a tela troca o rótulo: supervisor (PIN) ou dono (senha)
             }
+        } elseif ($definicao['exige_pin'] !== null && $this->exigePin($tool, $valores)) {
+            // 29/11: o mesmo card do PIN do estorno (só o PIN), pedido só quando o que o card mudou exige (preço, desconto geral).
+            $formulario['reautenticar'] = true;
+            $formulario['tipo_autorizacao'] = 'estorno';
         } elseif ($definicao['exige_crmv'] !== null && filled($this->contexto->usuario()->crmv) && $this->exigeCrmv($tool, $valores)) {
             // 15/11: cirurgia e internação. O próprio usuário digita o CRMV e a senha (campos fora do formulário, como na lixeira).
             $formulario['reautenticar'] = true;
@@ -1883,7 +1912,7 @@ class AiAgentService
         return array_map(fn (string $campo, mixed $valor) => [
             'rotulo' => Str::ucfirst(FormularioTool::semArtigo(self::ROTULOS_CAMPOS[$campo] ?? str_replace('_', ' ', $campo))),
             'valor' => $valor,
-        ], array_keys($dados), AuditoriaService::mascararCamposSensiveis($dados));
+        ], array_keys($dados), AuditoriaService::mascararParaTela($dados));
     }
 
     /**
@@ -1908,7 +1937,7 @@ class AiAgentService
 
             $vazio = $valores[$campo] === null || $valores[$campo] === '';
 
-            $sensivel = in_array($campo, AuditoriaService::camposSensiveis(), true);
+            $sensivel = in_array($campo, AuditoriaService::camposSensiveis(), true) && ! in_array($campo, AuditoriaService::VISIVEIS_NA_TELA, true); // 29/11: telefone e documento aparecem em claro: podem ser editados e apagados
 
             // Vazio ou a própria máscara que o card mostrou: "manter" o valor da proposta.
             if ($sensivel && ($vazio || \App\Support\Mascara::mascarado($valores[$campo]))) {
@@ -1978,6 +2007,17 @@ class AiAgentService
         }
 
         return null;
+    }
+
+    /** 29/11 (C): o aviso do menor preço aplicado ao receber (o front o mostra em toast e destaca as linhas). */
+    private function fraseDoMenorPreco(mixed $resultado): string
+    {
+        $linhas = $resultado instanceof \App\Models\Cobranca ? (array) $resultado->getAttribute('menor_preco') : [];
+        if ($linhas === []) {
+            return '';
+        }
+        // Sem valores: a frase entra no histórico da IA (contrato "sem valores"); os de→para vão em resultado.menor_preco, só para a tela.
+        return ' Menor preço aplicado em '.count($linhas).(count($linhas) === 1 ? ' item' : ' itens').': o valor pago é o menor entre a cobrança e o catálogo (veja o recibo).';
     }
 
     private function fraseDeSucesso(array $definicao, array $argumentos): string
@@ -2441,8 +2481,8 @@ class AiAgentService
 
     /**
      * As tools da lixeira: consultar_lixeira e, por entidade, excluir_* (vai para a lixeira se
-     * nada depender dele, RF08/RF09), restaurar_* (RF10) e excluir_definitivo_* (só arquivado,
-     * RF12). Restaurar e excluir de vez pedem a senha de um admin no card ("reautenticar").
+     * nada depender dele, RF08/RF09), restaurar_* (RF10) e excluir_definitivo_* (só o que está na
+     * lixeira, RF12; depois de 90 dias o comando diário apaga sozinho, RF11). Restaurar e excluir de vez pedem a senha de um admin no card ("reautenticar").
      * As regras de dependência e de "pai" ficam nos services; aqui, só o vínculo.
      *
      * @return array<int, array<string, mixed>>
@@ -2451,7 +2491,7 @@ class AiAgentService
     {
         $tools = [$this->definirTool(
             nome: 'consultar_lixeira',
-            descricao: 'Lista o que está na lixeira (excluído, ainda dá para restaurar) e o que já foi arquivado, opcionalmente por tipo de registro e por situação. Ação de leitura — não exige confirmação.',
+            descricao: 'Lista o que está na lixeira (excluído, ainda dá para restaurar; depois de 90 dias é apagado de vez), opcionalmente por tipo de registro. Ação de leitura — não exige confirmação.',
             tipo: 'leitura',
             risco: 'leitura',
             acao: 'consultar',
@@ -2459,8 +2499,9 @@ class AiAgentService
             // DECISÃO PENDENTE (Lucas): papel mínimo da lixeira. Padrão do plano aprovado: operador (quem pede para restaurar).
             papeis: self::PAPEIS_OPERADOR,
             propriedades: [
-                'tipo' => ['type' => 'string', 'enum' => array_keys($lixeiras)],
-                'situacao' => ['type' => 'string', 'enum' => ['lixeira', 'arquivado']],
+                // Clínica: "tutor_cpf" e "tutor_cnpj" separam clientes pessoa física e jurídica (filtro da tela Lixeira).
+                'tipo' => ['type' => 'string', 'enum' => [...array_keys($lixeiras), ...(isset($lixeiras['tutor']) ? ['tutor_cpf', 'tutor_cnpj'] : [])]],
+                'situacao' => ['type' => 'string', 'enum' => ['lixeira']],
                 'nome' => ['type' => 'string', 'description' => 'Parte do nome (ou da descrição/número) do registro, quando o pedido cita um específico (ex.: "Fábio Rocha"). Sem isso, lista tudo.'],
             ],
             obrigatorios: [],
@@ -2489,10 +2530,10 @@ class AiAgentService
                     fn (int $id, int $t) => $servico->restaurarDaLixeira($id, $t, $this->autorizadoPor() !== null),
                     "Restaurar {$nome}", Str::ucfirst($nome)." restaurad{$o} da lixeira", 'Restaurar', "restaurad{$o}",
                     "Restaura {$rotulo} que está na lixeira, achado pelo id ou por {$buscaPor}. Exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de escrita — exige confirmação humana antes de ser executada."],
-                ["excluir_definitivo_{$sufixo}", 'exclusao', 'excluir_definitivo', self::PAPEIS_ADMIN, 'arquivado', ' entre os arquivados', 'motivoParaNaoExcluirDeVez',
+                ["excluir_definitivo_{$sufixo}", 'exclusao', 'excluir_definitivo', self::PAPEIS_ADMIN, 'lixeira', ' na lixeira', 'motivoParaNaoExcluirDeVez',
                     fn (int $id, int $t) => $servico->excluirDefinitivo($id, $t, $this->autorizadoPor()),
                     "Excluir de vez: {$nome}", Str::ucfirst($nome)." excluíd{$o} de vez", 'Excluir de vez', "excluíd{$o} de vez",
-                    "Exclui de vez, sem volta, {$rotulo} que já foi arquivado (passou do prazo da lixeira), achado pelo id ou por {$buscaPor}. Só administrador; exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de exclusão — exige confirmação humana antes de ser executada."],
+                    "Exclui de vez, sem volta, {$rotulo} que está na lixeira, achado pelo id ou por {$buscaPor}. Só administrador; exige a senha de um administrador, digitada no card de confirmação (nunca no chat). Ação de exclusão — exige confirmação humana antes de ser executada."],
             ] as [$tool, $risco, $acao, $papeis, $situacao, $onde, $motivo, $operacao, $titulo, $sucesso, $botao, $feito, $descricao]) {
                 $localizar = $localizarEm($situacao);
                 $naoEncontrei = 'Não encontrei '.$rotulo;
@@ -2507,7 +2548,7 @@ class AiAgentService
                     // DECISÃO PENDENTE (Lucas): papéis da lixeira. Padrão fechado do plano aprovado: excluir e
                     // excluir de vez só admin; restaurar com o "papeis" da lixeira de cada domínio + senha de admin
                     // (contabilidade: o papel de criar/alterar a entidade; clínica: só o dono, item C de 12/11).
-                    papeis: $papeis,
+                    papeis: $acao === 'excluir' ? ($lixeira['papeis_excluir'] ?? $papeis) : $papeis,
                     propriedades: $propriedades,
                     obrigatorios: [],
                     executar: fn (array $a) => $this->executarNaLixeira($a, $naoEncontrei, $onde, $operacao),
@@ -2527,7 +2568,8 @@ class AiAgentService
                         return $frase === null ? null : ['campo' => 'id', 'motivo' => $frase];
                     },
                     resumo: $lixeira['colunas'],
-                    reautenticar: $acao !== 'excluir',
+                    // 01/12: excluir item do catálogo pede o PIN do supervisor do setor (ou do dono), na conta do funcionário.
+                    reautenticar: $acao !== 'excluir' ? true : (($lixeira['excluir_com_pin'] ?? false) ? 'estorno' : false),
                     feito: $feito,
                     onde: $onde,
                     rotuloAcao: $botao,
@@ -2540,7 +2582,7 @@ class AiAgentService
 
     /**
      * Executor das tools da lixeira: chama o service pelo id da proposta e traduz o "não deu"
-     * em recusa com a frase dele (dependência, pai na lixeira, não arquivado, sem senha).
+     * em recusa com a frase dele (dependência, pai na lixeira, fora da lixeira, sem senha).
      * Registro que sumiu, mudou de situação ou é de outro tenant: "Não encontrei…".
      *
      * @param  Closure(int, int): array  $operacao
@@ -2563,20 +2605,26 @@ class AiAgentService
     }
 
     /**
-     * consultar_lixeira: o que está na lixeira e o que foi arquivado, do tenant, dos mais
+     * consultar_lixeira: o que está na lixeira, do tenant, dos mais
      * recentes para os mais antigos. Cada linha leva a ação que o papel atual pode abrir
-     * sem IA: "Restaurar" (na lixeira) ou "Excluir de vez" (arquivado).
+     * sem IA: "Restaurar".
      *
      * @return array<int, array<string, mixed>>
      */
     private function itensDaLixeira(array $lixeiras, array $filtros): array
     {
         $tipo = $filtros['tipo'] ?? null;
+        // Cliente pessoa física (CPF) ou jurídica (CNPJ): é o tutor, filtrado por tipo_pessoa (só na clínica).
+        $pessoa = null;
+        if (isset($lixeiras['tutor']) && in_array($tipo, ['tutor_cpf', 'tutor_cnpj'], true)) {
+            $pessoa = $tipo === 'tutor_cpf' ? 'fisica' : 'juridica';
+            $tipo = 'tutor';
+        }
         $situacao = $filtros['situacao'] ?? null;
         $nome = is_string($filtros['nome'] ?? null) ? trim($filtros['nome']) : '';
 
         // Filtro fora da lista (a IA não segue o enum à risca): nada, como numa consulta com filtro que não casa.
-        if (($tipo !== null && ! array_key_exists($tipo, $lixeiras)) || ! in_array($situacao, [null, 'lixeira', 'arquivado'], true)) {
+        if (($tipo !== null && ! array_key_exists($tipo, $lixeiras)) || ! in_array($situacao, [null, 'lixeira'], true)) {
             return [];
         }
 
@@ -2586,6 +2634,7 @@ class AiAgentService
         foreach ($tipo === null ? $lixeiras : [$tipo => $lixeiras[$tipo]] as $sufixo => $lixeira) {
             $registros = ($situacao === null ? $lixeira['modelo']::onlyTrashed() : $lixeira['modelo']::query()->naSituacao($situacao))
                 ->where('tenant_id', (int) $filtros['tenant_id'])
+                ->when($pessoa !== null && $sufixo === 'tutor', fn ($consulta) => $consulta->where('tipo_pessoa', $pessoa))
                 // 23/11: "a lixeira do Fábio Rocha" filtra pelo nome (coluna fixa da entidade; %, _ e ! escapados, como nos services).
                 ->when($nome !== '', fn ($consulta) => $consulta->whereRaw($lixeira['coluna_rotulo']." like ? escape '!'",
                     ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $nome).'%']))
@@ -2594,17 +2643,16 @@ class AiAgentService
                 ->get();
 
             foreach ($registros as $registro) {
-                $arquivado = $registro->arquivado_em !== null;
-                $acao = $arquivado ? "excluir_definitivo_{$sufixo}" : "restaurar_{$sufixo}";
+                $acao = "restaurar_{$sufixo}";
 
                 $itens[] = [
                     'tipo' => Str::ucfirst(FormularioTool::semArtigo($lixeira['rotulo'])),
                     'id' => (int) $registro->getKey(),
                     'nome' => $registro->getAttribute($lixeira['coluna_rotulo']),
-                    'situacao' => $arquivado ? 'Arquivado' : 'Na lixeira',
+                    'situacao' => 'Na lixeira',
                     'excluido_em' => $registro->deleted_at?->format('Y-m-d'),
-                    'restaurar_ate' => $arquivado ? null : $registro->deleted_at?->copy()->addDays($dias)->format('Y-m-d'),
-                    ...($this->podeEditar($acao) ? ['acao' => ['tool' => $acao, 'rotulo' => $arquivado ? 'Excluir de vez' : 'Restaurar']] : []),
+                    'restaurar_ate' => $registro->deleted_at?->copy()->addDays($dias)->format('Y-m-d'),
+                    ...($this->podeEditar($acao) ? ['acao' => ['tool' => $acao, 'rotulo' => 'Restaurar']] : []),
                     '_ordem' => $registro->deleted_at?->getTimestamp() ?? 0,
                 ];
             }
@@ -3112,6 +3160,7 @@ class AiAgentService
         ?array $colunasLista = null,
         ?Closure $preparar = null,
         ?Closure $exigeCrmv = null,
+        ?Closure $exigePin = null,
     ): array {
         // "tipo" decide se há confirmação humana (RNF02); "risco" só pinta o card. Os dois precisam concordar:
         // leitura <-> risco leitura; escrita <-> risco escrita ou exclusao. Combinação incoerente quebra cedo.
@@ -3167,6 +3216,7 @@ class AiAgentService
             // 15/11 (cirurgia e internação): fn(array $valores, int $tenantId): bool. Se true, o card pede CRMV + senha do
             // próprio usuário e o /agente/confirmar confere antes de executar (a regra é conferida de novo no service).
             'exige_crmv' => $exigeCrmv,
+            'exige_pin' => $exigePin,
             'definicao' => [
                 'type' => 'function',
                 'function' => [

@@ -74,7 +74,8 @@ final class MysqlScenario extends TestCase
 
     public function owner(): User
     {
-        $u = $this->comPin($this->usuarioClinica('dono'));
+        $u = $this->usuarioClinica('dono');
+        $u = $this->comPin($u, (string) (482915 + $u->id));
         $this->actingAs($u);
 
         return $u;
@@ -95,7 +96,7 @@ final class MysqlScenario extends TestCase
     {
         $s = app(CobrancaService::class);
         $s->editarItens($c->id, ['versao' => $s->editor($c->id, self::T)['versao'], 'linhas' => [], 'novos' => [],
-            'desconto_tipo' => 'percentual', 'desconto_valor' => $value, 'desconto_motivo' => 'Teste fictício'], self::T);
+            'desconto_tipo' => 'percentual', 'desconto_valor' => $value, 'desconto_motivo' => 'Teste fictício'], self::T, autorizadorId: auth()->id());
     }
 
     public function product(): CatalogoItem
@@ -117,7 +118,7 @@ final class MysqlScenario extends TestCase
         check($r->status() === 200, 'Review failed: '.$r->getContent());
 
         return ['body' => [$path => $path === 'token' ? $r->json('token') : $p, 'valores' => $values,
-            'email_admin' => auth()->user()->email, 'senha_admin' => '482915'],
+            'email_admin' => auth()->user()->email, 'senha_admin' => (string) (482915 + auth()->id())],
             'session' => app('session')->all(), 'user' => auth()->id(), 'summary' => $r->json('formulario.resumo')];
     }
 
@@ -260,11 +261,11 @@ try {
         $stockBefore = DB::table('catalogo_itens')->where('id', $stockId)->value('estoque');
         $r = parallel($test, [$a, $b], 'cobrancas', $c->id);
         check(count(array_filter($r, fn ($r) => $r['status'] === 200)) === 1, 'Exactly one refund should succeed: '.json_encode($r));
-        check(count(array_filter($r, fn ($r) => $r['status'] === 422 && str_contains($r['body']['mensagem'], 'nova revisão'))) === 1, 'Stale plan must be rejected');
+        check(count(array_filter($r, fn ($r) => $r['status'] === 422 && ($r['body']['codigo'] ?? '') === 'AI_STATE_CHANGED' && ($r['body']['proposta_aberta'] ?? false))) === 1, 'Stale plan must be rejected');
         check(Estorno::count() === $before + 1 && Estorno::latest('id')->first()->valor_centavos === 92, 'Unauthorized refund');
         check(DB::table('catalogo_itens')->where('id', $stockId)->value('estoque') === $stockBefore + 1, 'Rejected refund moved stock');
         $logs = AuditLog::where('tool', 'estornar_cobranca')->where('user_id', $owner->id)->get();
-        check($logs->where('resultado', 'sucesso')->count() === 1 && $logs->where('resultado', 'recusado')->count() === 1, 'Refund audit outcome missing/duplicated');
+        check($logs->where('resultado', 'sucesso')->count() === 1 && $logs->where('resultado', \App\Services\AuditoriaService::REVISAO_COM_ERRO)->count() === 1, 'Refund audit outcome missing/duplicated');
         $log = $logs->firstWhere('resultado', 'sucesso');
         check($log->autorizado_por === $owner->id && $log->tenant_id === 3 && ! empty($log->valores_anteriores), 'Refund audit missing author/tenant/previous values');
         $new = $test->reviewed('estornar_cobranca', ['id' => $c->id], $values, $path);
@@ -277,6 +278,19 @@ try {
         check((int) Estorno::where('cobranca_id', $c->id)->sum('valor_centavos') === 369 && $c->fresh()->status === 'cancelada', 'Refund exceeded or failed to exhaust net paid');
         echo "PASS simultaneous refund $path; new review 93 and replay refusal\n";
     }
+
+    $owner = $test->owner();
+    $item = $test->product();
+    $sale = app(\App\Services\VendaService::class)->registrar([['catalogo_item_id' => $item->id, 'quantidade' => 3]],
+        $owner->id, null, 'pix', 3);
+    $values = ['modo' => 'itens', 'motivo' => 'Devolução parcial', 'linhas' => [['item_id' => $sale->itens()->sole()->id, 'quantidade' => 1]]];
+    $a = $test->reviewed('estornar_venda', ['id' => $sale->id], $values, 'proposta');
+    $b = $test->reviewed('estornar_venda', ['id' => $sale->id], $values, 'proposta');
+    $r = parallel($test, [$a, $b], 'vendas', $sale->id);
+    check(count(array_filter($r, fn ($v) => $v['status'] === 200)) === 1, 'Duplicate sale refund');
+    check(count(array_filter($r, fn ($v) => ($v['body']['codigo'] ?? '') === 'AI_STATE_CHANGED')) === 1, 'Stale sale review accepted');
+    check(Estorno::where('venda_id', $sale->id)->sum('valor_centavos') == $item->preco_centavos && $item->fresh()->estoque === 8, 'Sale refund or stock mismatch');
+    echo "PASS simultaneous partial sale refund\n";
 
     $owner = $test->owner();
     $product = $test->product();

@@ -28,6 +28,8 @@ class EstornoPorItensNoCardTest extends TestCase
 
     private const PIN = '482915';
 
+    private const PIN_SUP = '735190'; // 29/11: o PIN é único por tenant (identifica quem autoriza)
+
     private User $supervisor;
 
     private User $dono;
@@ -40,7 +42,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->dono = $this->comPin($this->usuarioClinica('dono'), self::PIN);
         $this->supervisor = $this->usuarioClinica('veterinario');
         app(SupervisaoService::class)->marcarSupervisor($this->supervisor->id, 'clinica', $this->dono->id, self::T);
-        $this->supervisor = $this->comPin($this->supervisor->fresh(), self::PIN);
+        $this->supervisor = $this->comPin($this->supervisor->fresh(), self::PIN_SUP);
         $this->logarComo('recepcao', self::T);
     }
 
@@ -86,7 +88,7 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->assertSame('R$ 35,00', $this->resumo($revisao)['Estornar 1 × Vermífugo']);
 
         $this->travel(2)->seconds();
-        $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN_SUP])->assertOk();
 
         $this->assertSame(['paga', 3500], [$cobranca->fresh()->status, Estorno::sole()->valor_centavos]);
         $this->assertSame(4, CatalogoItem::where('nome_comercial', 'Vermífugo')->value('estoque'));
@@ -158,7 +160,7 @@ class EstornoPorItensNoCardTest extends TestCase
 
         $this->travel(2)->seconds();
         $this->postJson('/agente/confirmar', ['token' => $revisao->json('token'), 'email_admin' => $this->dono->email, 'senha_admin' => self::PIN])
-            ->assertStatus(422)->assertJsonPath('mensagem', fn (string $m) => str_contains($m, 'restam 1'));
+            ->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED'); // 29/11: o estado mudou; o servidor recusa antes de tentar (a proposta segue aberta)
         $this->assertSame([3500], Estorno::pluck('valor_centavos')->all(), 'nada além do parcial da outra aba');
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
@@ -173,16 +175,16 @@ class EstornoPorItensNoCardTest extends TestCase
         // Revisar recusado (3 > 2): o rascunho guardado e a auditoria da revisão também não levam a chave a mais.
         $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '3', 'preco_unitario_centavos' => 1]]]])->assertStatus(422);
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session("confirmacoes.{$proposta}.argumentos.linhas")));
-        $this->assertSame(3500, session("confirmacoes.{$proposta}.argumentos.plano_estorno.linhas.1.preco_unitario_centavos"));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(data_get($this->rascunhoGuardado($proposta), 'argumentos.linhas')));
+        $this->assertSame(3500, data_get($this->rascunhoGuardado($proposta), 'argumentos.plano_estorno.linhas.1.preco_unitario_centavos'));
         $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(AuditLog::all()->map(fn ($log) => $log->parametros['linhas'] ?? [])->all()));
 
         $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1', 'valor_centavos' => 1, 'preco_unitario_centavos' => 1]]]])->assertOk()->json('token');
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(session("confirmacoes.{$proposta}.argumentos.linhas")));
-        $this->assertSame(3500, session("confirmacoes.{$proposta}.argumentos.plano_estorno.linhas.1.preco_unitario_centavos"));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(data_get($this->rascunhoGuardado($proposta), 'argumentos.linhas')));
+        $this->assertSame(3500, data_get($this->rascunhoGuardado($proposta), 'argumentos.plano_estorno.linhas.1.preco_unitario_centavos'));
         $this->travel(2)->seconds();
-        $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN_SUP])->assertOk();
 
         $log = AuditLog::query()->where('tool', 'estornar_cobranca')->where('resultado', 'sucesso')->sole();
         $this->assertSame([['item_id' => $vermifugo, 'quantidade' => 1]], $log->parametros['linhas']);
@@ -222,6 +224,28 @@ class EstornoPorItensNoCardTest extends TestCase
         $aberta = app(CobrancaService::class)->abrir($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item())->id, self::T);
         $linhaAberta = collect($this->postJson('/agente/consultar', ['tool' => 'consultar_cobrancas'])->json('resultado'))->firstWhere('id', $aberta->id);
         $this->assertSame(['R$ 0,00', '—'], [$linhaAberta['estornado'], $linhaAberta['liquido']]);
+    }
+
+    public function test_venda_reapresenta_o_saldo_apos_estorno_parcial_e_so_confirma_a_revisao_apresentada(): void
+    {
+        $produto = $this->produto();
+        $service = app(VendaService::class);
+        $venda = $service->registrar([['catalogo_item_id' => $produto->id, 'quantidade' => 2]],
+            $this->usuarioClinica('vendedor')->id, null, 'pix', self::T);
+        $this->logarComo('atendente', self::T);
+        $p = $this->comando('estornar_venda', ['id' => $venda->id, 'motivo' => 'Devolução.', 'modo' => 'tudo'])->assertOk();
+        $this->assertSame('R$ 420,00', $this->resumo($p)['Valor do estorno']);
+        $this->estornarVendaAtual($service, $venda->id, 'Parcial', auth()->id(), $this->dono->id, self::T, true, 'itens',
+            [['item_id' => $venda->itens()->sole()->id, 'quantidade' => 1]]);
+        $pedido = ['proposta' => $p->json('proposta'), 'senha_admin' => self::PIN];
+        $novo = $this->postJson('/agente/confirmar', $pedido)->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
+        $this->assertSame('R$ 210,00', $this->resumo($novo)['Valor do estorno']);
+        $this->postJson('/agente/confirmar', $pedido)->assertStatus(422);
+        $pedido['revisao_financeira'] = $novo->json('formulario.revisao_financeira');
+        $this->postJson('/agente/confirmar', $pedido)->assertOk();
+        $this->assertContains($this->postJson('/agente/confirmar', $pedido)->status(), [409, 422]);
+        $this->assertSame([21000, 21000], Estorno::orderBy('id')->pluck('valor_centavos')->all());
+        $this->assertSame(10, $produto->fresh()->estoque);
     }
 
     public function test_venda_paga_se_estorna_pelo_card_e_aparece_na_consulta_de_vendas(): void

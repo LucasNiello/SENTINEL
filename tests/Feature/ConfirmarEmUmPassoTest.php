@@ -149,12 +149,13 @@ class ConfirmarEmUmPassoTest extends TestCase
     {
         $this->logarComo('admin', 1);
         $proposta = $this->proporLancamento();
-        $entrada = session("confirmacoes.{$proposta}");
+        $entrada = $this->rascunhoGuardado($proposta);
 
         $this->postJson('/agente/confirmar', ['proposta' => $proposta])->assertOk();
 
         // Intercalação: a segunda requisição leu a sessão antes de a primeira encerrar a proposta (mesmo padrão do M1 legado).
-        $this->withSession(['confirmacoes' => [$proposta => $entrada]])
+        $this->recolocarRascunho($proposta, $entrada);
+        $this
             ->postJson('/agente/confirmar', ['proposta' => $proposta])
             ->assertStatus(409)
             ->assertJsonPath('mensagem', 'Esta confirmação já foi usada.');
@@ -184,12 +185,13 @@ class ConfirmarEmUmPassoTest extends TestCase
         $cancelada = $this->proporLancamento();
         $this->postJson('/agente/cancelar', ['proposta' => $cancelada])->assertOk()->assertJsonPath('tipo', 'cancelado');
 
-        $substituida = $this->proporLancamento(['descricao' => 'Outra']);
-        $this->proporLancamento(['descricao' => 'Nova']); // um novo pedido descarta a pendência anterior
+        // 29/11: um novo pedido NÃO descarta mais a proposta anterior; ela segue aberta (só confirmar, cancelar ou apagar a encerram).
+        $anterior = $this->proporLancamento(['descricao' => 'Outra']);
+        $this->proporLancamento(['descricao' => 'Nova']);
 
-        $this->postJson('/agente/confirmar', ['proposta' => $substituida])->assertStatus(422)->assertJsonPath('codigo', 'AI_PROPOSAL_UNAVAILABLE');
+        $this->assertNotNull($this->rascunhoGuardado($anterior));
         $this->assertSame(0, Lancamento::count());
-        $this->assertSame(2, AuditLog::query()->where('tool', 'criar_lancamento')->where('resultado', 'cancelado')->count(), 'cancelada + substituída');
+        $this->assertSame(1, AuditLog::query()->where('tool', 'criar_lancamento')->where('resultado', 'cancelado')->count(), 'só a cancelada pelo usuário');
     }
 
     public function test_sem_permissao_o_confirmar_direto_nega_e_encerra_a_proposta(): void
@@ -314,7 +316,7 @@ class ConfirmarEmUmPassoTest extends TestCase
 
     private function comSupervisor(): User
     {
-        $dono = $this->comPin($this->usuarioClinica('dono'), self::PIN);
+        $dono = $this->comPin($this->usuarioClinica('dono'), '735190');
         $supervisor = $this->usuarioClinica('veterinario');
         app(SupervisaoService::class)->marcarSupervisor($supervisor->id, 'clinica', $dono->id, self::T);
 
@@ -434,7 +436,7 @@ class ConfirmarEmUmPassoTest extends TestCase
         $this->assertNotEmpty($resposta->json('formulario.itens_estorno'), 'devolve o formulário com o plano novo');
         $this->assertSame($antes[0], Estorno::count(), 'nada gravado');
         $this->assertSame($antes[1] + 1, AuditLog::query()->where('resultado', AuditoriaService::REVISAO_COM_ERRO)->count());
-        $this->assertNotNull(session("confirmacoes.{$proposta}"), 'a proposta continua em rascunho');
+        $this->assertNotNull($this->rascunhoGuardado($proposta), 'a proposta continua em rascunho');
         $this->assertStringNotContainsString(self::PIN, AuditLog::all()->toJson());
 
         // Com o plano_ref novo, o humano vê o plano atual e confirma.
@@ -451,8 +453,12 @@ class ConfirmarEmUmPassoTest extends TestCase
         [$proposta] = $this->previaDoEstornoTudo($cobranca);
         $this->outroEstornaUmVermifugo($cobranca, $supervisor);
 
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'email_admin' => $supervisor->email, 'senha_admin' => self::PIN])->assertStatus(422);
+        // 29/11: o estado de que a proposta depende mudou: o servidor recusa (sem plano_ref também) e a proposta segue aberta.
+        $refeito = $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
         $this->assertSame(1, Estorno::count());
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertStatus(422);
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN, 'revisao_financeira' => $refeito->json('formulario.revisao_financeira')])->assertOk();
+        $this->assertSame(2, Estorno::count());
     }
 
     public function test_modo_itens_nao_e_afetado_quando_o_plano_das_linhas_e_o_mesmo(): void
@@ -467,7 +473,10 @@ class ConfirmarEmUmPassoTest extends TestCase
 
         $this->outroEstornaUmVermifugo($cobranca, $supervisor); // outra linha: o plano das linhas escolhidas não muda
 
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'email_admin' => $supervisor->email, 'senha_admin' => self::PIN])->assertOk();
+        // 29/11: o plano das linhas escolhidas é o mesmo (sem AI_PLAN_CHANGED), mas a cobrança mudou: o estado conferido recusa uma vez.
+        $refeito = $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'senha_admin' => self::PIN])
+            ->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'revisao_financeira' => $refeito->json('formulario.revisao_financeira'), 'senha_admin' => self::PIN])->assertOk();
         $this->assertSame(2, Estorno::count());
     }
 
@@ -573,7 +582,7 @@ class ConfirmarEmUmPassoTest extends TestCase
     private function semConferirCredenciais(): void
     {
         $this->mock(\App\Services\ReautenticacaoAdmin::class, function ($mock) {
-            foreach (['autorizar', 'autorizarEstorno', 'autorizarComCrmv'] as $metodo) {
+            foreach (['autorizar', 'autorizarPorPin', 'autorizarComCrmv'] as $metodo) {
                 $mock->shouldNotReceive($metodo);
             }
         });

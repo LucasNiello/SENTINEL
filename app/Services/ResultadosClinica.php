@@ -121,22 +121,22 @@ class ResultadosClinica
     private function topItens(int $tenantId, CarbonImmutable $inicio, CarbonImmutable $fim): array
     {
         $porItem = [];
-        foreach ([[VendaItem::class, 'venda_itens', 'vendas', 'venda_id']] as [$modelo, $tabela, $pai, $chave]) {
-            $linhas = $modelo::query()->join($pai, "{$pai}.id", '=', "{$tabela}.{$chave}")
-                ->where("{$tabela}.tenant_id", $tenantId)->where("{$pai}.tenant_id", $tenantId)
-                ->whereNotNull("{$pai}.pago_em")->whereBetween("{$pai}.pago_em", [$inicio, $fim])
-                ->groupBy("{$tabela}.descricao")
-                ->selectRaw("{$tabela}.descricao as descricao, coalesce(sum({$tabela}.quantidade), 0) as quantidade, coalesce(sum({$tabela}.subtotal_centavos), 0) as total")->get();
-            foreach ($linhas as $linha) {
+        // 29/11: a venda também tem desconto (individual e geral): o faturamento por item é o líquido rateado, como na cobrança.
+        foreach (Venda::where('tenant_id', $tenantId)->whereNotNull('pago_em')->whereBetween('pago_em', [$inicio, $fim])
+            ->with(['itens' => fn ($q) => $q->orderBy('id')])->lazyById(200) as $v) {
+            $liquidos = RateioCobranca::liquidosElegiveis($v->itens->pluck('subtotal_centavos', 'id')->all(),
+                $v->itens->filter(fn ($l) => $l->elegivelAoDescontoGeral())->pluck('id')->all(), (int) $v->desconto_centavos);
+            foreach ($v->itens as $linha) {
                 $porItem[$linha->descricao] ??= ['descricao' => (string) $linha->descricao, 'quantidade' => 0, 'total' => 0];
                 $porItem[$linha->descricao]['quantidade'] += (int) $linha->quantidade;
-                $porItem[$linha->descricao]['total'] += (int) $linha->total;
+                $porItem[$linha->descricao]['total'] += $liquidos[$linha->id];
             }
         }
         // O faturamento por item usa o mesmo rateio em centavos do estorno.
         foreach (Cobranca::where('tenant_id', $tenantId)->whereNotNull('pago_em')->whereBetween('pago_em', [$inicio, $fim])
             ->with(['itens' => fn ($q) => $q->where('excluido_financeiramente', false)->orderBy('id')])->lazyById(200) as $c) {
-            $liquidos = RateioCobranca::liquidos($c->itens->pluck('subtotal_centavos', 'id')->all(), (int) $c->desconto_centavos);
+            $liquidos = RateioCobranca::liquidosElegiveis($c->itens->pluck('subtotal_centavos', 'id')->all(),
+                $c->itens->filter(fn ($l) => $l->elegivelAoDescontoGeral())->pluck('id')->all(), (int) $c->desconto_centavos);
             foreach ($c->itens as $linha) {
                 $porItem[$linha->descricao] ??= ['descricao' => (string) $linha->descricao, 'quantidade' => 0, 'total' => 0];
                 $porItem[$linha->descricao]['quantidade'] += (int) $linha->quantidade;

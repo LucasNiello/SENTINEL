@@ -26,6 +26,7 @@ class ClienteComPetsRequest extends FormRequest
             'email' => 'nullable|email|max:255',
             'telefone' => 'nullable|string|max:20',
             'endereco' => 'nullable|string|max:255',
+            'tipo_pessoa' => 'nullable|in:fisica,juridica',
             'pets' => 'nullable|list|max:'.self::MAX_PETS,
             'pets.*' => 'array:nome,especie,raca,sexo,data_nascimento,peso_gramas,microchip,alertas,observacoes',
             'pets.*.nome' => 'required|string|max:255',

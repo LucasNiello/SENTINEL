@@ -34,7 +34,7 @@ class NumeroGravadoNoHistoricoTest extends TestCase
         $this->assertSame(['role' => 'user', 'content' => 'Confirmei a proposta no card.'], $mensagens[count($mensagens) - 2]);
         $this->assertStringEndsWith(' Número do registro gravado: '.$tutor->id.'.', end($mensagens)['content']);
         // Nenhum valor do registro entra no histórico, só o número.
-        $this->assertStringNotContainsString('99333', json_encode(session('agente_conversa')));
+        $this->assertStringNotContainsString('99333', json_encode(app(\App\Services\ConversaAgente::class)->ler(session()->driver())), 'o que vai para a IA nunca leva o telefone (a parte tela é só para recarregar a página)');
 
         $this->comando('consultar_tutores')->assertOk();
         $enviadas = json_encode(Http::recorded()[count(Http::recorded()) - 1][0]['messages'], JSON_UNESCAPED_UNICODE);

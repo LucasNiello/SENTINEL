@@ -163,6 +163,7 @@ trait ConstrutoresDeTool
         ?Closure $preparar = null, // 15/11: ajusta os argumentos da proposta no servidor, depois do localizar (ver definirTool)
         bool $comVersao = false, // 15/11: a execução recebe a "versao" da ficha (o updated_at de quando abriu) em $dados
         ?Closure $exigeCrmv = null, // 15/11: o Confirmar pede CRMV + senha do próprio usuário quando a closure diz (cirurgia)
+        ?Closure $exigePin = null, // 29/11: o Confirmar pede o PIN (supervisor ou dono) quando a closure diz (mudar preço, desconto geral)
     ): array {
         $regras = (new $formRequest)->rules();
         $regrasDoFormulario = $campos === null ? $regras : array_intersect_key($regras, array_flip($campos));
@@ -170,7 +171,7 @@ trait ConstrutoresDeTool
         if ($localizar !== null) {
             $propriedades = [
                 'id' => ['type' => 'integer', 'description' => 'Número (id) do registro, se o usuário informou.'],
-                'busca' => ['type' => 'string', 'description' => Str::ucfirst($buscaPor).', quando o número não foi informado.'],
+                'busca' => ['type' => 'string', 'description' => Str::ucfirst($buscaPor).', quando o número não foi informado. Mande TODAS as palavras que o usuário usou para apontar o registro, juntas (ex.: "retorno Simba" para "o retorno do Simba"); nunca deixe de fora o serviço, o tutor ou o profissional que ele citou, porque cada palavra restringe a busca.'],
                 ...\App\Services\AiAgentService::PROPRIEDADE_POSICAO, // P-C1
                 ...$propriedades,
             ];
@@ -194,7 +195,7 @@ trait ConstrutoresDeTool
                     $dados['versao'] = is_string($a['versao'] ?? null) ? $a['versao'] : '';
                 }
 
-                if ($nome === 'estornar_cobranca') {
+                if (in_array($nome, ['estornar_cobranca', 'estornar_venda'], true)) {
                     // Metadado da proposta no servidor; não é campo editável nem argumento da IA.
                     $dados['plano_estorno'] = $a['plano_estorno'] ?? null;
                 }
@@ -219,6 +220,7 @@ trait ConstrutoresDeTool
             colunasLista: $colunasLista,
             preparar: $preparar,
             exigeCrmv: $exigeCrmv,
+            exigePin: $exigePin,
         );
     }
 

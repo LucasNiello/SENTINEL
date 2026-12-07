@@ -38,6 +38,7 @@ function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, abrirCartao })
                 {!pet.arquivado && pode.atualizar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_pet', { id: pet.id })}>Editar pet</Botao>}
                 {!pet.arquivado && pode.arquivar_pet && <Botao variante="fantasma" disabled={ocupado} onClick={() => abrirCartao('arquivar_pet', { id: pet.id })}>Arquivar pet</Botao>}
                 {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('reativar_pet', { id: pet.id })}>Reativar pet</Botao>}
+                {pode.excluir_pet && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirCartao('excluir_pet', { id: pet.id })}>Excluir pet</Botao>}
             </div>
         </div>}
     </li>;
@@ -190,6 +191,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
                             <a className="botao" href={`/tutores/${cliente.id}`}>Ficha do tutor</a>
                             {pode.atualizar_tutor && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirCartao('atualizar_tutor', { id: cliente.id })}>Editar cliente</Botao>}
                             {pode.criar_pet && <Botao variante="primario" disabled={ocupado} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
+                            {pode.excluir_tutor && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirCartao('excluir_tutor', { id: cliente.id })}>Excluir cliente</Botao>}
                         </div>
                     </header>
                     <a className="clientes-voltar-busca" href="#busca-cliente">Voltar à busca</a>

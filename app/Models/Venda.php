@@ -11,6 +11,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable(['setor', 'vendedor_id', 'tutor_id', 'agendamento_id', 'pet_id', 'status', 'total_centavos', 'forma_pagamento', 'pago_em', 'tenant_id'])]
 class Venda extends Model
 {
+    /** O documento do cliente (recibo) só sai no recibo: nunca no JSON das tools. */
+    protected $hidden = ['documento_recibo'];
+
     public const STATUS = ['aberta', 'paga', 'cancelada'];
 
     protected function casts(): array
@@ -33,7 +36,7 @@ class Venda extends Model
 
     public function vendedor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'vendedor_id');
+        return $this->belongsTo(User::class, 'vendedor_id')->withTrashed();
     }
 
     public function tutor(): BelongsTo

@@ -12,6 +12,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'estorno_solicitado_por', 'estorno_autorizado_por', 'estorno_motivo', 'estorno_valor_centavos', 'estornado_em', 'tenant_id'])]
 class Cobranca extends Model
 {
+    /** O documento do cliente (recibo) só sai no recibo: nunca no JSON das tools. */
+    protected $hidden = ['documento_recibo'];
+
     public const STATUS = ['aberta', 'fechada', 'paga', 'cancelada'];
 
     public const FORMAS_PAGAMENTO = ['dinheiro', 'pix', 'cartao'];

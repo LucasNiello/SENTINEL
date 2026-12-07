@@ -25,8 +25,16 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AutenticacaoController::class, 'entrar'])->middleware('throttle:login');
 });
 
-Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
+Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\ExigirTrocaDeSenha::class])->group(function () {
     Route::post('/logout', [AutenticacaoController::class, 'sair']);
+
+    // 03/12: "Meu perfil", só o do próprio usuário (nenhuma rota recebe id).
+    Route::get('/perfil', [\App\Http\Controllers\PerfilController::class, 'mostrar'])->middleware(HandleInertiaRequests::class);
+    Route::get('/perfil/foto', [\App\Http\Controllers\PerfilController::class, 'foto'])->middleware('throttle:120,1,perfil-foto');
+    Route::post('/perfil', [\App\Http\Controllers\PerfilController::class, 'salvar'])->middleware('throttle:20,1,perfil');
+    Route::post('/perfil/foto', [\App\Http\Controllers\PerfilController::class, 'enviarFoto'])->middleware('throttle:10,1,perfil');
+    Route::post('/perfil/foto/remover', [\App\Http\Controllers\PerfilController::class, 'removerFoto'])->middleware('throttle:10,1,perfil');
+    Route::post('/perfil/senha', [\App\Http\Controllers\PerfilController::class, 'trocarSenha'])->middleware('throttle:10,1,perfil');
 
     // Migração para React (18/11): página de teste da infraestrutura. 404 com SENTINEL_FRONT=blade (padrão).
     Route::get('/react-teste', ReactTesteController::class)->middleware(HandleInertiaRequests::class);
@@ -56,6 +64,7 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::get('/auditoria', [TelasController::class, 'auditoria'])->middleware([HandleInertiaRequests::class, 'throttle:auditoria']);
         // Item I (clínica vet): a tela usa as rotas JSON /supervisao/* abaixo, que conferem tudo de novo.
         Route::get('/supervisao', [TelasController::class, 'supervisao'])->middleware(HandleInertiaRequests::class);
+        Route::get('/colaboradores', [TelasController::class, 'supervisao'])->middleware(HandleInertiaRequests::class);
 
         // Front de 14/11 (F2): telas de LEITURA da clínica + petshop. Cada uma confere domínio, papel (o da tool de leitura) e tenant.
         // Teto próprio (60/min por usuário, 429 em HTML): as cinco telas gravam uma linha de auditoria por acesso,
@@ -63,7 +72,15 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::get('/agenda', [ClinicaTelasController::class, 'agenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/cobrancas', [ClinicaTelasController::class, 'cobrancas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/vendas', [ClinicaTelasController::class, 'vendas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::get('/vendas/nova', [ClinicaTelasController::class, 'novaVenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::post('/vendas/previa', [ClinicaTelasController::class, 'previaVenda'])->middleware('throttle:agente-sem-ia');
+        // 29/11: recibo (comprovante sem valor fiscal) de cobrança e venda PAGAS; documento do cliente só se ele pedir. O controller
+        // confere domínio, tenant, papel e setor; o recibo lê tudo do servidor.
+        Route::get('/cobrancas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'cobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
+        Route::get('/vendas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'venda'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
         // Até 18 dígitos: número maior não cabe em inteiro e daria erro em vez de 404.
+        // 29/11: a ficha do pet em JSON para o card do cadastro no chat.
+        Route::get('/pets/{id}/ficha', [ClinicaTelasController::class, 'petJson'])->where('id', '[0-9]{1,18}')->middleware('throttle:120,1,ficha-chat');
         Route::get('/pets/{id}', [ClinicaTelasController::class, 'pet'])->where('id', '[0-9]{1,18}')->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 26/11: atendimento do veterinário (prontuário: abrir, preencher, assinar, adendar). Fora do motor do agente; o controller confere
         // papel (veterinário, ou dono com CRMV), tenant e CRMV+senha. Teto próprio nas gravações.
@@ -77,6 +94,7 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         // 23/11: painel do dono. Só o dono (o controller confere papel e tenant); só a aba Clínica grava, e com teto próprio.
         Route::get('/painel', [PainelDonoController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/painel/clinica', [PainelDonoController::class, 'salvarClinica'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
+        Route::post('/painel/empresa/{setor}', [PainelDonoController::class, 'salvarEmpresa'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
         // 15/11: ficha do tutor (só leitura, com os pets dele) e o calendário da ficha de agendamento (JSON, só mostra:
         // a vaga é conferida de novo na gravação). O calendário tem balde próprio (120/min por usuário): uma ficha faz várias
         // leituras (mês, dia, troca de profissional) e não pode gastar o Revisar nem o Cancelar do balde 'agente-sem-ia'.
@@ -106,5 +124,15 @@ Route::middleware(['auth', GarantirContaAtiva::class])->group(function () {
         Route::post('/supervisao/pins/{id}/revogar', [SupervisaoController::class, 'revogarPin'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
         // 26/11: liga ou desliga a conta de um funcionário (só o Administrador/RH; o dono dá a ordem).
         Route::post('/supervisao/usuarios/{id}/ativo', [SupervisaoController::class, 'definirAtivo'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        // 01/12: cadastro e ciclo de vida da equipe (dono e Administrador, o mesmo poder): criar, editar, senha provisória,
+        // arquivar, excluir (lixeira de 90 dias), restaurar e excluir de vez. Ações sensíveis pedem a senha de login de quem age.
+        Route::post('/supervisao/usuarios', [SupervisaoController::class, 'criarUsuario'])->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}', [SupervisaoController::class, 'editarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/senha', [SupervisaoController::class, 'redefinirSenha'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/arquivar', [SupervisaoController::class, 'arquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/desarquivar', [SupervisaoController::class, 'desarquivarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir', [SupervisaoController::class, 'excluirUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/restaurar', [SupervisaoController::class, 'restaurarUsuario'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
+        Route::post('/supervisao/usuarios/{id}/excluir-definitivo', [SupervisaoController::class, 'excluirUsuarioDeVez'])->whereNumber('id')->middleware('throttle:agente-sem-ia');
     });
 });

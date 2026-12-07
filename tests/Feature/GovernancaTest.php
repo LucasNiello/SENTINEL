@@ -115,23 +115,19 @@ class GovernancaTest extends TestCase
         $this->assertNotNull(Cliente::find($cliente->id));
     }
 
-    public function test_rf11_rf12_prazo_expirado_arquiva_sem_excluir_fisicamente(): void
+    public function test_rf11_rf12_comando_da_lixeira_so_apaga_o_do_harasvet(): void
     {
+        // 01/12/2026: o comando diário só apaga de vez o que é do HarasVet (tutor, pet, item) e venceu; o resto não é tocado.
         $vencido = $this->cliente('Vencido');
-        $recente = $this->cliente('Recente');
         app(ClienteService::class)->excluir($vencido->id, 1);
-        app(ClienteService::class)->excluir($recente->id, 1);
         $dias = (int) config('sentinel.retencao_lixeira_dias');
         DB::table('clientes')->where('id', $vencido->id)->update(['deleted_at' => now()->subDays($dias + 1)]);
         $fisicosAntes = DB::table('clientes')->count();
 
-        Artisan::call('sentinel:arquivar-expirados');
+        Artisan::call('sentinel:apagar-lixeira-expirada');
 
-        $this->assertNotNull(Cliente::withTrashed()->find($vencido->id)->arquivado_em);
-        $this->assertNull(Cliente::withTrashed()->find($recente->id)->arquivado_em);
-        $this->assertSame($fisicosAntes, DB::table('clientes')->count(), 'RF12: nada é removido fisicamente automaticamente');
-        $this->assertFalse(Cliente::naLixeira()->where('id', $vencido->id)->exists());
-        $this->assertFalse(app(ClienteService::class)->restaurarDaLixeira($vencido->id, 1, true)['restaurado']);
+        $this->assertSame($fisicosAntes, DB::table('clientes')->count(), 'o comando não toca em entidades fora do HarasVet');
+        $this->assertNull(Cliente::withTrashed()->find($vencido->id)->arquivado_em, 'nunca mais vira "arquivado"');
     }
 
     public function test_rnf03_validacao_de_nota_fiscal_no_backend(): void

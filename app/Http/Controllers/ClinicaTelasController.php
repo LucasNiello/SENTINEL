@@ -11,6 +11,8 @@ use App\Models\Tutor;
 use App\Models\Venda;
 use App\Exceptions\RegraDeNegocioException;
 use App\Services\AgendaService;
+use App\Services\VendaService;
+use App\Support\Dinheiro;
 use App\Services\AiAgentService;
 use App\Services\AuditoriaService;
 use App\Services\DetalhesAuditoria;
@@ -142,7 +144,7 @@ class ClinicaTelasController extends Controller
         if (! Front::react()) {
             return view('clinica.financeiro', $dados);
         }
-        $chaves = [...array_keys($dados['colunas']), 'id', 'status'];
+        $chaves = [...array_keys($dados['colunas']), 'id', 'status', 'sem_acao'];
         $dados['linhas'] = array_map(fn (array $l) => \Illuminate\Support\Arr::only($l, $chaves), $dados['linhas']);
 
         return Front::tela('clinica.financeiro', 'Financeiro', $dados);
@@ -163,7 +165,7 @@ class ClinicaTelasController extends Controller
             'intro' => 'Cobranças dos atendimentos, com o total, o que já foi estornado e o líquido. Receber, cancelar e estornar abrem o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
-            'colunas' => ['id' => 'Nº', 'pet' => 'Pet', 'servico' => 'Serviço', 'atendimento' => 'Atendimento', 'bruto' => 'Valor cheio', 'desconto' => 'Desconto', 'total' => 'Total líquido', 'estornado' => 'Estornado',
+            'colunas' => ['id' => 'Nº', 'pet' => 'Pet', 'servico' => 'Serviço', 'atendimento' => 'Atendimento', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
                 'liquido' => 'Líquido', 'status' => 'Situação', 'forma_pagamento' => 'Pagamento'],
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
@@ -200,7 +202,7 @@ class ClinicaTelasController extends Controller
             'intro' => 'Vendas avulsas da loja e da farmácia, com o total, o que já foi estornado e o líquido. O estorno abre o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
-            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Tutor', 'pet' => 'Pet', 'total' => 'Total', 'estornado' => 'Estornado',
+            'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Cliente', 'pet' => 'Pet', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
                 'liquido' => 'Líquido', 'status' => 'Situação', 'forma_pagamento' => 'Pagamento'],
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
@@ -209,6 +211,8 @@ class ClinicaTelasController extends Controller
             'acoes' => array_filter([
                 'paga' => array_filter([$this->agente->podeExecutar('estornar_venda') ? ['tool' => 'estornar_venda', 'rotulo' => 'Estornar'] : null]),
             ]),
+            // 01/12: "Nova venda" na tela (só React); o servidor confere papel, setor e tenant de novo no /agente/formulario.
+            'podeNovaVenda' => $this->agente->podeExecutar('registrar_venda'),
         ]);
     }
 
@@ -222,6 +226,80 @@ class ClinicaTelasController extends Controller
             return $desvio;
         }
 
+        $dados = $this->dadosDaFicha($id);
+        if (! Front::react()) {
+            return view('clinica.pet', $dados);
+        }
+
+        return Front::tela('clinica.pet', 'Pet', $this->propsDoPet($dados));
+    }
+
+    /**
+     * 01/12: tela cheia de venda (só React). Só abre quem pode registrar venda; o catálogo vem preso ao setor do papel
+     * (consultar_catalogo) e o servidor decide preço, estoque e PIN no Revisar/Confirmar. Cliente e pet são opcionais.
+     */
+    public function novaVenda()
+    {
+        if ($desvio = $this->entrada('consultar_vendas')) {
+            return $desvio;
+        }
+        if (! Front::react() || ! $this->agente->podeExecutar('registrar_venda')) {
+            return redirect('/vendas');
+        }
+        $setores = match ($this->contexto->papel()) {
+            'recepcao', 'veterinario' => ['clinica'],
+            'atendente', 'vendedor' => ['petshop'],
+            default => ['clinica', 'petshop'],
+        };
+
+        return Front::tela('clinica.financeiro', 'NovaVenda', [
+            'categorias' => collect($setores)->flatMap(fn (string $s) => \App\Models\CatalogoItem::CATEGORIAS[$s])->unique()->values()->all(),
+        ]);
+    }
+
+    /** Cotação do carrinho sem criar proposta. A prévia do service sempre desfaz a transação. */
+    public function previaVenda(Request $request, VendaService $vendas)
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        abort_unless($this->agente->podeExecutar('consultar_vendas') && $this->agente->podeExecutar('registrar_venda'), 403);
+        $dados = $request->validate([
+            'itens' => 'required|array|list|min:1|max:20',
+            'itens.*' => 'array:catalogo_item_id,quantidade',
+            'itens.*.catalogo_item_id' => 'required|integer|min:1|distinct',
+            'itens.*.quantidade' => 'required|integer|between:1,100000',
+            'ajustes' => 'sometimes|array|list|max:20',
+            'ajustes.*' => 'array:catalogo_item_id,preco,preco_motivo,desc_tipo,desc_valor,desc_motivo',
+            'ajustes.*.catalogo_item_id' => 'required|integer|min:1|distinct',
+            'ajustes.*.preco' => 'nullable|string|max:12',
+            'ajustes.*.preco_motivo' => 'nullable|string|max:200',
+            'ajustes.*.desc_tipo' => 'nullable|in:reais,percentual',
+            'ajustes.*.desc_valor' => 'nullable|string|max:12',
+            'ajustes.*.desc_motivo' => 'nullable|string|max:200',
+            'geral' => 'nullable|array:tipo,valor,motivo',
+            'geral.tipo' => 'nullable|in:reais,percentual',
+            'geral.valor' => 'nullable|string|max:12',
+            'geral.motivo' => 'nullable|string|max:200',
+            'recebido' => ['nullable', 'string', 'regex:/^\d{1,9}([,.]\d{1,2})?$/'],
+        ]);
+        try {
+            $previa = $vendas->previa($dados['itens'], $this->contexto->usuario()->id, null, $this->contexto->tenantId(),
+                ajustes: $dados['ajustes'] ?? [], geral: isset($dados['geral']['valor']) ? $dados['geral'] : null);
+        } catch (RegraDeNegocioException $e) {
+            return response()->json(['mensagem' => $e->getMessage()], 422);
+        }
+
+        $recebido = Dinheiro::paraCentavos($dados['recebido'] ?? null);
+
+        return response()->json([
+            'total_centavos' => $previa['total_centavos'],
+            'linhas' => $previa['linhas'],
+            'saldo_centavos' => $recebido === null ? null : $recebido - $previa['total_centavos'],
+        ]);
+    }
+
+    /** @return array<string, mixed> os dados da ficha do pet (a tela e o JSON do chat usam este); audita a abertura. */
+    private function dadosDaFicha(int $id, bool $comProntuario = true): array
+    {
         $tenantId = $this->contexto->tenantId();
         // Outro tenant, lixeira ou inexistente: 404, sem dizer qual dos três.
         $pet = Pet::query()->where('tenant_id', $tenantId)->with(['tutor' => fn ($q) => $q->where('tenant_id', $tenantId)])->findOrFail($id);
@@ -259,7 +337,7 @@ class ClinicaTelasController extends Controller
         // 26/11: veterinário e dono leem o prontuário do pet na ficha (só leitura). Recepção, vendedor e atendente nunca: o texto clínico
         // não sai para eles (ver Prontuario::CAMPOS_METADADOS). Cada abertura fica na auditoria.
         // Só no front React: o Blade (plano B) não mostra o prontuário, então ali não se lê nem se audita uma leitura que não aconteceu.
-        $prontuarios = Front::react() && in_array($this->contexto->papel(), ['veterinario', 'dono'], true)
+        $prontuarios = $comProntuario && Front::react() && in_array($this->contexto->papel(), ['veterinario', 'dono'], true)
             ? Prontuario::query()->where('tenant_id', $tenantId)->where('pet_id', $pet->id)
                 // Rascunho de outro veterinário só o dono vê; o veterinário vê os assinados e os próprios.
                 ->when($this->contexto->papel() !== 'dono', fn ($q) => $q->where(fn ($w) => $w->whereNotNull('assinado_em')->orWhere('veterinario_id', $this->contexto->usuario()->getKey())))
@@ -284,11 +362,30 @@ class ClinicaTelasController extends Controller
             // O bloco do tutor segue a consulta de tutores, como os outros blocos seguem a deles.
             'verTutor' => $this->agente->podeExecutar('consultar_tutores'),
         ];
-        if (! Front::react()) {
-            return view('clinica.pet', $dados);
+        return $dados;
+    }
+
+    /**
+     * 29/11: a mesma ficha em JSON, para o card do cadastro no chat (um pet só na consulta). Mesma regra da tela (tenant, papel, setores,
+     * auditoria); sem o prontuário (texto clínico não sai neste endpoint: quem quiser abre a ficha completa).
+     */
+    public function petJson(int $id): \Illuminate\Http\JsonResponse
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        abort_if($this->contexto->ehAdminDaClinica(), 403);
+        abort_unless($this->agente->podeExecutar('consultar_pets'), 403);
+
+        try {
+            $props = $this->propsDoPet($this->dadosDaFicha($id, comProntuario: false));
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json(['tipo' => 'erro', 'mensagem' => 'Pet não encontrado.'], 404); // sem o nome do model na resposta
         }
 
-        return Front::tela('clinica.pet', 'Pet', $this->propsDoPet($dados));
+        return response()->json([
+            ...$props,
+            'pode' => collect(['atualizar_pet', 'atualizar_tutor', 'criar_pet', 'arquivar_pet', 'reativar_pet', 'excluir_pet', 'excluir_tutor'])
+                ->mapWithKeys(fn (string $tool) => [$tool => $this->agente->podeExecutar($tool)])->all(),
+        ]);
     }
 
     /**
@@ -315,9 +412,9 @@ class ClinicaTelasController extends Controller
                 'id' => $pet->id, 'nome' => $pet->nome, 'especie' => $pet->especie, 'raca' => $pet->raca, 'sexo' => $pet->sexo,
                 'nascimento' => $pet->data_nascimento ? $pet->data_nascimento->format('d/m/Y').' ('.$textoIdade.')' : null,
                 'peso' => $pet->peso_gramas !== null ? number_format($pet->peso_gramas / 1000, $pet->peso_gramas % 1000 === 0 ? 0 : 1, ',', '.').' kg' : null,
-                'microchip' => $pet->microchip, 'alertas' => $pet->alertas,
+                'microchip' => $pet->microchip, 'alertas' => $pet->alertas, 'observacoes' => $pet->observacoes, 'arquivado' => $pet->inativado_em !== null,
             ],
-            'tutor' => ($d['verTutor'] && $pet->tutor) ? ['id' => $pet->tutor->id, 'nome' => $pet->tutor->nome, 'telefone' => $pet->tutor->telefone, 'email' => $pet->tutor->email] : null,
+            'tutor' => ($d['verTutor'] && $pet->tutor) ? ['id' => $pet->tutor->id, 'nome' => $pet->tutor->nome, 'telefone' => $pet->tutor->telefone, 'email' => $pet->tutor->email, 'endereco' => $pet->tutor->endereco] : null,
             'verTutor' => $d['verTutor'],
             'agendamentos' => $d['agendamentos']?->map(fn ($a) => [
                 'id' => $a->id, 'horario' => $a->inicio->format('d/m/Y H:i').'–'.$a->fim->format('H:i'), 'servico' => $a->servico,

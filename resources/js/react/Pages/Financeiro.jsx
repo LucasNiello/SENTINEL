@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
@@ -11,11 +11,11 @@ import AcoesCadastro from '../Components/AcoesCadastro';
 // Cobranças e Vendas: a mesma tela com colunas e ações diferentes (o servidor manda as duas coisas).
 const SELOS = { aberta: ['Aberta', ''], 'a receber': ['A receber', 'cad-atencao'], paga: ['Paga', 'cad-sucesso'], cancelada: ['Cancelada', 'aud-erro'] };
 const PAGAMENTOS = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão' };
-const NUMERICAS = ['bruto', 'desconto', 'total', 'estornado', 'liquido'];
+const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido'];
 const vazio = (v) => v === '' || v === null || v === undefined;
 
 function AcoesFinanceiras({ opcoes, id, ocupado, abrir }) {
-    if (!opcoes.length) return '—';
+    if (!opcoes.length) return null;
     const nome = 'registro ' + id;
     const editar = opcoes.find(a => a.tool === 'editar_cobranca');
     if (!editar && opcoes.length === 1) {
@@ -26,8 +26,8 @@ function AcoesFinanceiras({ opcoes, id, ocupado, abrir }) {
         extras={opcoes.filter(a => a !== editar)} ocupado={ocupado} abrir={tool => abrir(tool, { id })} />;
 }
 
-export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes }) {
-    const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
+export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes, podeNovaVenda = false }) {
+    const { cartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     const [filtrando, setFiltrando] = useState(false);
     useEffect(() => {
@@ -35,9 +35,15 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         window.addEventListener('pageshow', aoVoltar);
         return () => window.removeEventListener('pageshow', aoVoltar);
     }, []);
-    const aoMensagem = (texto) => { setAviso(texto); router.reload(); };
-    const acoesDe = (s) => Object.values(acoes?.[s] ?? {});
-    const temAcao = linhas.some((l) => acoesDe(l.status).length > 0);
+    // 29/11: depois de receber com o menor preço aplicado, o aviso diz o que mudou e a linha da cobrança fica destacada (a mesma
+    // marcação do chat: linha-destaque). O id é o da linha em que o usuário abriu o card.
+    const [destaque, setDestaque] = useState(null);
+    const ultimoId = useRef(null);
+    const aoMensagem = (texto) => { setAviso(texto); setDestaque(/Menor preço aplicado/.test(texto) ? ultimoId.current : null); router.reload(); };
+    const abrirComId = (tool, params) => { ultimoId.current = params?.id ?? null; return abrir(tool, params); };
+    const acoesDe = (s, l) => (l?.sem_acao ? [] : Object.values(acoes?.[s] ?? {}));
+    const temRecibo = (l) => l.status === 'paga' && !l.sem_acao && ['/cobrancas', '/vendas'].includes(rota); // 29/11: comprovante sem valor fiscal
+    const temAcao = linhas.some((l) => acoesDe(l.status, l).length > 0 || temRecibo(l));
     const prioridade = ['id', 'pet', rota === '/vendas' ? 'tutor' : 'servico', 'status', 'total', 'estornado', 'liquido'];
     const chaves = [...prioridade.filter(k => Object.hasOwn(colunas, k)), ...Object.keys(colunas).filter(k => !prioridade.includes(k))];
 
@@ -46,6 +52,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
             <p className="eyebrow">Financeiro</p>
             <h1>{titulo}</h1>
             <p className="intro">{intro}</p>
+            {podeNovaVenda && <div className="painel__acoes"><a className="botao botao-principal" href="/vendas/nova">Nova venda</a></div>}
         </header>
 
         <form className="painel cad-filtros fin-filtros" method="GET" action={rota} aria-label="Filtros" onSubmit={() => setFiltrando(true)}>
@@ -73,7 +80,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
-            abrirFormulario={(tool, id) => abrir(tool, { id })} />}
+            abrirFormulario={(tool, id) => abrirComId(tool, { id })} />}
 
         {!erro && !filtrando && <>
             <dl className="kpis kpis--3 fin-indicadores" aria-label="Soma do que está listado">
@@ -95,14 +102,15 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                                 {chaves.map((k) => <th key={k} scope="col" className={NUMERICAS.includes(k) ? 'num' : undefined}>{colunas[k]}</th>)}
                                 {temAcao && <th scope="col" className="cad-col-acoes">Ações</th>}
                             </tr></thead>
-                            <tbody>{linhas.map((l) => <tr key={l.id}>
+                            <tbody>{linhas.map((l) => <tr key={l.id} className={destaque === l.id ? 'linha-destaque' : undefined}>
                                 {chaves.map((k) => <td key={k} data-rotulo={colunas[k]} className={NUMERICAS.includes(k) ? 'num' : undefined}>
                                     <div>{k === 'status'
                                         ? <span className={`cad-selo ${SELOS[l.status]?.[1] ?? ''}`}>{SELOS[l.status]?.[0] ?? (l.status || '—')}</span>
                                         : k === 'forma_pagamento' ? (PAGAMENTOS[l[k]] ?? (l[k] || '—'))
                                             : vazio(l[k]) ? '—' : l[k]}</div>
                                 </td>)}
-                                {temAcao && <td data-rotulo="Ação" className="cad-col-acoes"><AcoesFinanceiras opcoes={acoesDe(l.status)} id={l.id} ocupado={ocupado} abrir={abrir} /></td>}
+                                {temAcao && <td data-rotulo="Ação" className="cad-col-acoes">{!temRecibo(l) && !acoesDe(l.status, l).length && '—'}<AcoesFinanceiras opcoes={acoesDe(l.status, l)} id={l.id} ocupado={ocupado} abrir={abrirComId} />
+                                    {temRecibo(l) && <a className="botao" href={`${rota}/${l.id}/recibo`} target="_blank" rel="noopener" aria-label={`Ver o recibo do registro ${l.id}`}>Ver recibo</a>}</td>}
                             </tr>)}</tbody>
                         </table>
                     </div>}

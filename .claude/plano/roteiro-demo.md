@@ -1,6 +1,6 @@
 # Roteiro da demo para a banca — 15 a 20 min (rascunho)
 
-Contas do seed (domínio `@clinica.sentinel.br`; a senha vem da `DEMO_SENHA` do `.env`; senha de testes anotada pelo Lucas em 26/11, dado de simulação: `Sentinel@2026`): `vet1` (dono), `vet2` (veterinário), `recepcao1`, `estetica1` (atendente), `vendas1` (vendedor), `administracao` (admin).
+Contas do seed (domínio `@clinica.sentinel.br`; a senha vem da `DEMO_SENHA` do `.env`; senha de testes anotada pelo Lucas em 26/11, dado de simulação: `[ocultado]`): `vet1` (dono), `vet2` (veterinário), `recepcao1`, `estetica1` (atendente), `vendas1` (vendedor), `administracao` (admin).
 E-mails completos (11 contas): `vet1@`, `vet2@`, `vet3@`, `recepcao1@`, `recepcao2@`, `recepcao3@`, `estetica1@`, `estetica2@`, `vendas1@`, `vendas2@` e `administracao@`, todos seguidos de `clinica.sentinel.br`.
 PIN de teste do supervisor responsável do setor (simulação, anotado pelo Lucas em 26/11): `estetica1_262096`.
 PIN de teste do supervisor de vendas (simulação, anotado pelo Lucas em 26/11): `Vendas1_865872`.
@@ -58,3 +58,13 @@ Se faltar tempo, cortar os passos 6, 11 e 12 (nesta ordem). Se sobrar, mostrar `
 - Os pets citados (Rex, Bidu, Amora, Thor, Nina) e os tutores existem no seed; conferir na agenda do dia quais agendamentos existem de fato (o seed grava os horários relativos ao dia).
 - Máscara 3+3 do CPF e do telefone nas listas, cards, auditoria e chat: confirmar ao vivo que está aplicada (a implementação é da outra janela) e que as fichas do tutor e do pet mostram o número completo.
 - Se o agente acerta "o segundo" depois de `Mostre a agenda de amanhã` (ensaiar 3 vezes).
+
+## Cenas novas de 29/11 (cobrança, preço, desconto, recibo) — ensaiar antes
+Pré-requisito: `php artisan migrate` (migrations 2026_11_29_100000 a 100004); `php artisan db:seed --class=ClinicaSeeder` só cria as empresas fictícias se ainda não existirem (não sobrescreve); gerar PINs novos na /supervisao (dono e supervisores com PIN diferentes: PIN repetido é recusado).
+1. **Editar item (preço) com PIN:** /cobrancas → cobrança "a receber" → Editar → mudar o preço de uma linha (aparece o campo de motivo e o PIN) → Confirmar. Mostrar na auditoria o autorizador e o motivo.
+2. **Desconto individual:** na mesma tela, desconto de 10% numa linha (sem PIN) e de 30% (pede PIN); mostrar bruto, % e líquido.
+3. **Desconto geral:** só com PIN; o geral não atinge a linha que já tem ajuste nem item "não aceita desconto" (marcar no Catálogo).
+4. **Menor preço:** baixar o preço de um item no Catálogo e Receber a cobrança: o card já mostra o valor menor; o aviso diz "Menor preço aplicado".
+5. **Recibo:** /cobrancas → "Ver recibo" na cobrança paga → imprimir; incluir CPF/CNPJ do cliente só se ele pedir. Mostrar que o cabeçalho é da empresa do setor (Painel → Clínica/Petshop edita).
+6. **PIN errado 5 vezes:** o tenant trava 30 s (mensagem com o tempo); mostrar que um PIN válido de outro setor é recusado no setor errado.
+Plano B: se o PIN for recusado por "ambíguo", gerar PIN novo para um dos dois portadores na Supervisão.

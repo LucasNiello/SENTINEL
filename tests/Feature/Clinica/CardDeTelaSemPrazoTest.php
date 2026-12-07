@@ -93,32 +93,27 @@ class CardDeTelaSemPrazoTest extends TestCase
         $this->assertSame(0, AuditLog::query()->where('resultado', 'expirado')->count());
     }
 
-    public function test_a_sessao_guarda_no_maximo_20_cards_de_tela_e_o_excedente_sai_auditado_como_cancelado(): void
+    public function test_nao_ha_teto_de_cards_de_tela_nenhum_e_despejado_e_nada_e_auditado(): void
     {
+        // 29/11: a proposta vive no banco e sai só por confirmar, cancelar ou apagar. O teto de 20 cards (que despejava o mais antigo
+        // como "cancelado") deixou de existir.
         $this->atendente();
         $primeiro = $this->abrirCardDeTela();
-        // Enquanto vive, o card de tela revisa normalmente (prova que o 422 do fim é do despejo).
-        $this->postJson('/agente/revisar', ['proposta' => $primeiro, 'valores' => $this->valores(), 'previa' => true])->assertOk();
-        // 25/11 (revisão): o card despejado já tinha token; o token sai junto e não confirma depois.
         $token = $this->postJson('/agente/revisar', ['proposta' => $primeiro, 'valores' => $this->valores()])->assertOk()->json('token');
         $this->assertIsString($token);
 
-        for ($i = 0; $i < 20; $i++) {
+        for ($i = 0; $i < 21; $i++) {
             $this->travel(1)->seconds();
             $this->abrirCardDeTela();
         }
 
-        $this->postJson('/agente/revisar', ['proposta' => $primeiro, 'valores' => $this->valores(), 'previa' => true])->assertStatus(422);
-        $this->postJson('/agente/confirmar', ['token' => $token])->assertStatus(422);
-        $this->assertSame(0, Agendamento::count());
-        $this->assertSame(['cancelado'], AuditLog::query()->where('tool', 'agendar_atendimento')->pluck('resultado')->all(),
-            'só o mais antigo saiu, com um desfecho só; o token despejado não gera outra linha');
-        $this->assertSame('formulario', AuditLog::query()->where('tool', 'agendar_atendimento')->sole()->origem);
+        $this->assertSame(22, \App\Models\PropostaAberta::count());
+        $this->postJson('/agente/revisar', ['proposta' => $primeiro, 'valores' => $this->valores(), 'previa' => true])->assertOk();
+        $this->assertSame(0, AuditLog::query()->whereIn('resultado', ['cancelado', 'expirado'])->count());
     }
 
     public function test_cards_de_tela_nao_despejam_a_proposta_do_chat(): void
     {
-        // 25/11 (revisão): o teto de 20 vale só para card de tela; o chat não acumula (pedido novo descarta a pendente).
         $this->atendente();
         $chat = (string) $this->comando('agendar_atendimento', ['pet_id' => $this->petId, 'catalogo_item_id' => $this->banhoId, 'inicio' => '2026-11-11 14:00'])
             ->assertOk()->json('proposta');
@@ -128,7 +123,7 @@ class CardDeTelaSemPrazoTest extends TestCase
             $this->abrirCardDeTela();
         }
 
-        $this->assertNotNull(session("confirmacoes.{$chat}"), 'a proposta do chat continua na sessão');
+        $this->assertNotNull($this->rascunhoGuardado($chat), 'a proposta do chat continua aberta');
         $this->postJson('/agente/revisar', ['proposta' => $chat, 'valores' => $this->valores(), 'previa' => true])->assertOk();
         $this->assertSame(0, AuditLog::query()->where('origem', 'agente')->whereIn('resultado', ['cancelado', 'expirado'])->count());
     }

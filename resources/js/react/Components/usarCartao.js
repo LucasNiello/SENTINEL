@@ -8,7 +8,7 @@ export async function pedir(url, opcoes = {}) {
     const resposta = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json', ...(opcoes.headers ?? {}) }, ...opcoes });
     if (resposta.status === 401 || resposta.status === 419) { window.location.assign('/login'); throw new Error('Sessão expirada.'); }
     const dados = await resposta.json().catch(() => null);
-    if (!resposta.ok) throw new Error(dados?.mensagem || (resposta.status === 403 ? 'Você não tem permissão para esta operação.' : 'Não foi possível concluir. Tente novamente.'));
+    if (!resposta.ok) throw Object.assign(new Error(dados?.mensagem || (resposta.status === 403 ? 'Você não tem permissão para esta operação.' : 'Não foi possível concluir. Tente novamente.')), { status: resposta.status });
     return dados;
 }
 
@@ -27,11 +27,12 @@ export default function usarCartao() {
         const voltar = () => {
             const o = origem.current;
             if (!o) return;
-            origem.current = null;
             soltarLinha();
+            origem.current = null;
             // A lista recarrega depois de gravar: espera um instante e volta à linha (ou à posição, se a linha mudou de lugar ou saiu da lista).
             setTimeout(() => {
                 const comportamento = reduzido() ? 'auto' : 'smooth';
+                if (o.clicado?.isConnected) o.clicado.focus({ preventScroll: true });
                 if (o.linha?.isConnected) o.linha.scrollIntoView({ block: 'center', behavior: comportamento });
                 else window.scrollTo({ top: o.y, behavior: comportamento });
             }, 250);
@@ -42,7 +43,7 @@ export default function usarCartao() {
     const montado = useRef(true);
     useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
 
-    async function abrir(tool, { id, tutor_id } = {}) {
+    async function abrir(tool, { id, tutor_id, itens } = {}) {
         if (trava.current) return;
         const controller = new AbortController();
         trava.current = controller;
@@ -50,13 +51,13 @@ export default function usarCartao() {
         setAbrindo(true);
         soltarLinha();
         const clicado = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        origem.current = { y: window.scrollY, linha: clicado?.closest?.('tr') ?? null };
+        origem.current = { y: window.scrollY, clicado, linha: clicado?.closest?.('tr') ?? null };
         origem.current.linha?.classList.add('linha-em-edicao');
         setCartao(null);
         setErro('');
         try {
             const dados = await pedir('/agente/formulario', { method: 'POST', signal: controller.signal,
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify({ tool, id, tutor_id }) });
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify({ tool, id, tutor_id, itens }) });
             if (!montado.current) return;
             if (dados?.tipo !== 'confirmacao_pendente' || typeof dados.proposta !== 'string') throw new Error('Não foi possível abrir o formulário. Tente novamente.');
             setCartao(dados);

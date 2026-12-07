@@ -141,7 +141,7 @@ class ConsultaAuditoria
             'mensagem' => $log->mensagem,
             'tempo_ia_ms' => $log->tempo_ia_ms,
             'autorizado_por' => $log->autorizado_por === null ? null
-                : User::query()->where('tenant_id', $log->tenant_id)->whereKey($log->autorizado_por)->value('name'),
+                : User::withTrashed()->where('tenant_id', $log->tenant_id)->whereKey($log->autorizado_por)->value('name'), // 01/12: quem foi para a lixeira continua nomeado
             'proposto' => $desconhecida && $log->parametros_propostos !== null ? AuditoriaService::REDIGIDO : $this->mascarar($log->parametros_propostos),
             // A2: o "antes" dos campos que a atualização mudou (nulo fora de atualização).
             'anterior' => $this->mascarar($log->valores_anteriores),

@@ -41,9 +41,9 @@ export function createBeam(segments) {
     group.name = 'single-light-beam';
     const texture = lightTexture(true);
     const materials = [];
-    for (const [radius, strength] of [[2.2,.10],[1.05,.055]]) {
-        const geometry = new THREE.ConeGeometry(radius, 10, segments, 1, true);
-        geometry.translate(0,-5,0); geometry.rotateX(-Math.PI / 2);
+    for (const [radius, strength] of [[2.2,.195],[1.05,.10725]]) {
+        const geometry = new THREE.ConeGeometry(radius * 1.56, 13, segments, 1, true);
+        geometry.translate(0,-6.5,0); geometry.rotateX(-Math.PI / 2);
         const material = new THREE.ShaderMaterial({
             uniforms: { map: { value: texture }, strength: { value: strength }, tint: { value: new THREE.Color('#FFFCEF') } },
             vertexShader: `varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
@@ -92,10 +92,10 @@ export function createLantern(root, materials, quality) {
     lamp.position.z = .18;
     const lens = mesh(rotating, new THREE.CylinderGeometry(.20,.20,.055, n), materials.reflector);
     lens.rotation.x = Math.PI/2; lens.position.z = -.03;
-    const lampLight = new THREE.PointLight('#FFF4C2', 2.6, 4, 2);
+    const lampLight = new THREE.PointLight('#FFF4C2', 3.38, 4, 2);
     lampLight.position.z = .24; rotating.add(lampLight);
     const glowTexture = lightTexture();
-    const glowMaterial = new THREE.SpriteMaterial({ map:glowTexture, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, opacity:.55 });
+    const glowMaterial = new THREE.SpriteMaterial({ map:glowTexture, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, opacity:.715 });
     const glow = new THREE.Sprite(glowMaterial);
     glow.scale.set(1.8,1.8,1); glow.position.z=.24; rotating.add(glow);
     const beam = createBeam(n); rotating.add(beam.group);

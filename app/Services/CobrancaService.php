@@ -9,6 +9,7 @@ use App\Models\CatalogoItem;
 use App\Models\Cobranca;
 use App\Models\CobrancaItem;
 use App\Models\Prontuario;
+use App\Services\Concerns\ConfereAutorizadorDoSetor;
 use App\Services\Concerns\ConfereTenant;
 use App\Services\Concerns\EstornoPorItens;
 use App\Services\Concerns\FiltroPorNome;
@@ -39,7 +40,7 @@ use Illuminate\Validation\ValidationException;
  */
 class CobrancaService
 {
-    use ConfereTenant, EstornoPorItens, FiltroPorNome;
+    use ConfereAutorizadorDoSetor, ConfereTenant, EstornoPorItens, FiltroPorNome;
 
     public function __construct(private CatalogoService $catalogo) {}
 
@@ -96,47 +97,73 @@ class CobrancaService
     {
         $itens = $cobranca->itens()->orderBy('id');
 
+        return $this->estadoComItens($cobranca, ($travar ? $itens->lockForUpdate() : $itens)->get());
+    }
+
+    private function estadoComItens(Cobranca $cobranca, \Illuminate\Support\Collection $itens): array
+    {
         return ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
             ...$this->descontoDoEstado($cobranca),
-            'itens' => ($travar ? $itens->lockForUpdate() : $itens)->get()->map(fn ($l) => $l->only([
+            'itens' => $itens->map(fn ($l) => $l->only([
                 'id', 'catalogo_item_id', 'prontuario_item_id', 'quantidade', 'preco_unitario_centavos',
-                'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente',
+                'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente', 'ajuste', 'aceita_desconto_geral', 'desconto_centavos', 'desconto_tipo', 'desconto_percentual_bp',
+                'preco_original_centavos', 'preco_motivo', 'preco_autorizado_por', 'desconto_motivo', 'desconto_autorizado_por',
             ]))->all()];
     }
 
-    public function editor(int $id, int $tenantId): array
+    /**
+     * 29/11 (B): quem edita é quem registra no setor. Fora do setor do papel a cobrança "não existe" (mesma resposta
+     * do outro tenant). null = chamada interna, sem filtro.
+     *
+     * @param  string[]|null  $setores
+     */
+    private function exigirSetor(Cobranca $cobranca, ?array $setores): void
+    {
+        if ($setores !== null && ! in_array((string) $cobranca->setor, $setores, true)) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(Cobranca::class, [$cobranca->id]);
+        }
+    }
+
+    /** @param  string[]|null  $setores */
+    public function editor(int $id, int $tenantId, ?array $setores = null): array
     {
         $cobranca = Cobranca::where('tenant_id', $tenantId)->findOrFail($id);
+        $this->exigirSetor($cobranca, $setores);
         if (! in_array($cobranca->status, ['aberta', 'fechada'], true)) {
             throw new RegraDeNegocioException('Só cobranças abertas ou a receber podem ser editadas.');
         }
 
-        return ['financeiro' => $this->totais($cobranca), 'desconto_motivo' => $cobranca->desconto_motivo, 'versao' => hash('sha256', json_encode($this->estadoFinanceiro($cobranca))),
+        return ['financeiro' => $this->totais($cobranca), 'desconto_motivo' => $cobranca->desconto_motivo,
+            'desconto_geral_tipo' => $cobranca->desconto_tipo, 'desconto_geral_bp' => $cobranca->desconto_percentual_bp, 'versao' => hash('sha256', json_encode($this->estadoFinanceiro($cobranca))),
             'linhas' => $cobranca->itens()->where('excluido_financeiramente', false)->orderBy('id')->get()
                 ->map(fn ($l) => ['item_id' => $l->id, 'descricao' => $l->descricao, 'quantidade' => $l->quantidade,
+                    'preco_unitario_centavos' => (int) $l->preco_unitario_centavos, 'ajuste' => (string) $l->ajuste,
+                    'preco_original_centavos' => $l->preco_original_centavos === null ? null : (int) $l->preco_original_centavos,
+                    'aceita_desconto' => $l->aceita_desconto_geral !== false, 'desconto_tipo' => $l->ajuste === 'desconto' ? $l->desconto_tipo : null,
+                    'desconto_percentual_bp' => $l->desconto_percentual_bp, 'desconto_linha_centavos' => (int) $l->desconto_centavos,
+                    'bruto_centavos' => (int) $l->preco_unitario_centavos * (int) $l->quantidade,
                     'clinico' => $l->prontuario_item_id !== null, 'remover' => false, 'motivo' => ''])->all(),
             'catalogo' => CatalogoItem::where('tenant_id', $tenantId)->where('setor', $cobranca->setor)
                 ->where('exige_receita', false)->orderBy('nome_comercial')->get(['id', 'nome_comercial'])->toArray()];
     }
 
-    public function editarItens(int $id, array $dados, int $tenantId): Cobranca
+    /** @param  string[]|null  $setores */
+    public function editarItens(int $id, array $dados, int $tenantId, ?array $setores = null, ?int $autorizadorId = null, bool $emPrevia = false): Cobranca
     {
         $dados = Validator::make(
             [...$dados, 'id' => $id, 'tenant_id' => $tenantId],
             (new EditarCobrancaRequest)->rules(),
         )->validate();
 
-        return DB::transaction(function () use ($id, $dados, $tenantId) {
+        return DB::transaction(function () use ($id, $dados, $tenantId, $setores, $autorizadorId, $emPrevia) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            $this->exigirSetor($cobranca, $setores);
             if (! in_array($cobranca->status, ['aberta', 'fechada'], true)) {
                 throw new RegraDeNegocioException('Só cobranças abertas ou a receber podem ser editadas.');
             }
             $linhas = $cobranca->itens()->orderBy('catalogo_item_id')->orderBy('id')->lockForUpdate()->get();
             // Calcular a versão com as linhas da leitura travada (não com um snapshot antigo do InnoDB).
-            $antes = ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
-                ...$this->descontoDoEstado($cobranca),
-                'itens' => $linhas->sortBy('id')->map(fn ($l) => $l->only(['id', 'catalogo_item_id', 'prontuario_item_id',
-                    'quantidade', 'preco_unitario_centavos', 'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente']))->values()->all()];
+            $antes = $this->estadoComItens($cobranca, $linhas->sortBy('id')->values());
             if (! hash_equals(hash('sha256', json_encode($antes)), (string) ($dados['versao'] ?? ''))) {
                 throw new RegraDeNegocioException('A cobrança mudou. Abra novamente o editor antes de confirmar.');
             }
@@ -181,7 +208,33 @@ class CobrancaService
                             CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->whereKey($linha->catalogo_item_id)->decrement('estoque', $delta);
                         }
                     }
-                    $linha->update(['quantidade' => $quantidade, 'subtotal_centavos' => $quantidade * $linha->preco_unitario_centavos]);
+                    $bruto = $quantidade * (int) $linha->preco_unitario_centavos;
+                    if ($linha->ajuste === 'desconto' && array_key_exists('desc_valor', $d)) {
+                        // O desconto será reavaliado inteiro logo abaixo (aplicarDescontoDaLinha): aqui só a quantidade.
+                        $linha->update(['quantidade' => $quantidade, 'subtotal_centavos' => $bruto - min((int) $linha->desconto_centavos, $bruto)]);
+                    } else {
+                        $desc = $linha->ajuste === 'desconto' ? $this->descontoDaLinha($linha, $bruto) : 0;
+                        $campos = ['quantidade' => $quantidade, 'subtotal_centavos' => $bruto - $desc, 'desconto_centavos' => $desc];
+                        if ($linha->ajuste === 'desconto') {
+                            // Sem o campo do desconto na requisição, a mudança de quantidade não pode estourar o teto de 10% sem PIN.
+                            $acima = $linha->desconto_tipo === 'percentual' ? (int) $linha->desconto_percentual_bp > 1000 : $desc > intdiv($bruto, 10);
+                            $precisaPin = $acima && $linha->desconto_autorizado_por === null;
+                            if ($precisaPin && $autorizadorId === null && ! $emPrevia) {
+                                throw new RegraDeNegocioException("Desconto acima de 10% em {$linha->descricao} exige o PIN de um supervisor ou do dono.");
+                            }
+                            if ($precisaPin && ! $emPrevia) {
+                                $this->conferirAutorizadorDoSetor((string) $cobranca->setor, $autorizadorId, $tenantId);
+                            }
+                            $campos['desconto_autorizado_por'] = $acima ? ($precisaPin ? $autorizadorId : $linha->desconto_autorizado_por) : null;
+                        }
+                        $linha->update($campos);
+                    }
+                }
+                if (! $d['remover'] && array_key_exists('desc_valor', $d)) {
+                    $this->aplicarDescontoDaLinha($linha, $d, $autorizadorId, $emPrevia);
+                }
+                if (! $d['remover'] && filled($d['preco'] ?? null)) {
+                    $this->editarPrecoDaLinha($linha, (string) $d['preco'], (string) ($d['preco_motivo'] ?? ''), $autorizadorId, $emPrevia);
                 }
             }
             foreach (collect($dados['novos'] ?? [])->sortBy('catalogo_item_id') as $novo) {
@@ -197,7 +250,7 @@ class CobrancaService
             if (! $cobranca->itens()->where('excluido_financeiramente', false)->exists()) {
                 throw new RegraDeNegocioException('A cobrança não pode ficar sem itens. Cancele a cobrança.');
             }
-            $this->aplicarDesconto($cobranca, $dados);
+            $this->aplicarDesconto($cobranca, $dados, $autorizadorId, $emPrevia);
             $this->recalcular($cobranca);
             app(DetalhesAuditoria::class)->anotar('valores_anteriores', $antes);
 
@@ -317,6 +370,9 @@ class CobrancaService
             ->orderByDesc('cobrancas.id')
             ->limit(100)
             ->select(['cobrancas.*', 'pets.nome as pet', 'catalogo_itens.nome_comercial as servico', 'agendamentos.inicio as atendimento_em'])
+            // 29/11: soma dos descontos individuais das linhas (o bruto e o % da lista incluem o geral e estes).
+            ->selectSub(fn ($q) => $q->from('cobranca_itens')->whereColumn('cobranca_itens.cobranca_id', 'cobrancas.id')->where('cobranca_itens.tenant_id', $tenantId)
+                ->where('cobranca_itens.excluido_financeiramente', false)->selectRaw('coalesce(sum(desconto_centavos), 0)'), 'desconto_linhas_centavos')
             // T2: o estornado (soma dos estornos por itens), para a consulta mostrar total, estornado e líquido.
             ->selectSub(fn ($q) => $q->from('estornos')->whereColumn('estornos.cobranca_id', 'cobrancas.id')->where('estornos.tenant_id', $tenantId)
                 ->selectRaw('coalesce(sum(valor_centavos), 0)'), 'estornado_centavos')
@@ -328,13 +384,15 @@ class CobrancaService
      * aberta ou fechada). Até 6, para o agente saber se ficou ambíguo.
      *
      * @param  string[]  $status
+     * @param  string[]|null  $setores  quando dado, só cobranças desses setores (null = todos)
      */
-    public function localizar(?int $id, ?string $busca, int $tenantId, array $status): Collection
+    public function localizar(?int $id, ?string $busca, int $tenantId, array $status, ?array $setores = null): Collection
     {
         return Cobranca::query()
             ->join('agendamentos', 'agendamentos.id', '=', 'cobrancas.agendamento_id')
             ->join('pets', 'pets.id', '=', 'agendamentos.pet_id')
             ->where('cobrancas.tenant_id', $tenantId)
+            ->when($setores !== null, fn ($q) => $q->whereIn('cobrancas.setor', $setores))
             ->whereIn('cobrancas.status', $status)
             ->when($id, fn ($query) => $query->where('cobrancas.id', $id), fn ($query) => $this->nomeContem($query, (string) $busca, 'pets.nome'))
             ->orderByDesc('cobrancas.id')
@@ -409,20 +467,101 @@ class CobrancaService
         });
     }
 
-    /** Versão do estado apresentado; não usa updated_at (duas edições podem ocorrer no mesmo segundo). */
     public function versaoParaRecebimento(int $id, int $tenantId): string
     {
-        return DB::transaction(function () use ($id, $tenantId) {
-            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+        $projecao = $this->projecaoDoCard($id, $tenantId);
+        if (! isset($projecao['versao'])) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(Cobranca::class, [$id]);
+        }
 
-            return hash('sha256', json_encode($this->estadoFinanceiro($cobranca, travar: true)));
+        return $projecao['versao'];
+    }
+
+    public function versaoFinanceira(int $id, int $tenantId): string
+    {
+        return $this->projecaoDoCard($id, $tenantId)['versao'] ?? '';
+    }
+
+    public function projecaoDoCard(int $id, int $tenantId, ?array $setores = null): array
+    {
+        return DB::transaction(function () use ($id, $tenantId, $setores) {
+            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->find($id);
+            if ($cobranca === null) {
+                return ['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []];
+            }
+            $this->exigirSetor($cobranca, $setores);
+
+            return $this->projetarRecebimento($cobranca);
         });
     }
 
-    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, string $versao = ''): Cobranca
+    /** Pai já travado. Linhas e preços de catálogo são leituras atuais, inclusive em REPEATABLE READ. */
+    private function projetarRecebimento(Cobranca $cobranca): array
     {
-        return DB::transaction(function () use ($id, $formaPagamento, $tenantId, $versao) {
+        $itens = $cobranca->itens()->orderBy('id')->lockForUpdate()->get();
+        $precos = CatalogoItem::withTrashed()->where('tenant_id', $cobranca->tenant_id)
+            ->whereIn('id', $itens->pluck('catalogo_item_id'))->orderBy('id')->lockForUpdate()->pluck('preco_centavos', 'id');
+        $linhas = [];
+        $base = $baseProjetada = $subtotal = 0;
+        foreach ($itens as $item) {
+            if ($item->excluido_financeiramente) {
+                continue;
+            }
+            $original = (int) $item->preco_unitario_centavos;
+            $preco = $original;
+            if (! $item->ajuste || $item->ajuste === 'nenhum') {
+                $preco = min($original, (int) ($precos[$item->catalogo_item_id] ?? $original));
+            }
+            $valor = $preco < $original ? $preco * $item->quantidade : (int) $item->subtotal_centavos;
+            $linhas[$item->id] = ['preco' => $preco, 'subtotal' => $valor, 'de' => $preco < $original ? $original : null];
+            $subtotal += $valor;
+            if ($item->elegivelAoDescontoGeral()) {
+                $base += $item->subtotal_centavos;
+                $baseProjetada += $valor;
+            }
+        }
+        $desconto = (int) $cobranca->desconto_centavos;
+        if ($baseProjetada < $base) {
+            $desconto = \App\Support\RateioCobranca::proporcao($desconto, $baseProjetada, $base);
+        }
+        $projecao = ['total_centavos' => $subtotal - $desconto, 'desconto_centavos' => $desconto, 'linhas' => $linhas];
+        $estado = $this->estadoComItens($cobranca, $itens);
+        $estado['descricoes'] = $itens->pluck('descricao', 'id')->all();
+
+        return [...$projecao, 'versao' => hash('sha256', json_encode([$cobranca->id, $cobranca->setor, $estado, $projecao], JSON_THROW_ON_ERROR))];
+    }
+
+    /**
+     * Grava o menor preço sob a trava da cobrança e recalcula o total. Devolve o que mudou (para toast e auditoria).
+     *
+     * @return array<int, array{item_id:int, descricao:string, de_centavos:int, para_centavos:int}>
+     */
+    private function aplicarMenorPreco(Cobranca $cobranca, array $projecao): array
+    {
+        $feitas = [];
+        foreach ($projecao['linhas'] as $linhaId => $projetada) {
+            if ($projetada['de'] === null) {
+                continue;
+            }
+            $preco = $projetada['preco'];
+            $linha = CobrancaItem::where('cobranca_id', $cobranca->id)->lockForUpdate()->findOrFail($linhaId);
+            $feitas[] = ['item_id' => $linhaId, 'descricao' => (string) $linha->descricao,
+                'de_centavos' => (int) $linha->preco_unitario_centavos, 'para_centavos' => $preco];
+            $linha->update(['preco_unitario_centavos' => $preco, 'subtotal_centavos' => $preco * (int) $linha->quantidade]);
+        }
+        if ($feitas !== []) {
+            $cobranca->desconto_centavos = $projecao['desconto_centavos'];
+            $cobranca->total_centavos = $projecao['total_centavos'];
+        }
+
+        return $feitas;
+    }
+
+    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, string $versao = '', ?array $setores = null): Cobranca
+    {
+        return DB::transaction(function () use ($id, $formaPagamento, $tenantId, $versao, $setores) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            $this->exigirSetor($cobranca, $setores);
 
             if ($cobranca->status !== 'fechada') {
                 throw new RegraDeNegocioException('Só uma cobrança fechada pode ser paga (esta está '.$cobranca->status.').');
@@ -430,23 +569,32 @@ class CobrancaService
             if (! in_array($formaPagamento, Cobranca::FORMAS_PAGAMENTO, true)) {
                 throw new RegraDeNegocioException('A forma de pagamento deve ser dinheiro, pix ou cartao.');
             }
+            // O catálogo é lido UMA vez, com as linhas travadas: o que se confere é exatamente o que se grava (card = pago).
+            $projecao = $this->projetarRecebimento($cobranca);
+            if (! hash_equals($projecao['versao'], $versao)) {
+                throw new RegraDeNegocioException('A cobrança foi alterada ou a versão é inválida. Confira se o valor mudou depois que o card foi aberto e revise uma nova proposta.');
+            }
 
-            // Leitura atual sob as mesmas travas da edição, inclusive no REPEATABLE READ do MySQL.
-            $atual = hash('sha256', json_encode($this->estadoFinanceiro($cobranca, travar: true)));
-            if (! hash_equals($atual, $versao)) {
-                throw new RegraDeNegocioException('A cobrança foi alterada. Abra uma nova proposta de recebimento e revise os valores antes de confirmar.');
+            // Cobrar só depois de atualizar o preço: rebaixa, recalcula e só então paga (a versão conferida já era a projetada).
+            $antes = $cobranca->only(['total_centavos', 'desconto_centavos']);
+            $rebaixadas = $this->aplicarMenorPreco($cobranca, $projecao);
+            if ($rebaixadas !== []) {
+                app(DetalhesAuditoria::class)->anotar('valores_anteriores', ['total_centavos' => (int) $antes['total_centavos'], 'desconto_centavos' => (int) $antes['desconto_centavos'], 'menor_preco' => $rebaixadas]);
             }
 
             $cobranca->update(['status' => 'paga', 'forma_pagamento' => $formaPagamento, 'pago_em' => now()]);
+            $cobranca->setAttribute('menor_preco', $rebaixadas);
 
             return $cobranca;
         });
     }
 
-    public function cancelar(int $id, int $tenantId): Cobranca
+    /** @param  string[]|null  $setores  29/11: quando dado, só cobrança desses setores (fora deles: "não encontrada") */
+    public function cancelar(int $id, int $tenantId, ?array $setores = null): Cobranca
     {
-        return DB::transaction(function () use ($id, $tenantId) {
+        return DB::transaction(function () use ($id, $tenantId, $setores) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            $this->exigirSetor($cobranca, $setores);
 
             if (! in_array($cobranca->status, ['aberta', 'fechada'], true)) {
                 throw new RegraDeNegocioException('Uma cobrança '.$cobranca->status.' não pode ser cancelada.');
@@ -584,29 +732,35 @@ class CobrancaService
             'quantidade' => $quantidade,
             'subtotal_centavos' => $item->preco_centavos * $quantidade,
             'baixou_estoque' => $baixou,
+            'aceita_desconto_geral' => (bool) $item->permite_desconto,
             'tenant_id' => $cobranca->tenant_id,
         ]);
     }
 
     private function descontoDoEstado(Cobranca $c): array
     {
-        return ['desconto_centavos' => (int) $c->desconto_centavos,
+        return ['desconto_centavos' => (int) $c->desconto_centavos, 'desconto_tipo' => $c->desconto_tipo, 'desconto_percentual_bp' => $c->desconto_percentual_bp,
             'desconto_motivo' => $c->desconto_motivo, 'desconto_autorizado_por' => $c->desconto_autorizado_por];
     }
 
     public function totais(Cobranca $c): array
     {
-        return ['subtotal_centavos' => (int) $c->itens()->where('excluido_financeiramente', false)->sum('subtotal_centavos'),
+        $linhas = $c->itens()->where('excluido_financeiramente', false)->get();
+        $descontoLinhas = (int) $linhas->sum('desconto_centavos');
+
+        return ['subtotal_centavos' => (int) $linhas->sum('subtotal_centavos'), // já líquido dos descontos individuais
+            'bruto_centavos' => (int) $linhas->sum('subtotal_centavos') + $descontoLinhas, 'desconto_linhas_centavos' => $descontoLinhas,
             'desconto_centavos' => (int) $c->desconto_centavos, 'total_centavos' => (int) $c->total_centavos];
     }
 
     /** Mesma regra da confirmação, mas nada persiste (inclusive estoque e auditoria). */
-    public function previaEdicao(int $id, array $dados, int $tenantId): array
+    /** @param  string[]|null  $setores */
+    public function previaEdicao(int $id, array $dados, int $tenantId, ?array $setores = null): array
     {
-        return app(DetalhesAuditoria::class)->com([], function () use ($id, $dados, $tenantId) {
+        return app(DetalhesAuditoria::class)->com([], function () use ($id, $dados, $tenantId, $setores) {
             DB::beginTransaction();
             try {
-                return $this->totais($this->editarItens($id, $dados, $tenantId));
+                return $this->totais($this->editarItens($id, $dados, $tenantId, $setores, null, true));
             } catch (ValidationException $e) {
                 throw new RegraDeNegocioException(collect($e->errors())->flatten()->first());
             } finally {
@@ -615,40 +769,295 @@ class CobrancaService
         });
     }
 
-    private function aplicarDesconto(Cobranca $c, array $dados): void
+    /**
+     * O desconto geral pedido no card: [centavos, tipo, centésimos de %, motivo, valor digitado em centavos] ou null (nada pedido).
+     * O % incide só na base elegível (linhas sem ajuste e que aceitam desconto).
+     *
+     * @return array{0:int, 1:string, 2:?int, 3:string, 4:int}|null
+     */
+    private function descontoGeralPedido(Cobranca $c, array $dados): ?array
     {
         if (! isset($dados['desconto_valor']) || $dados['desconto_valor'] === '') {
-            return;
+            return null;
         }
         $texto = trim($dados['desconto_valor']);
-        $subtotal = (int) $c->itens()->where('excluido_financeiramente', false)->sum('subtotal_centavos');
         if (preg_match('/^\d{1,12}([,.]\d{1,2})?$/', $texto) !== 1) {
             throw new RegraDeNegocioException('Informe um desconto não negativo com até duas casas decimais.');
         }
-        $valor = Dinheiro::paraCentavos($texto);
-        if ($dados['desconto_tipo'] === 'percentual') {
-            if ($valor > 1000) {
-                throw new RegraDeNegocioException('Acima de 10%, solicite autorização do supervisor. Esta fase não permite autorizar esse desconto.');
+        $digitado = Dinheiro::paraCentavos($texto);
+        $valor = $digitado;
+        $tipo = (string) ($dados['desconto_tipo'] ?? 'reais');
+        $bp = null;
+        if ($tipo === 'percentual') {
+            if ($digitado > 10000) {
+                throw new RegraDeNegocioException('O desconto não pode passar de 100%.');
             }
-            // Frações de centavo arredondam para baixo, respeitando inclusive o teto exato de 10%.
-            $valor = RateioCobranca::proporcao($subtotal, $valor, 10000);
+            $bp = $digitado;
+            // Frações de centavo arredondam para baixo.
+            $valor = RateioCobranca::proporcao($this->baseDoDescontoGeral($c), $digitado, 10000);
         }
-        $motivo = trim((string) ($dados['desconto_motivo'] ?? ''));
-        if (Dinheiro::paraCentavos($texto) > 0 && $motivo === '') {
-            throw new RegraDeNegocioException('Informe o motivo do desconto.');
-        }
-        $this->validarDesconto($subtotal, $valor, $motivo);
-        $c->forceFill(['desconto_centavos' => $valor, 'desconto_motivo' => $valor > 0 ? $motivo : null,
-            'desconto_autorizado_por' => null]);
+
+        return [$valor, $tipo, $bp, trim((string) ($dados['desconto_motivo'] ?? '')), $digitado];
     }
 
-    private function validarDesconto(int $subtotal, int $desconto, ?string $motivo): void
+    /**
+     * 29/11: o desconto geral exige o PIN de um supervisor ou do dono sempre que o valor muda para mais que zero (a
+     * edição que só repete o desconto que já está gravado não pede). Sem teto além da base elegível. Em prévia (nada é
+     * gravado) o PIN não é cobrado.
+     */
+    private function aplicarDesconto(Cobranca $c, array $dados, ?int $autorizadorId, bool $emPrevia): void
     {
-        if ($desconto < 0 || $desconto > $subtotal) {
-            throw new RegraDeNegocioException('O desconto deve estar entre zero e o subtotal.');
+        $pedido = $this->descontoGeralPedido($c, $dados);
+        if ($pedido === null) {
+            return;
         }
-        if ($desconto > intdiv($subtotal, 10)) {
-            throw new RegraDeNegocioException('Acima de 10%, solicite autorização do supervisor. Reduza o desconto para confirmar.');
+        [$valor, $tipo, $bp, $motivo, $digitado] = $pedido;
+        $mudou = $this->descontoGeralMudou($c, $pedido);
+        if (! $mudou && $valor > 0 && (string) $c->desconto_motivo !== '') {
+            $motivo = (string) $c->desconto_motivo; // o que já foi autorizado não é reescrito sem PIN
+        }
+        if ($digitado > 0 && $motivo === '') {
+            throw new RegraDeNegocioException('Informe o motivo do desconto.');
+        }
+        if ($digitado > 0 && $mudou && $autorizadorId === null && ! $emPrevia) {
+            throw new RegraDeNegocioException('O desconto geral exige o PIN de um supervisor ou do dono.');
+        }
+        if ($valor > 0 && $mudou && ! $emPrevia) {
+            $this->conferirAutorizadorDoSetor((string) $c->setor, $autorizadorId, (int) $c->tenant_id);
+        }
+        $this->validarDesconto($this->baseDoDescontoGeral($c), $valor, $motivo);
+        $c->forceFill(['desconto_centavos' => $valor, 'desconto_motivo' => $valor > 0 ? $motivo : null,
+            'desconto_tipo' => $valor > 0 ? $tipo : null, 'desconto_percentual_bp' => $valor > 0 ? $bp : null,
+            'desconto_autorizado_por' => $valor > 0 ? ($mudou ? $autorizadorId : $c->desconto_autorizado_por) : null]);
+    }
+
+    /** O desconto individual da linha sobre um bruto: em % acompanha o bruto (arredonda para baixo); em R$ é o valor digitado. */
+    private function descontoDaLinha(CobrancaItem $linha, int $bruto): int
+    {
+        $desc = $linha->desconto_tipo === 'percentual'
+            ? RateioCobranca::proporcao($bruto, (int) $linha->desconto_percentual_bp, 10000)
+            : (int) $linha->desconto_centavos;
+        if ($desc > $bruto) {
+            throw new RegraDeNegocioException("O desconto de {$linha->descricao} passaria do valor da linha: reduza o desconto.");
+        }
+
+        return $desc;
+    }
+
+    /**
+     * Desconto individual por linha (29/11): até 10% da linha sem PIN; acima de 10% exige o PIN (quem autorizou fica na
+     * linha). Um ajuste por linha (não convive com preço editado), só em item que aceita desconto, motivo obrigatório.
+     * Valor vazio ou zero tira o desconto. A linha guarda o desconto COMO FOI DIGITADO (% ou R$); subtotal = bruto - desconto.
+     */
+    private function aplicarDescontoDaLinha(CobrancaItem $linha, array $d, ?int $autorizadorId, bool $emPrevia): void
+    {
+        $texto = trim((string) ($d['desc_valor'] ?? ''));
+        $bruto = (int) $linha->preco_unitario_centavos * (int) $linha->quantidade;
+        if ($texto === '' || preg_match('/^0+([,.]0{1,2})?$/', $texto) === 1) {
+            if ($linha->ajuste === 'desconto') {
+                $linha->update(['ajuste' => 'nenhum', 'desconto_tipo' => null, 'desconto_percentual_bp' => null, 'desconto_centavos' => 0,
+                    'desconto_motivo' => null, 'desconto_autorizado_por' => null, 'subtotal_centavos' => $bruto]);
+            }
+
+            return;
+        }
+        if (preg_match('/^\d{1,9}([,.]\d{1,2})?$/', $texto) !== 1) {
+            throw new RegraDeNegocioException("Informe o desconto de {$linha->descricao} com até duas casas decimais.");
+        }
+        if ($linha->ajuste === 'preco') {
+            throw new RegraDeNegocioException("{$linha->descricao} já tem o preço alterado: um ajuste por linha (volte ao preço original para dar desconto).");
+        }
+        if ($linha->aceita_desconto_geral === false) {
+            throw new RegraDeNegocioException("{$linha->descricao} não aceita desconto.");
+        }
+        $digitado = Dinheiro::paraCentavos($texto);
+        $tipo = (string) ($d['desc_tipo'] ?? 'reais');
+        if (! in_array($tipo, ['reais', 'percentual'], true)) {
+            throw new RegraDeNegocioException('O tipo de desconto deve ser reais ou percentual.');
+        }
+        $bp = null;
+        if ($tipo === 'percentual') {
+            if ($digitado > 10000) {
+                throw new RegraDeNegocioException('O desconto não pode passar de 100%.');
+            }
+            $bp = $digitado;
+            $centavos = RateioCobranca::proporcao($bruto, $digitado, 10000);
+        } else {
+            $centavos = $digitado;
+        }
+        if ($centavos > $bruto) {
+            throw new RegraDeNegocioException("O desconto de {$linha->descricao} não pode passar do valor da linha.");
+        }
+        $acima = $tipo === 'percentual' ? $bp > 1000 : $centavos > intdiv($bruto, 10);
+        $mudou = ! ($linha->ajuste === 'desconto' && $linha->desconto_tipo === $tipo
+            && ($tipo === 'percentual' ? (int) $linha->desconto_percentual_bp === $bp : (int) $linha->desconto_centavos === $centavos));
+        // Desconto que já estava gravado e não mudou: o motivo (e quem autorizou) ficam como estavam; ninguém reescreve sem PIN.
+        $motivo = $mudou ? trim((string) ($d['desc_motivo'] ?? '')) : (string) $linha->desconto_motivo;
+        if ($motivo === '' || mb_strlen($motivo) > 200) {
+            throw new RegraDeNegocioException("Informe o motivo do desconto de {$linha->descricao}, com até 200 caracteres.");
+        }
+        // Acima de 10% pede PIN quando é novo ou quando não há autorizador gravado (ex.: a quantidade desceu e o desconto em R$ passou do teto).
+        $precisaPin = $acima && ($mudou || $linha->desconto_autorizado_por === null);
+        if ($precisaPin && $autorizadorId === null && ! $emPrevia) {
+            throw new RegraDeNegocioException("Desconto acima de 10% em {$linha->descricao} exige o PIN de um supervisor ou do dono.");
+        }
+        if ($precisaPin && ! $emPrevia) {
+            $this->conferirAutorizadorDoSetor((string) $linha->cobranca->setor, $autorizadorId, (int) $linha->tenant_id);
+        }
+        $linha->update(['ajuste' => 'desconto', 'desconto_tipo' => $tipo, 'desconto_percentual_bp' => $bp, 'desconto_centavos' => $centavos,
+            'desconto_motivo' => $motivo, 'subtotal_centavos' => $bruto - $centavos,
+            'desconto_autorizado_por' => $acima ? ($precisaPin ? $autorizadorId : $linha->desconto_autorizado_por) : null]);
+    }
+
+    /** "12,50" ou "12.5" em reais -> centavos; null se não for um preço (positivo, até duas casas). */
+    private function centavosDoPreco(string $texto): ?int
+    {
+        $texto = trim($texto);
+        if (preg_match('/^\d{1,9}([,.]\d{1,2})?$/', $texto) !== 1) {
+            return null;
+        }
+        $centavos = Dinheiro::paraCentavos($texto);
+
+        return $centavos > 0 && $centavos <= 100_000_000 ? $centavos : null;
+    }
+
+    /**
+     * "Editar item" (29/11): muda o preço unitário da linha, para mais ou para menos, sempre com PIN e motivo. A linha
+     * fica travada (ajuste 'preco'): o menor preço não a rebaixa e o desconto geral não a atinge. Voltar ao preço original
+     * desfaz o ajuste. Uma linha com desconto individual não aceita preço editado (um ajuste por linha).
+     */
+    private function editarPrecoDaLinha(CobrancaItem $linha, string $texto, string $motivo, ?int $autorizadorId, bool $emPrevia): void
+    {
+        $novo = $this->centavosDoPreco($texto);
+        if ($novo === null) {
+            throw new RegraDeNegocioException('Informe o preço da linha em reais, maior que zero, com até duas casas decimais.');
+        }
+        if ($novo === (int) $linha->preco_unitario_centavos) {
+            return;
+        }
+        if ($linha->ajuste === 'desconto') {
+            throw new RegraDeNegocioException("{$linha->descricao} já tem desconto: tire o desconto antes de mudar o preço (um ajuste por linha).");
+        }
+        $motivo = trim($motivo);
+        if ($motivo === '' || mb_strlen($motivo) > 200) {
+            throw new RegraDeNegocioException("Informe o motivo da mudança de preço de {$linha->descricao}, com até 200 caracteres.");
+        }
+        if ($autorizadorId === null && ! $emPrevia) {
+            throw new RegraDeNegocioException('Mudar o preço de um item exige o PIN de um supervisor ou do dono.');
+        }
+        if (! $emPrevia) {
+            $this->conferirAutorizadorDoSetor((string) $linha->cobranca->setor, $autorizadorId, (int) $linha->tenant_id);
+        }
+        $original = $linha->preco_original_centavos ?? (int) $linha->preco_unitario_centavos;
+        $voltou = $novo === (int) $original;
+        $linha->update([
+            'preco_unitario_centavos' => $novo,
+            'subtotal_centavos' => $novo * (int) $linha->quantidade,
+            'ajuste' => $voltou ? 'nenhum' : 'preco',
+            'preco_original_centavos' => $voltou ? null : $original,
+            'preco_motivo' => $voltou ? null : $motivo,
+            'preco_autorizado_por' => $voltou ? null : $autorizadorId,
+        ]);
+    }
+
+    /**
+     * O Confirmar desta edição precisa do PIN? Sim se alguma linha muda de preço ou se o desconto geral passa a outro valor
+     * maior que zero. Só leitura: nada é gravado. Entrada inválida: não pede (a validação recusa depois, com a mensagem certa).
+     */
+    public function exigePinNaEdicao(int $id, array $dados, int $tenantId): bool
+    {
+        $cobranca = Cobranca::where('tenant_id', $tenantId)->find($id);
+        if ($cobranca === null) {
+            return false;
+        }
+        foreach ((array) ($dados['linhas'] ?? []) as $pedido) {
+            if (! is_array($pedido) || ! empty($pedido['remover'])) {
+                continue;
+            }
+            $linha = $cobranca->itens()->whereKey((int) ($pedido['item_id'] ?? 0))->first();
+            if ($linha === null) {
+                continue;
+            }
+            $novo = blank($pedido['preco'] ?? null) ? null : $this->centavosDoPreco((string) $pedido['preco']);
+            if ($novo !== null && $novo !== (int) $linha->preco_unitario_centavos) {
+                return true;
+            }
+            if ($this->descontoDaLinhaExigePin($linha, $pedido)) {
+                return true;
+            }
+        }
+        try {
+            $geral = $this->descontoGeralPedido($cobranca, $dados);
+        } catch (RegraDeNegocioException) {
+            return false;
+        }
+
+        return $geral !== null && $geral[4] > 0 && $this->descontoGeralMudou($cobranca, $geral);
+    }
+
+    /** O desconto individual pedido nesta linha passa de 10% da linha e é outro que o já gravado? (só leitura) */
+    private function descontoDaLinhaExigePin(CobrancaItem $linha, array $pedido): bool
+    {
+        $texto = trim((string) ($pedido['desc_valor'] ?? ''));
+        if ($texto === '' && $linha->ajuste === 'desconto' && $linha->prontuario_item_id === null && isset($pedido['quantidade']) && ctype_digit((string) $pedido['quantidade']) && ! array_key_exists('desc_valor', $pedido)) {
+            // Sem o campo do desconto: só a quantidade muda. O mesmo teste da gravação (editarItens, ramo sem desc_valor).
+            $bruto = (int) $linha->preco_unitario_centavos * max(1, (int) $pedido['quantidade']);
+            $desc = $linha->desconto_tipo === 'percentual' ? RateioCobranca::proporcao($bruto, (int) $linha->desconto_percentual_bp, 10000) : (int) $linha->desconto_centavos;
+            $acima = $linha->desconto_tipo === 'percentual' ? (int) $linha->desconto_percentual_bp > 1000 : $desc > intdiv($bruto, 10);
+
+            return $acima && $linha->desconto_autorizado_por === null;
+        }
+        if ($texto === '' || preg_match('/^\d{1,9}([,.]\d{1,2})?$/', $texto) !== 1) {
+            return false;
+        }
+        $digitado = Dinheiro::paraCentavos($texto);
+        // A quantidade que o editarItens vai usar (linha do prontuário não muda de quantidade).
+        $quantidade = $linha->prontuario_item_id !== null || ! isset($pedido['quantidade']) || ! ctype_digit((string) $pedido['quantidade'])
+            ? (int) $linha->quantidade : max(1, (int) $pedido['quantidade']);
+        $bruto = (int) $linha->preco_unitario_centavos * $quantidade;
+        $tipo = (string) ($pedido['desc_tipo'] ?? 'reais');
+        if ($tipo === 'percentual' && $digitado > 10000) {
+            return false;
+        }
+        $centavos = $tipo === 'percentual' ? RateioCobranca::proporcao($bruto, $digitado, 10000) : $digitado;
+        $acima = $tipo === 'percentual' ? $digitado > 1000 : $centavos > intdiv($bruto, 10);
+        if (! $acima) {
+            return false;
+        }
+        $mudou = ! ($linha->ajuste === 'desconto' && $linha->desconto_tipo === $tipo
+            && ($tipo === 'percentual' ? (int) $linha->desconto_percentual_bp === $digitado : (int) $linha->desconto_centavos === $centavos));
+
+        return $mudou || $linha->desconto_autorizado_por === null;
+    }
+
+    /**
+     * O desconto geral pedido é outro que o já autorizado? Em % compara o percentual digitado (a quantidade mudar não pede PIN de
+     * novo: o valor em reais acompanha a base, mas o que o PIN autorizou foi o percentual); em R$ compara o valor.
+     *
+     * @param  array{0:int, 1:string, 2:?int, 3:string, 4:int}  $pedido
+     */
+    private function descontoGeralMudou(Cobranca $c, array $pedido): bool
+    {
+        [$valor, $tipo, $bp] = $pedido;
+        if ($tipo === 'percentual') {
+            return ! ($c->desconto_tipo === 'percentual' && (int) $c->desconto_percentual_bp === (int) $bp);
+        }
+
+        return $c->desconto_tipo === 'percentual' || $valor !== (int) $c->desconto_centavos;
+    }
+
+    /** Subtotal das linhas ativas que aceitam o desconto geral (sem ajuste e de item que aceita desconto). */
+    private function baseDoDescontoGeral(Cobranca $c): int
+    {
+        return (int) $c->itens()->where('excluido_financeiramente', false)->get()
+            ->filter(fn (CobrancaItem $l) => $l->elegivelAoDescontoGeral())->sum('subtotal_centavos');
+    }
+
+    /** $base = subtotal das linhas elegíveis. O desconto geral exige PIN (checado em quem o grava); aqui só os limites. */
+    private function validarDesconto(int $base, int $desconto, ?string $motivo): void
+    {
+        if ($desconto < 0 || $desconto > $base) {
+            throw new RegraDeNegocioException('O desconto geral deve estar entre zero e o valor das linhas que aceitam desconto.');
         }
         if ($desconto > 0 && (trim((string) $motivo) === '' || mb_strlen($motivo) > 200)) {
             throw new RegraDeNegocioException('Informe o motivo do desconto, com até 200 caracteres.');
@@ -659,9 +1068,10 @@ class CobrancaService
     {
         $subtotais = [];
         foreach ($linhas as $l) {
-            $subtotais[$l['item_id']] = $l['lancada'] * $l['preco_unitario_centavos'];
+            $subtotais[$l['item_id']] = $l['lancada'] * $l['preco_unitario_centavos'] - (int) ($l['desconto_linha_centavos'] ?? 0);
         }
-        $liquidos = RateioCobranca::liquidos($subtotais, (int) $c->desconto_centavos);
+        $elegiveis = $c->itens()->where('excluido_financeiramente', false)->get()->filter(fn (CobrancaItem $l) => $l->elegivelAoDescontoGeral())->pluck('id')->all();
+        $liquidos = RateioCobranca::liquidosElegiveis($subtotais, $elegiveis, (int) $c->desconto_centavos);
         if (array_sum($liquidos) !== $c->total_centavos) {
             throw new RegraDeNegocioException('O total pago diverge dos itens. Confira a cobrança antes de estornar.');
         }
@@ -673,7 +1083,7 @@ class CobrancaService
     {
         $subtotal = (int) $cobranca->itens()->where('excluido_financeiramente', false)->sum('subtotal_centavos');
         $desconto = (int) $cobranca->desconto_centavos;
-        $this->validarDesconto($subtotal, $desconto, $cobranca->desconto_motivo);
+        $this->validarDesconto($this->baseDoDescontoGeral($cobranca), $desconto, $cobranca->desconto_motivo);
         $cobranca->total_centavos = $subtotal - $desconto;
         $cobranca->save();
 

@@ -17,7 +17,8 @@ class SupervisaoReactTest extends TestCase
         $this->comPin($dono, '482915');
         config(['sentinel.front' => 'react']);
 
-        $r = $this->get('/supervisao')->assertOk()->assertInertia(fn ($p) => $p->component('Supervisao', false)->where('ehDono', true)->where('ehAdmin', false)->has('rotulosPapeis'));
+        $this->get('/supervisao')->assertRedirect('/colaboradores');
+        $r = $this->get('/colaboradores')->assertOk()->assertInertia(fn ($p) => $p->component('Colaboradores', false)->where('ehDono', true)->where('ehAdmin', false)->has('rotulosPapeis'));
         $this->assertStringNotContainsString('482915', $r->getContent());
         $this->assertStringNotContainsString('pin_autorizacao', $r->getContent());
         $this->assertStringNotContainsString('password', strtolower(substr($r->getContent(), strpos($r->getContent(), 'data-page'), 4000)));
@@ -28,5 +29,6 @@ class SupervisaoReactTest extends TestCase
         config(['sentinel.front' => 'react']);
         $this->logarComo('recepcao', self::T);
         $this->get('/supervisao')->assertForbidden();
+        $this->get('/colaboradores')->assertForbidden();
     }
 }

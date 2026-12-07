@@ -25,6 +25,20 @@ class ClientesReactTest extends TestCase
             ->where('pode.arquivar_pet', true)->where('pode.reativar_pet', true));
     }
 
+    public function test_abrir_pelo_pet_acha_o_cliente_dele_so_no_proprio_tenant(): void
+    {
+        config(['sentinel.front' => 'react']);
+        $this->logarComo('recepcao', self::T);
+        $tutor = $this->tutor();
+        $pet = $this->pet($tutor, self::T, ['nome' => 'Simba']);
+        $alheio = $this->pet($this->tutor(self::OUTRO_TENANT), self::OUTRO_TENANT, ['nome' => 'Fantasma']);
+
+        // 29/11: o chat abre o cadastro só com ?pet=: o servidor resolve o cliente.
+        $this->get('/clientes?pet='.$pet->id)->assertOk()->assertInertia(fn ($p) => $p->where('clienteInicial', $tutor->id)->where('petInicial', $pet->id));
+        // Pet de outro tenant: sem cliente (nada vaza).
+        $this->get('/clientes?pet='.$alheio->id)->assertOk()->assertInertia(fn ($p) => $p->where('clienteInicial', null));
+    }
+
     public function test_busca_acha_o_tutor_pelo_nome_do_pet_e_marca_qual_pet(): void
     {
         $this->logarComo('recepcao', self::T);

@@ -37,7 +37,7 @@ await page.route('**/agente/*', async (route) => {
     assert.equal(acao, 'confirmar');
     confirms++;
     validBody = body.token === token && body.senha_admin === secret
-        && body.email_admin === (formulario.tipo_autorizacao === 'crmv' ? 'CRMV-QA' : 'qa@example.test')
+        && body.email_admin === (formulario.tipo_autorizacao === 'crmv' ? 'CRMV-QA' : formulario.tipo_autorizacao === 'estorno' ? '' : 'qa@example.test')
         && Object.keys(body).sort().join(',') === 'email_admin,senha_admin,token';
     await new Promise((resolve) => { release = resolve; });
     if (modo === 'rede') return route.abort('failed');
@@ -62,6 +62,14 @@ async function abrir(tipo = 'admin', scenario = 'sucesso', exigida = true) {
 async function confirmar() {
     const antes = confirms;
     await page.getByRole('button', { name: 'Confirmar', exact: true }).evaluate((b) => { b.click(); b.click(); });
+    if (formulario.tipo_autorizacao === 'estorno') {
+        const modal = page.getByRole('dialog');
+        await modal.waitFor();
+        await modal.getByRole('button', { name: 'Autorizar e confirmar' }).click();
+        assert.equal(confirms, antes);
+        await modal.getByLabel('PIN de quem autoriza').fill(secret);
+        await modal.getByRole('button', { name: 'Autorizar e confirmar' }).evaluate(b => { b.click(); b.click(); });
+    }
     await until(() => !!release);
     assert.equal(confirms, antes + 1);
     assert.ok(validBody, 'contrato de confirmação com credencial');
@@ -81,9 +89,13 @@ try {
         await abrir(tipo);
         assert.equal(await page.getByRole('button', { name: 'Confirmar', exact: true }).isDisabled(), true);
         const antes = reviews;
-        await page.getByRole('button', { name: 'Revisar', exact: true }).click();
-        assert.equal(reviews, antes, 'credenciais obrigatórias');
-        await preencher();
+        if (tipo === 'estorno') {
+            assert.equal(await senha().count(), 0, 'PIN pedido apenas na confirmação');
+        } else {
+            await page.getByRole('button', { name: 'Revisar', exact: true }).click();
+            assert.equal(reviews, antes, 'credenciais obrigatórias');
+            await preencher();
+        }
         await page.getByRole('button', { name: 'Revisar', exact: true }).click();
         await until(async () => !await page.getByRole('button', { name: 'Confirmar', exact: true }).isDisabled());
         assert.equal(release, null, 'revisão nunca confirma automaticamente');

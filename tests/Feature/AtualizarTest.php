@@ -56,7 +56,7 @@ class AtualizarTest extends TestCase
         $campos = $this->campos($resposta);
         $this->assertSame('Mercado Central', $campos['nome']['valor'], 'valor atual');
         $this->assertSame('novo@exemplo.com', $campos['email']['valor'], 'o que a IA mudou');
-        $this->assertSame('123.***.**9-01', $campos['documento']['valor'], 'sensível continua mascarado');
+        $this->assertSame('123.456.789-01', $campos['documento']['valor'], 'documento em claro para a equipe (29/11)');
         $this->assertArrayNotHasKey('id', $campos->all(), 'o id não é campo do formulário');
 
         $this->confirmar($this->propor(['busca' => 'mercado', 'email' => 'novo@exemplo.com'], 'atualizar_cliente'))
@@ -198,14 +198,14 @@ class AtualizarTest extends TestCase
         $this->comando('atualizar_nota_fiscal', ['busca' => 'NF-7'])->assertStatus(422); // número é exato
     }
 
-    public function test_funcionario_mantem_cpf_e_salario_quando_ficam_em_branco(): void
+    public function test_funcionario_mantem_o_salario_em_branco_e_o_cpf_vai_em_claro(): void
     {
         $this->logarComo('admin', 1);
         $funcionario = Funcionario::create(['nome' => 'Ana', 'cpf' => '111.222.333-44', 'salario' => 4567.89, 'data_admissao' => '2026-01-10', 'tenant_id' => 1]);
 
         $this->freezeTime();
         $proposta = $this->comando('atualizar_funcionario', ['busca' => 'Ana', 'cargo' => 'Chefe'])->json('proposta');
-        $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['cpf' => '', 'salario' => '', 'cargo' => 'Chefe']])->assertOk()->json('token');
+        $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['cpf' => '111.222.333-44', 'salario' => '', 'cargo' => 'Chefe']])->assertOk()->json('token');
         $this->confirmar($token)->assertOk();
 
         $funcionario->refresh();

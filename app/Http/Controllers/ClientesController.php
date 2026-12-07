@@ -40,11 +40,15 @@ class ClientesController extends Controller
 
         $cliente = $request->query('cliente');
         $pet = $request->query('pet');
+        // 29/11: o chat abre o cadastro só pelo pet (?pet=ID): o servidor acha o cliente dele, dentro do tenant (outro tenant = sem cliente).
+        if (! (is_string($cliente) && ctype_digit($cliente)) && is_string($pet) && ctype_digit($pet) && strlen($pet) < 18) {
+            $cliente = (string) (\App\Models\Pet::query()->where('tenant_id', $this->contexto->tenantId())->whereKey((int) $pet)->value('tutor_id') ?? '');
+        }
 
         return Front::tela('telas.consulta', 'Clientes', [
             'clienteInicial' => is_string($cliente) && ctype_digit($cliente) && strlen($cliente) < 18 ? (int) $cliente : null,
             'petInicial' => is_string($pet) && ctype_digit($pet) && strlen($pet) < 18 ? (int) $pet : null,
-            'pode' => collect(['cadastrar_cliente_com_pets', 'atualizar_tutor', 'criar_pet', 'atualizar_pet', 'arquivar_pet', 'reativar_pet'])
+            'pode' => collect(['cadastrar_cliente_com_pets', 'atualizar_tutor', 'criar_pet', 'atualizar_pet', 'arquivar_pet', 'reativar_pet', 'excluir_tutor', 'excluir_pet'])
                 ->mapWithKeys(fn (string $tool) => [$tool => $this->agente->podeExecutar($tool)])->all(),
         ]);
     }
@@ -66,11 +70,15 @@ class ClientesController extends Controller
 
         $consulta = Tutor::query()->where('tenant_id', $tenantId)->orderBy('nome')->orderBy('id')->limit(self::LIMITE);
         if ($busca !== '') {
+            $digitos = preg_replace('/\D/', '', $busca);
             $consulta->where(fn ($w) => $w->whereRaw("nome like ? escape '!'", [$termo])
+                // 01/12: CPF/CNPJ (só dígitos, 3 ou mais) e telefone também acham o cliente (tela de venda).
+                ->when(strlen($digitos) >= 3, fn ($d) => $d->orWhereRaw("replace(replace(replace(documento, '.', ''), '-', ''), '/', '') like ?", ['%'.$digitos.'%'])
+                    ->orWhereRaw("replace(replace(replace(replace(telefone, '(', ''), ')', ''), '-', ''), ' ', '') like ?", ['%'.$digitos.'%']))
                 ->orWhereHas('pets', fn ($p) => $p->where('tenant_id', $tenantId)->where(fn ($q) => $q->whereRaw("nome like ? escape '!'", [$termo])
                     ->orWhereRaw("microchip like ? escape '!'", [$termo]))));
         }
-        $tutores = $consulta->get(['id', 'nome', 'telefone']);
+        $tutores = $consulta->get(['id', 'nome', 'telefone', 'documento']);
         $pets = Pet::query()->where('tenant_id', $tenantId)->whereIn('tutor_id', $tutores->pluck('id'))->orderBy('nome')
             ->get(['id', 'tutor_id', 'nome', 'especie', 'inativado_em'])->groupBy('tutor_id');
 
@@ -79,7 +87,8 @@ class ClientesController extends Controller
         return response()->json(['tipo' => 'clientes', 'busca' => $busca, 'clientes' => $tutores->map(fn (Tutor $t) => [
             'id' => $t->id,
             'nome' => $t->nome,
-            'telefone' => $t->telefone ? Mascara::telefone($t->telefone) : null,
+            'telefone' => $t->telefone,
+            'documento' => $t->documento,
             'pets' => ($pets[$t->id] ?? collect())->map(fn (Pet $p) => [
                 'id' => $p->id, 'nome' => $p->nome, 'especie' => $p->especie, 'arquivado' => $p->inativado_em !== null,
                 // Quando se busca por pet, a lista mostra qual deles bateu.
@@ -98,12 +107,15 @@ class ClientesController extends Controller
         $pets = Pet::query()->where('tenant_id', $tenantId)->where('tutor_id', $tutor->id)->orderBy('nome')->orderBy('id')->get();
         $this->auditarLeitura($tutor->id, [], 'Cadastro do cliente aberto.');
 
-        return response()->json(['tipo' => 'cliente', 'cliente' => [
+        return response()->json(['tipo' => 'cliente',
+            // 29/11: o card do cadastro no chat mostra só os botões que o papel pode usar (o servidor confere de novo ao abrir o card).
+            'pode' => collect(['atualizar_tutor', 'criar_pet', 'excluir_tutor'])->mapWithKeys(fn (string $tool) => [$tool => $this->agente->podeExecutar($tool)])->all(),
+            'cliente' => [
             'id' => $tutor->id,
             'nome' => $tutor->nome,
-            'documento' => AuditoriaService::mascararCamposSensiveis(['documento' => $tutor->documento])['documento'],
+            'documento' => $tutor->documento,
             'email' => $tutor->email,
-            'telefone' => $tutor->telefone ? Mascara::telefone($tutor->telefone) : null,
+            'telefone' => $tutor->telefone,
             'endereco' => $tutor->endereco,
             'pets' => $pets->map(fn (Pet $p) => [
                 'id' => $p->id, 'nome' => $p->nome, 'especie' => $p->especie, 'raca' => $p->raca, 'sexo' => $p->sexo,

@@ -121,7 +121,7 @@ function reset(message = 'Soltou antes do fim. Nada foi gravado.') {
 function release() { if (holdStart !== null && !confirmed) reset(); }
 function advance(now) {
     if (holdStart === null) return;
-    const progress = Math.min(1, (now - holdStart) / 1000);
+    const progress = Math.min(1, (now - holdStart) / 2000);
     state.confirmation = progress;
     hold.style.setProperty('--hold', progress);
     if (progress < 1) { holdFrame = requestAnimationFrame(advance); return; }

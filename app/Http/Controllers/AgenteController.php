@@ -35,12 +35,139 @@ class AgenteController extends Controller
     public function index(Request $request)
     {
         if (app(\App\Services\ContextoUsuario::class)->ehAdminDaClinica()) {
-            return redirect('/supervisao');
+            // 03/12: o Administrador não usa o agente; a tela inicial dele avisa que o módulo está em desenvolvimento.
+            return Front::react() ? \Inertia\Inertia::render('InicioAdministrador') : redirect('/supervisao');
         }
 
         return Front::tela('agente', 'Agente', Front::react()
-            ? ['historico' => $this->historicoParaTela($this->conversa->lerParaTela($request->session()), $request->session())]
+            ? $this->propsDoAgente($request)
             : []);
+    }
+
+    /**
+     * 29/11: o histórico da conversa e as propostas ABERTAS do usuário (tabela propostas_abertas). A proposta não expira e sobrevive a
+     * recarregar, a sair e a "nova conversa": as que a conversa já mostra não se repetem; as demais voltam como card, com Confirmar e Cancelar.
+     *
+     * @return array{historico: list<array<string, mixed>>, propostas: list<array<string, mixed>>}
+     */
+    private function propsDoAgente(Request $request): array
+    {
+        $historico = $this->historicoParaTela($this->conversa->lerParaTela($request->session()), $request->session());
+        $naTela = array_filter(array_map(fn ($m) => is_array($m['proposta'] ?? null) ? ($m['proposta']['proposta'] ?? null) : null, $historico));
+        $propostas = [];
+        foreach ($this->pendentes->abertas() as $aberta) {
+            if (in_array($aberta['proposta_id'], $naTela, true)) {
+                continue;
+            }
+            try {
+                $propostas[] = $this->cartaoDaProposta($aberta);
+            } catch (\Illuminate\Auth\AuthenticationException $e) {
+                throw $e;
+            } catch (\Throwable) {
+                // tool que o papel de hoje já não enxerga, ou registro que sumiu: o card não volta (a linha segue no banco).
+            }
+        }
+
+        return ['historico' => $historico, 'propostas' => $propostas];
+    }
+
+    /**
+     * O card de uma proposta aberta, como o /agente/comando o devolveu (argumentos mascarados, formulário refeito com o estado de agora).
+     * "criado_em" é o instante da proposta (a tela mostra "criado há X").
+     *
+     * @param  array<string, mixed>  $aberta  rascunho + proposta_id
+     * @return array<string, mixed>
+     */
+    private function cartaoDaProposta(array $aberta): array
+    {
+        $tool = $aberta['tool'];
+        $argumentos = $aberta['argumentos'];
+
+        return [
+            'tipo' => 'confirmacao_pendente',
+            'tool' => $tool,
+            'proposta' => $aberta['proposta_id'],
+            'risco' => $this->aiAgentService->risco($tool),
+            'segurar' => $this->aiAgentService->exigeSegurar($tool, $argumentos),
+            'segurar_quando' => $this->aiAgentService->condicaoSegurar($tool),
+            'passo_unico' => $this->aiAgentService->confirmaEmUmPasso($tool),
+            'argumentos' => AuditoriaService::mascararParaTela($argumentos),
+            'formulario' => $this->aiAgentService->formulario($tool, $argumentos, [], ConfirmacoesPendentes::loteIds($aberta)),
+            'prazo_s' => null,
+            'criado_em' => \Illuminate\Support\Carbon::createFromTimestamp((int) ($aberta['criado_em'] ?? 0))->toIso8601String(),
+        ];
+    }
+
+    /** Guarda, na proposta, a fotografia do estado de que ela depende (preço, estoque, cobrança); o Confirmar a compara. */
+    private function guardarFotografia(string $proposta, string $tool, array $argumentos): void
+    {
+        try {
+            $this->pendentes->guardarReferencia($proposta, $this->aiAgentService->fotografiaDoEstado($tool, $argumentos));
+        } catch (\Illuminate\Auth\AuthenticationException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            // sem fotografia a proposta só perde a conferência extra; o service continua conferindo sob a trava
+        }
+    }
+
+    /**
+     * 29/11 (substitui o prazo de 5 min): no Confirmar, o estado de que a proposta depende (preço, estoque, cobrança, o que resta
+     * estornar) tem de ser o da proposta. Mudou: 422 AI_STATE_CHANGED, nada gravado, a proposta SEGUE ABERTA com o card refeito
+     * (e a fotografia nova), para o humano revisar de novo. Roda antes do PIN: estado velho não gasta tentativa de PIN.
+     */
+    private function estadoMudou(Request $request, string $proposta, array $rascunho, ?string $revisaoDoToken): ?JsonResponse
+    {
+        $esperada = $rascunho['referencia'] ?? null;
+        if (! is_string($esperada) || $esperada === '') {
+            return null;
+        }
+        $tool = $rascunho['tool'];
+        $atual = $this->aiAgentService->fotografiaDoEstado($tool, $rascunho['argumentos']);
+        if ($atual === null || hash_equals($esperada, $atual)) {
+            $revisao = $rascunho['argumentos']['revisao_financeira'] ?? null;
+            if ($revisao === null || $revisao === $request->input('revisao_financeira') || $revisao === $revisaoDoToken || $revisao === $request->input('plano_ref')) {
+                return null;
+            }
+
+            return response()->json(['tipo' => 'erro', 'codigo' => 'AI_STATE_CHANGED', 'proposta_aberta' => true,
+                'mensagem' => 'Revise os valores atualizados e confirme novamente.',
+                'formulario' => $this->aiAgentService->formulario($tool, $rascunho['argumentos'])], 422);
+        }
+
+        // O card reabre com o estado de hoje: a versão que a proposta carregava (receber) é trocada; a da edição vem do editor refeito.
+        $argumentos = $rascunho['argumentos'];
+        unset($argumentos['versao']);
+        $mensagem = 'Algo mudou desde que esta proposta foi criada (preço, estoque ou o estado da cobrança ou da venda). Confira o card de novo e confirme. Nada foi gravado.';
+        try {
+            if ($tool === 'receber_cobranca') {
+                $argumentos = $this->aiAgentService->prepararRecebimento($argumentos, app(\App\Services\ContextoUsuario::class)->tenantId());
+            } else {
+                $argumentos = $this->aiAgentService->prepararPlanoEstorno($tool, $argumentos);
+            }
+            if (in_array($tool, ['receber_cobranca', 'estornar_cobranca', 'estornar_venda'], true)) {
+                $argumentos['revisao_financeira'] = (string) \Illuminate\Support\Str::uuid();
+            }
+            $formulario = $this->aiAgentService->formulario($tool, $argumentos, [], ConfirmacoesPendentes::loteIds($rascunho));
+            $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $argumentos);
+            $this->pendentes->guardarReferencia($proposta, $atual);
+        } catch (\App\Exceptions\RegraDeNegocioException $e) {
+            // O alvo já não aceita esta ação (ex.: a cobrança foi paga ou cancelada): a frase de negócio, sem card refeito; a proposta segue aberta para Cancelar.
+            $mensagem = $e->getMessage().' Nada foi gravado. Cancele esta proposta.';
+            $formulario = null;
+        } catch (\Illuminate\Auth\AuthenticationException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            // Sem permissão ou registro fora do setor (ModelNotFound): nunca refaz o card para quem já não pode; mesma frase, sem detalhe.
+            $mensagem = 'Esta proposta não pode mais ser confirmada. Nada foi gravado. Cancele esta proposta.';
+            $formulario = null;
+        }
+        $this->aiAgentService->auditarDesfecho($tool, ConfirmacoesPendentes::propostos($rascunho), AuditoriaService::REVISAO_COM_ERRO, $mensagem,
+            ConfirmacoesPendentes::origem($rascunho), entidadeId: ConfirmacoesPendentes::entidadeId($rascunho), tempoIaMs: ConfirmacoesPendentes::tempoIa($rascunho));
+
+        return response()->json(['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_STATE_CHANGED', 'http_status' => 422,
+            'mensagem' => $mensagem, 'proposta' => $proposta, 'proposta_aberta' => true, 'risco' => $this->aiAgentService->risco($tool),
+            'segurar' => $this->aiAgentService->exigeSegurar($tool, $argumentos), 'segurar_quando' => $this->aiAgentService->condicaoSegurar($tool),
+            ...($formulario === null ? [] : ['formulario' => $formulario])], 422);
     }
 
     /**
@@ -210,10 +337,12 @@ class AgenteController extends Controller
             // A sessão guarda a proposta crua; o front só vê CPF/salário/documento mascarados (LGPD).
             $resposta['proposta'] = $this->pendentes->guardarRascunho($request->session(), $resposta['tool'], $resposta['argumentos'], $resposta['propostos'] ?? null,
                 tempoIaMs: $resposta['tempo_ia_ms'] ?? null, loteIds: $resposta['lote_ids'] ?? null);
+            $this->guardarFotografia($resposta['proposta'], $resposta['tool'], $resposta['argumentos']);
+            $resposta['criado_em'] = now()->toIso8601String();
             $this->conversa->vincularProposta($request->session(), $resposta['proposta']);
             // 25/11: quanto tempo a proposta vale (s); o front só cria o contador se vier número (contrato para o React também).
             $resposta['prazo_s'] = ConfirmacoesPendentes::prazoS('agente');
-            $resposta['argumentos'] = AuditoriaService::mascararCamposSensiveis($resposta['argumentos']);
+            $resposta['argumentos'] = AuditoriaService::mascararParaTela($resposta['argumentos']);
             unset($resposta['propostos'], $resposta['tempo_ia_ms'], $resposta['lote_ids']);
         }
 
@@ -256,7 +385,7 @@ class AgenteController extends Controller
     }
 
     /**
-     * "Nova conversa" (26/11): descarta as propostas abertas (auditadas como canceladas, como num novo pedido) e apaga o que a conversa
+     * "Nova conversa" (26/11; 29/11: NÃO cancela mais as propostas, que ficam no banco e voltam na lista): apaga o que a conversa
      * guardou (falas, tabelas, cards, lista de posições). Não grava nada de negócio.
      */
     public function nova(Request $request)
@@ -393,7 +522,7 @@ class AgenteController extends Controller
             // T2: o plano do estorno que o card vai mostrar fica congelado em linhas explícitas (o Confirmar não recalcula "tudo").
             if ($recusa === null) {
                 try {
-                    if ($renovarPlano || $tool !== 'estornar_cobranca') {
+                    if ($renovarPlano) {
                         $revisados = $this->aiAgentService->congelarEstorno($tool, $revisados);
                     }
                 } catch (\App\Exceptions\RegraDeNegocioException $e) {
@@ -437,6 +566,7 @@ class AgenteController extends Controller
         if ($recusa !== null) {
             // O rascunho guarda o que já foi editado: na próxima revisão, sensível em branco mantém o editado.
             $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $preparo['revisados']);
+            $this->guardarFotografia($proposta, $rascunho['tool'], $preparo['revisados']);
 
             return response()->json([...$recusa, 'proposta' => $proposta, 'risco' => $this->aiAgentService->risco($rascunho['tool']),
                 'segurar' => $this->aiAgentService->exigeSegurar($rascunho['tool'], $preparo['revisados']),
@@ -469,7 +599,7 @@ class AgenteController extends Controller
             $revisados = $this->aiAgentService->limparLinhasDoEstorno($tool, $this->aiAgentService->aplicarValores($tool, $rascunho['argumentos'], $valores));
             $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
             $formulario = $this->aiAgentService->formulario($tool, $revisados, [], ConfirmacoesPendentes::loteIds($rascunho));
-            if ($tool === 'estornar_cobranca') {
+            if (in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
                 // Guarda exatamente o plano devolvido à tela; confirmar nunca o renova silenciosamente.
                 $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
             }
@@ -523,7 +653,25 @@ class AgenteController extends Controller
         // plano_ref continua auxiliando a tela; a proteção obrigatória usa o plano da sessão sob trava no service.
         $mudou = $this->planoMudou($request, $proposta, $rascunho, $preparo['revisados']);
 
-        return $mudou ?? $this->executarPendente($request, $proposta, ConfirmacoesPendentes::montarRevisada($proposta, $rascunho, $preparo['revisados']));
+        if ($mudou !== null) {
+            return $mudou;
+        }
+        $revisada = ConfirmacoesPendentes::montarRevisada($proposta, $rascunho, $preparo['revisados']);
+
+        // 29/11: o PIN que a regra pede pelos VALORES (preço, desconto) pode ser exigido depois de o usuário já ter clicado em Confirmar
+        // (a prévia ainda calculava). Sem PIN digitado, a proposta NÃO é consumida: o card continua aberto, agora com o campo do PIN.
+        if ($this->aiAgentService->podeExecutar($rascunho['tool']) && $this->aiAgentService->exigePin($rascunho['tool'], $revisada['argumentos'])
+            && (! is_string($request->input('senha_admin')) || $request->input('senha_admin') === '')) {
+            $this->aiAgentService->auditarDesfecho($rascunho['tool'], ConfirmacoesPendentes::propostos($rascunho), 'negado', 'Sem PIN de quem autoriza.',
+                ConfirmacoesPendentes::origem($rascunho), permitido: false, entidadeId: ConfirmacoesPendentes::entidadeId($rascunho), tempoIaMs: ConfirmacoesPendentes::tempoIa($rascunho));
+
+            return response()->json(['tipo' => 'erro', 'categoria' => 'authorization_error', 'codigo' => 'AI_REAUTH_REQUIRED', 'http_status' => 403,
+                'mensagem' => 'Esta alteração exige o PIN de um supervisor ou do dono. Digite o PIN e confirme de novo; nada foi gravado.',
+                'proposta_aberta' => true, 'campo' => 'senha_admin', 'erros' => ['senha_admin' => 'Digite o PIN de quem autoriza.'],
+                'formulario' => $this->aiAgentService->formulario($rascunho['tool'], $preparo['revisados'], [], ConfirmacoesPendentes::loteIds($rascunho))], 403);
+        }
+
+        return $this->executarPendente($request, $proposta, $revisada);
     }
 
     /**
@@ -547,12 +695,14 @@ class AgenteController extends Controller
             return null;
         }
 
-        if ($tool === 'estornar_cobranca') {
+        if (in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
             $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
+            $revisados['revisao_financeira'] = $atual;
             $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
         }
 
         $mensagem = 'O plano mudou desde a prévia. Revise de novo.';
+        $this->guardarFotografia($proposta, $tool, $rascunho['argumentos']); // o card é refeito com o estado de agora: a fotografia acompanha
         $this->aiAgentService->auditarDesfecho($tool, ConfirmacoesPendentes::propostos($rascunho), AuditoriaService::REVISAO_COM_ERRO, $mensagem,
             ConfirmacoesPendentes::origem($rascunho), entidadeId: ConfirmacoesPendentes::entidadeId($rascunho), tempoIaMs: ConfirmacoesPendentes::tempoIa($rascunho));
 
@@ -596,7 +746,18 @@ class AgenteController extends Controller
             return response()->json(['tipo' => 'erro', 'mensagem' => 'Confirmação inválida ou já utilizada.'], 422);
         }
 
-        return $this->executarPendente($request, ConfirmacoesPendentes::proposta($token, $pendente), $pendente);
+        $proposta = ConfirmacoesPendentes::proposta($token, $pendente);
+        $resposta = $this->executarPendente($request, $proposta, $pendente);
+        $dados = $resposta->getData(true);
+
+        // 29/11: recusa do PIN que mantém a proposta aberta: o token foi gasto; sai um novo, com os mesmos valores revisados. (Estado que mudou NÃO reemite: o plano congelado é velho e pede novo Revisar.)
+        if (is_array($dados) && ($dados['proposta_aberta'] ?? false) === true && ($dados['campo'] ?? null) === 'senha_admin' && ($rascunho = $this->pendentes->rascunho($request->session(), $proposta)) !== null) {
+            $dados['token'] = $this->pendentes->emitirToken($request->session(), $proposta, $rascunho, $pendente['argumentos']);
+
+            return response()->json($dados, $resposta->getStatusCode());
+        }
+
+        return $resposta;
     }
 
     /**
@@ -605,15 +766,66 @@ class AgenteController extends Controller
      */
     private function executarPendente(Request $request, string $proposta, array $pendente)
     {
+        $tool = $pendente['tool'];
+        if (in_array($tool, ['receber_cobranca', 'estornar_cobranca', 'estornar_venda'], true)
+            && $this->aiAgentService->podeExecutar($tool)) {
+            // Serializa a fotografia, o desfecho da proposta e a gravação no mesmo registro.
+            // A segunda confirmação vê a primeira antes de consumir a proposta ou conferir o PIN.
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $proposta, $pendente, $tool) {
+                $tenantId = app(\App\Services\ContextoUsuario::class)->tenantId();
+                $id = (int) ($pendente['argumentos']['id'] ?? 0);
+                if ($tool === 'receber_cobranca') {
+                    app(\App\Services\CobrancaService::class)->projecaoDoCard($id, $tenantId);
+                } else {
+                    $model = $tool === 'estornar_venda' ? \App\Models\Venda::class : \App\Models\Cobranca::class;
+                    $model::where('tenant_id', $tenantId)->whereKey($id)->lockForUpdate()->first();
+                }
+
+                return $this->concluirPendente($request, $proposta, $pendente);
+            });
+        }
+
+        return $this->concluirPendente($request, $proposta, $pendente);
+    }
+
+    private function concluirPendente(Request $request, string $proposta, array $pendente)
+    {
+        // 29/11 (decisão do Lucas): PIN errado, PIN de outro setor, PIN em falta ou bloqueio NÃO encerram a proposta. A conferência do PIN
+        // vem ANTES do desfecho único: recusada, nada é consumido (a proposta segue aberta, com o card pedindo o PIN de novo), a tentativa
+        // continua contada no bloqueio crescente e a recusa continua auditada como "negado". Vale só para o PIN (estorno, preço, desconto).
+        $tool = $pendente['tool'];
+        // 29/11: o estado de que a proposta depende (preço, estoque, cobrança, o que resta estornar) é conferido aqui, nos DOIS contratos
+        // (passo único e {token}), antes do PIN e do desfecho, e só para quem pode executar a ação (sem permissão, o RBAC abaixo nega). No {token}
+        // o token já foi gasto: a tela volta a pedir o Revisar (recusa de estado não reemite token; só a de PIN).
+        $pode = $this->aiAgentService->podeExecutar($tool);
+        if ($pode && ($rascunho = $this->pendentes->rascunho($request->session(), $proposta)) !== null && $resposta = $this->estadoMudou($request, $proposta, $rascunho, $request->has('token') ? ($pendente['argumentos']['revisao_financeira'] ?? null) : null)) {
+            return $resposta;
+        }
+        $reautentica = $pode && $this->aiAgentService->exigeReautenticacao($tool);
+        $porPin = $pode && ($reautentica ? $this->aiAgentService->tipoReautenticacao($tool) === 'estorno' : $this->aiAgentService->exigePin($tool, $pendente['argumentos']));
+        $autorizadoPor = null;
+        $conferencia = null;
+
+        if ($porPin) {
+            // PIN de quem não vale para o setor desta proposta: a MESMA resposta e a MESMA contagem do PIN errado (conferido dentro do lock).
+            $autorizacao = $this->reautenticar($request, 'estorno', fn (int $id) => $this->aiAgentService->autorizadorServeAProposta($tool, $pendente['argumentos'], $id));
+
+            if (! isset($autorizacao['admin'])) {
+                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], 'estorno', (int) ($autorizacao['segundos'] ?? 0), $proposta);
+            }
+
+            $autorizadoPor = $autorizacao['admin'];
+            $conferencia = 'pin';
+        }
+
         if (! $this->pendentes->concluir($proposta)) {
             return response()->json(['tipo' => 'erro', 'mensagem' => 'Esta confirmação já foi usada.'], 409);
         }
 
-        // Desfecho da proposta: o rascunho dela também sai da sessão (R3).
+        // Desfecho da proposta: o rascunho dela também sai (R3).
         $this->pendentes->encerrar($request->session(), $proposta);
 
-        // Decisão B (13/11): não há espera mínima nem validade de 12 s; só os 5 min absolutos da proposta. O segurar
-        // de 2 s é gesto visual (ações destrutivas); o que o servidor garante é consumo único, rascunho do dono e valores revalidados aqui (nunca confiados).
+        // 25/11: nenhuma proposta vence por tempo (expirou() é sempre falso); o resto do bloco fica para o caso de o prazo voltar.
         if ($this->pendentes->expirou($pendente)) {
             $this->aiAgentService->auditarDesfecho($pendente['tool'], ConfirmacoesPendentes::propostos($pendente), 'expirado',
                 'Confirmação recebida fora do prazo. Nada foi gravado.', ConfirmacoesPendentes::origem($pendente),
@@ -626,26 +838,21 @@ class AgenteController extends Controller
 
         // RF10 (Bloco 4): restaurar e excluir de vez pedem a senha de um admin, digitada no card. Ela só
         // existe nesta requisição: vai direto para a conferência, nunca para a sessão, o log ou a auditoria.
-        // Ordem: primeiro o que não envolve segredo (proposta revisada e no prazo, acima; papel e tenant,
-        // aqui). Sem permissão, a senha nem é conferida nem gasta tentativa: a execução abaixo nega pelo
-        // papel, com a mesma resposta para senha certa ou errada (o card não serve de verificador de senha).
-        $autorizadoPor = null;
-        $conferencia = null;
-
-        if ($this->aiAgentService->exigeReautenticacao($pendente['tool']) && $this->aiAgentService->podeExecutar($pendente['tool'])) {
-            // H, T1: o estorno é autorizado pelo PIN do supervisor ou do dono (mesmos campos do card e mesmos limites).
-            $estorno = $this->aiAgentService->tipoReautenticacao($pendente['tool']) === 'estorno';
-            $autorizacao = $this->reautenticar($request, $estorno ? 'estorno' : 'admin');
+        // Ordem: primeiro o que não envolve segredo (proposta revisada, acima; papel e tenant, aqui). Sem permissão,
+        // a senha nem é conferida nem gasta tentativa: a execução abaixo nega pelo papel, com a mesma resposta para
+        // senha certa ou errada (o card não serve de verificador de senha). Senha de admin e CRMV seguem como antes: recusa encerra.
+        if ($reautentica && ! $porPin) {
+            $autorizacao = $this->reautenticar($request, 'admin');
 
             if (! isset($autorizacao['admin'])) {
                 $this->conversa->marcarProposta($request->session(), $proposta, 'falhou'); // a proposta já foi consumida: o card guardado sai da sessão
 
-                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], $estorno ? 'estorno' : 'admin');
+                return $this->reautenticacaoRecusada($pendente, $autorizacao['falha'], 'admin', (int) ($autorizacao['segundos'] ?? 0));
             }
 
             $autorizadoPor = $autorizacao['admin'];
-            $conferencia = $estorno ? 'pin' : 'senha de admin';
-        } elseif ($this->aiAgentService->exigeCrmv($pendente['tool'], $pendente['argumentos']) && $this->aiAgentService->podeExecutar($pendente['tool'])) {
+            $conferencia = 'senha de admin';
+        } elseif (! $reautentica && ! $porPin && $pode && $this->aiAgentService->exigeCrmv($tool, $pendente['argumentos'])) {
             // 15/11: cirurgia e internação. O próprio usuário confirma com o CRMV do perfil e a senha (mesmos campos do
             // card: "email_admin" leva o CRMV e "senha_admin" a senha). A regra do CRMV é conferida de novo no service.
             $autorizacao = $this->reautenticar($request, 'crmv');
@@ -659,7 +866,6 @@ class AgenteController extends Controller
             $autorizadoPor = $autorizacao['admin'];
             $conferencia = 'crmv+senha';
         }
-
         try {
             $resultado = $this->aiAgentService->executarConfirmada($pendente['tool'], $pendente['argumentos'], ConfirmacoesPendentes::propostos($pendente),
                 ConfirmacoesPendentes::origem($pendente), $autorizadoPor, ConfirmacoesPendentes::tempoIa($pendente), ConfirmacoesPendentes::loteIds($pendente), $conferencia);
@@ -822,7 +1028,11 @@ class AgenteController extends Controller
      */
     public function formulario(Request $request)
     {
-        $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1']);
+        // 01/12 (tela Nova venda): "itens" (carrinho montado na tela) só vale para registrar_venda; o servidor refaz preço,
+        // setor e estoque no Revisar, então aqui só se confere o formato.
+        $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1',
+            'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
+            'itens.*.catalogo_item_id' => 'required|integer|min:1', 'itens.*.quantidade' => 'required|integer|min:1|max:100000']);
 
         if ($validador->fails()) {
             return response()->json(['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_VALIDATION_ERROR',
@@ -832,7 +1042,7 @@ class AgenteController extends Controller
         $dados = $validador->validated();
 
         try {
-            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null);
+            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null, $dados['itens'] ?? null);
         } catch (\Illuminate\Auth\AuthenticationException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -844,13 +1054,9 @@ class AgenteController extends Controller
                 $resposta['propostos'] ?? [], 'formulario');
             // 25/11: card aberto por tela não vence (null): o front não cria contador (ver ConfirmacoesPendentes::prazoS).
             $resposta['prazo_s'] = ConfirmacoesPendentes::prazoS('formulario');
-            // Sem prazo, há um teto de cards de tela por usuário: o mais antigo que passar dele sai, auditado como cancelado.
-            foreach ($this->pendentes->retirarExcedentesDeTela($request->session()) as $excedente) {
-                $this->aiAgentService->auditarDesfecho($excedente['tool'], ConfirmacoesPendentes::propostos($excedente), 'cancelado',
-                    'Card de tela substituído: limite de cards abertos. Nada foi gravado.', ConfirmacoesPendentes::origem($excedente),
-                    entidadeId: ConfirmacoesPendentes::entidadeId($excedente), tempoIaMs: ConfirmacoesPendentes::tempoIa($excedente));
-            }
-            $resposta['argumentos'] = AuditoriaService::mascararCamposSensiveis($resposta['argumentos']);
+            $this->guardarFotografia($resposta['proposta'], $resposta['tool'], $resposta['argumentos']);
+            $resposta['criado_em'] = now()->toIso8601String();
+            $resposta['argumentos'] = AuditoriaService::mascararParaTela($resposta['argumentos']);
             unset($resposta['propostos']);
         }
 
@@ -867,13 +1073,14 @@ class AgenteController extends Controller
      *
      * @return array{admin: int}|array{falha: string}
      */
-    private function reautenticar(Request $request, string $tipo = 'admin'): array
+    private function reautenticar(Request $request, string $tipo = 'admin', ?callable $serve = null): array
     {
         try {
             // H, T1: no estorno, "senha_admin" leva o PIN do supervisor ou do dono (o card é o mesmo).
             // 15/11: no CRMV, "email_admin" leva o CRMV do próprio usuário e "senha_admin" a senha dele.
             return match ($tipo) {
-                'estorno' => $this->reautenticacao->autorizarEstorno($request->input('email_admin'), $request->input('senha_admin')),
+                // 29/11: só o PIN ("senha_admin"); "email_admin" é ignorado.
+                'estorno' => $this->reautenticacao->autorizarPorPin($request->input('senha_admin'), $serve),
                 'crmv' => $this->reautenticacao->autorizarComCrmv($request->input('email_admin'), $request->input('senha_admin')),
                 default => $this->reautenticacao->autorizar($request->input('email_admin'), $request->input('senha_admin')),
             };
@@ -896,7 +1103,7 @@ class AgenteController extends Controller
      * gravar — o desfecho dela é "negado", com quem estava logado e sem o e-mail digitado (ele
      * poderia ser a senha digitada no campo errado). Para tentar de novo, abre-se outro card.
      */
-    private function reautenticacaoRecusada(array $pendente, string $falha, string $tipo = 'admin')
+    private function reautenticacaoRecusada(array $pendente, string $falha, string $tipo = 'admin', int $segundos = 0, ?string $propostaAberta = null)
     {
         [$codigo, $status, $motivo, $mensagem] = $tipo === 'crmv' ? match ($falha) {
             'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de CRMV e senha atingido.',
@@ -906,12 +1113,12 @@ class AgenteController extends Controller
             default => ['AI_REAUTH_FAILED', 403, 'CRMV e senha não conferiram.',
                 'CRMV ou senha inválidos. Nada foi gravado.'],
         } : ($tipo === 'estorno' ? match ($falha) {
-            'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de autorização do estorno atingido.',
-                'Muitas tentativas com o PIN errado. Aguarde alguns minutos. Nada foi gravado.'],
-            'faltando' => ['AI_REAUTH_REQUIRED', 403, 'Sem e-mail e PIN de quem autoriza o estorno.',
-                'Informe o e-mail e o PIN do supervisor do setor ou do dono. Nada foi gravado.'],
-            default => ['AI_REAUTH_FAILED', 403, 'Autorização do estorno não conferiu.',
-                'E-mail ou PIN de quem autoriza inválidos. Nada foi gravado.'],
+            'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de PIN atingido.',
+                'Muitas tentativas com o PIN errado. Aguarde '.($segundos >= 60 ? (int) ceil($segundos / 60).' min' : max($segundos, 1).' s').' para tentar de novo. Nada foi gravado.'],
+            'faltando' => ['AI_REAUTH_REQUIRED', 403, 'Sem PIN de quem autoriza.',
+                'Informe o PIN do supervisor do setor ou do dono. Nada foi gravado.'],
+            default => ['AI_REAUTH_FAILED', 403, 'PIN de autorização não conferiu.',
+                'PIN inválido. Nada foi gravado.'],
         } : match ($falha) {
             'limite' => ['AI_REAUTH_RATE_LIMIT', 429, 'Limite de tentativas de senha de administrador atingido.',
                 'Muitas tentativas com a senha errada. Aguarde alguns minutos. Nada foi gravado.'],
@@ -926,8 +1133,13 @@ class AgenteController extends Controller
             // Qual registro era o alvo (só o id; o card aberto sem IA não tem "proposto").
             entidadeId: ConfirmacoesPendentes::entidadeId($pendente), tempoIaMs: ConfirmacoesPendentes::tempoIa($pendente));
 
+        // 29/11: no PIN a proposta segue aberta; o servidor diz qual campo travou a ação (como o Revisar), e no bloqueio, por quanto tempo.
+        $pin = $propostaAberta !== null && $tipo === 'estorno';
+
         return response()->json(['tipo' => 'erro', 'categoria' => $status === 429 ? 'rate_limit' : 'authorization_error',
-            'codigo' => $codigo, 'http_status' => $status, 'mensagem' => $mensagem], $status);
+            'codigo' => $codigo, 'http_status' => $status, 'mensagem' => $mensagem,
+            ...($pin ? ['proposta' => $propostaAberta, 'proposta_aberta' => true, 'campo' => 'senha_admin', 'erros' => ['senha_admin' => $mensagem],
+                ...($status === 429 ? ['segundos' => max($segundos, 1)] : [])] : [])], $status);
     }
 
     private function propostaIndisponivel()
@@ -947,6 +1159,8 @@ class AgenteController extends Controller
         'criar_tutor' => 'consultar_tutores', 'atualizar_tutor' => 'consultar_tutores', 'cadastrar_cliente_com_pets' => 'consultar_tutores',
         'criar_pet' => 'consultar_pets', 'atualizar_pet' => 'consultar_pets', 'arquivar_pet' => 'consultar_pets', 'reativar_pet' => 'consultar_pets',
         'criar_item_catalogo' => 'consultar_catalogo', 'atualizar_item_catalogo' => 'consultar_catalogo',
+        'dar_entrada_estoque' => 'consultar_catalogo', 'ajustar_estoque' => 'consultar_catalogo',
+        'arquivar_item_catalogo' => 'consultar_catalogo', 'reativar_item_catalogo' => 'consultar_catalogo',
         'cobrar_atendimento' => 'consultar_cobrancas', 'receber_cobranca' => 'consultar_cobrancas', 'cancelar_cobranca' => 'consultar_cobrancas', 'estornar_cobranca' => 'consultar_cobrancas', 'editar_cobranca' => 'consultar_cobrancas',
         'registrar_venda' => 'consultar_vendas', 'estornar_venda' => 'consultar_vendas',
     ];

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import TabelaConsulta from '../Components/TabelaConsulta';
+import FichaDoCadastro from '../Components/FichaDoCadastro';
 import Aviso from '../Components/ui/Aviso';
 import FarolCarregando from '../Components/ui/FarolCarregando';
 import TiraDoHistorico from '../Components/TiraDoHistorico';
@@ -16,7 +17,14 @@ const errosHttp = {
     504: 'O serviço de IA demorou demais para responder. Tente novamente.',
 };
 
-export default function Agente({ historico = [] }) {
+// 29/11: consulta de pets ou de tutores no chat: cada linha abre o cadastro completo (cliente + pets, com editar, adicionar, arquivar e excluir) em /clientes.
+// 29/11: um pet (ou um tutor) só na consulta: o chat mostra o cadastro de verdade (FichaDoCadastro), não uma tabela de uma linha.
+const fichaDaConsulta = (c) => (['consultar_pets', 'consultar_tutores'].includes(c?.tool) && !c.selecao && Array.isArray(c.resultado) && c.resultado.length === 1
+    && Number.isInteger(c.resultado[0]?.id) ? { tipo: c.tool === 'consultar_pets' ? 'pet' : 'tutor', id: c.resultado[0].id } : null);
+const linkDoCadastro = (consulta) => consulta?.tool === 'consultar_pets' ? (l) => ({ href: `/clientes?pet=${l.id}`, rotulo: 'Abrir cadastro' })
+    : consulta?.tool === 'consultar_tutores' ? (l) => ({ href: `/clientes?cliente=${l.id}`, rotulo: 'Abrir cadastro' }) : undefined;
+
+export default function Agente({ historico = [], propostas = [] }) {
     // A conversa volta como estava (dentro do prazo do servidor): texto, tabela (com a frase antes dela), card pendente ou a tira do que já terminou.
     const [mensagens, setMensagens] = useState(() => historico.flatMap((m) => {
         if (m.consulta) return [...(typeof m.consulta.frase === 'string' && m.consulta.frase ? [{ texto: m.consulta.frase, classe: 'msg--agente' }] : []), { consulta: m.consulta }];
@@ -24,12 +32,16 @@ export default function Agente({ historico = [] }) {
         if (m.tira) return [{ tira: m.tira }];
         return ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'
             ? [{ texto: m.content, classe: m.role === 'user' ? 'msg--usuario' : 'msg--agente' }] : [];
-    }));
+    }).concat(
+        // 29/11: propostas abertas (não expiram): voltam como card, com Confirmar e Cancelar, ao recarregar ou voltar à tela.
+        propostas.filter((p) => typeof p?.proposta === 'string').map((p) => ({ proposta: p })),
+    ));
     const [confirmandoNova, setConfirmandoNova] = useState(false);
     const [texto, setTexto] = useState('');
     const [pensando, setPensando] = useState(false);
     const campo = useRef(null);
     const fim = useRef(null);
+    const ultima = useRef(null); // marca o fim da conversa (o campo de digitar é fixo embaixo e já está sempre à vista, então ele não serve para rolar)
     const carregando = useRef(null);
     const requisicao = useRef(null);
     const montado = useRef(false);
@@ -43,6 +55,17 @@ export default function Agente({ historico = [] }) {
         return () => { montado.current = false; requisicao.current?.abort(); };
     }, []);
 
+    // 29/11: ao recarregar (ou voltar à tela) com conversa, desce até a última mensagem em vez de abrir lá em cima. Duas passadas:
+    // logo depois de montar e depois que tabelas e cards pintaram (a altura muda).
+    useEffect(() => {
+        if (mensagens.length === 0) return undefined;
+        const descer = () => ultima.current?.scrollIntoView({ block: 'end' });
+        const a = requestAnimationFrame(descer);
+        const b = setTimeout(descer, 250);
+        return () => { cancelAnimationFrame(a); clearTimeout(b); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     useEffect(() => {
         if (!interagiu.current) return;
         (carregando.current ?? fim.current)?.scrollIntoView({ block: 'nearest' });
@@ -53,7 +76,7 @@ export default function Agente({ historico = [] }) {
     // Tabela de um registro recém-gravado: a frase da consulta (se veio) e a tabela, como na consulta inicial.
     const adicionarTabela = (dados) => setMensagens((atuais) => [...atuais, ...(typeof dados.frase === 'string' && dados.frase ? [{ texto: dados.frase, classe: 'msg--agente' }] : []), { consulta: dados }]);
 
-    async function abrirFormulario(tool, id) {
+    async function abrirFormulario(tool, id, tutorId) {
         if (requisicao.current) return;
         const controller = new AbortController();
         requisicao.current = controller;
@@ -65,7 +88,7 @@ export default function Agente({ historico = [] }) {
                 method: 'POST', credentials: 'same-origin', signal: controller.signal,
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content ?? '' },
-                body: JSON.stringify({ tool, id }),
+                body: JSON.stringify({ tool, id, tutor_id: tutorId }),
             });
             if (resposta.status === 401 || resposta.status === 419) { window.location.assign('/login'); return; }
             const dados = await resposta.json().catch(() => null);
@@ -104,7 +127,7 @@ export default function Agente({ historico = [] }) {
         setTimeout(() => { const c = campo.current; if (c) c.setSelectionRange(c.value.length, c.value.length); }, 0);
     }
 
-    // "Nova conversa": o servidor descarta as propostas abertas e apaga o que a conversa guardou; aqui a tela volta ao início.
+    // "Nova conversa": o servidor apaga o que a conversa guardou (as propostas abertas NÃO são descartadas: ficam no banco e voltam ao recarregar); aqui a tela volta ao início.
     async function novaConversa() {
         if (requisicao.current) return;
         setConfirmandoNova(false);
@@ -213,8 +236,8 @@ export default function Agente({ historico = [] }) {
                         {mensagens.map((mensagem, indice) => mensagem.tira ? <TiraDoHistorico key={indice} tira={mensagem.tira} />
                             : mensagem.proposta
                             ? <Confirmacao key={indice} proposta={mensagem.proposta} adicionar={adicionar} adicionarTabela={adicionarTabela} trava={requisicao} ocupado={pensando} definirOcupado={setPensando} abrirFormulario={abrirFormulario} />
-                            : mensagem.consulta ? <TabelaConsulta key={indice} consulta={mensagem.consulta} ocupado={pensando} abrirFormulario={abrirFormulario} adicionar={adicionar}
-                                prepararPedido={(pedido) => { if (!requisicao.current) { setTexto(pedido.slice(0, 1000)); campo.current?.focus(); } }} />
+                            : mensagem.consulta ? (fichaDaConsulta(mensagem.consulta) ? <FichaDoCadastro key={indice} {...fichaDaConsulta(mensagem.consulta)} ocupado={pensando} abrirFormulario={abrirFormulario} /> : <TabelaConsulta key={indice} consulta={mensagem.consulta} linkDaLinha={linkDoCadastro(mensagem.consulta)} ocupado={pensando} abrirFormulario={abrirFormulario} adicionar={adicionar}
+                                prepararPedido={(pedido) => { if (!requisicao.current) { setTexto(pedido.slice(0, 1000)); campo.current?.focus(); } }} />)
                             : ['msg--erro', 'msg--aviso'].includes(mensagem.classe)
                                 ? <Aviso key={indice} tipo={mensagem.classe === 'msg--erro' ? 'erro' : 'atencao'} className={`msg ${mensagem.classe}`}>
                                     <span className="msg__speaker">Atenção: </span>{mensagem.texto}
@@ -226,6 +249,7 @@ export default function Agente({ historico = [] }) {
                         {pensando && <div id="carregando" ref={carregando} className="chat-carregando" role="status">
                             <FarolCarregando /><span className="sr-only">Consultando…</span>
                         </div>}
+                        <div ref={ultima} aria-hidden="true" style={{ scrollMarginBottom: 150 }} />
                     </div>
                     <div className="agent-composer" ref={fim}>
                         <form id="form-comando" onSubmit={enviar} aria-busy={pensando}>
@@ -236,7 +260,7 @@ export default function Agente({ historico = [] }) {
                         </form>
                         <p className="composer-note"><span aria-hidden="true">◇</span> Você revisa. Você decide. Nenhuma gravação sem confirmação.
                             {mensagens.length > 0 && (confirmandoNova
-                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Limpar a conversa e cancelar o que está aberto?
+                                ? <span className="nova-conversa" role="group" aria-label="Confirmar nova conversa">Limpar a conversa? As propostas abertas continuam guardadas e voltam ao recarregar.
                                     <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={novaConversa}>Sim, limpar</button>
                                     <button type="button" className="nova-conversa__btn" onClick={() => setConfirmandoNova(false)}>Voltar</button></span>
                                 : <button type="button" className="nova-conversa__btn" disabled={pensando} onClick={() => setConfirmandoNova(true)}>Nova conversa</button>)}

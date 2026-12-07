@@ -49,6 +49,7 @@ function Selo({ tipo = '', children }) {
 }
 function valorCelula(chave, campo, linha) {
     const v = linha[campo];
+    if (chave === 'catalogo' && campo === 'inativado_em') return v ? <Selo>Arquivado</Selo> : <Selo tipo="cad-sucesso">Ativo</Selo>;
     if (chave === 'pets' && campo === 'inativado_em') return v
         ? <span className="cad-valor"><Selo>Inativo</Selo><small>{dataLocal(v, false)}</small></span>
         : <Selo tipo="cad-sucesso">Ativo</Selo>;
@@ -105,11 +106,11 @@ export default function ResultadoCadastros({ cadastro, consulta, colunas, temAco
                 return <tr role="row" key={lixeira ? linha.tipo + ':' + linha.id : linha.id ?? i}>
                     {campos.map(c => <td role="cell" className={classe(c)} key={c} data-rotulo={rotuloCampo(c)}><div>{valorCelula(chave, c, linha)}</div></td>)}
                     {temAcoes && <td role="cell" className="cad-col-acoes" data-rotulo="Ação">
-                        <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
+                        {!linha.sem_acao && <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
                             link={Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null} tool={excluir ? null : tool}
                             iconePrincipal={lixeira ? 'restaurar' : 'editar'} rotulo={linha.acao?.rotulo || 'Editar'} extras={extras} ocupado={ocupado}
-                            abrir={tool => abrirFormulario(tool, linha.id)} />
-                        {typeof linha.pedido === 'string' && <button disabled={ocupado} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
+                            abrir={tool => abrirFormulario(tool, linha.id)} />}
+                        {!linha.sem_acao && prepararPedido && typeof linha.pedido === 'string' && <button disabled={ocupado} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
                     </td>}
                 </tr>;
             })}</tbody></table>

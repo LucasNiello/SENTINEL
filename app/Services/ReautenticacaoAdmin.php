@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -68,18 +69,90 @@ class ReautenticacaoAdmin
         return $this->comLimite($email, $senha, fn (string $e, string $s) => $this->adminQueConfere($e, $s));
     }
 
+    /** Erros de PIN por faixa; a cada faixa cheia o tenant fica bloqueado por BLOQUEIOS_S[faixa] (o último vale dali em diante). */
+    public const PIN_ERROS_POR_FAIXA = 5;
+
+    /** 30 s, 2 min, 10 min, 30 min (decisão do Lucas, 29/11: como o PIN do celular). */
+    public const PIN_BLOQUEIOS_S = [30, 120, 600, 1800];
+
+    /** Sem nenhuma tentativa por 1 h, a contagem recomeça. */
+    public const PIN_ZERA_APOS_S = 3600;
+
     /**
-     * H (clínica): quem autoriza um ESTORNO, pelo mesmo card e com os MESMOS limites (os contadores são os de
-     * autorizar(): errar aqui também conta lá). O segredo é o PIN de autorização (gerado pelo Administrador ou pelo dono, T1 de
-     * 14/11; o dono desde 15/11) de um supervisor ou do dono, do mesmo tenant de quem está logado. A senha de login NÃO serve, nem a do
-     * dono; o Administrador não autoriza, mesmo com um código. Se a pessoa pode autorizar ESTE estorno (setor,
-     * autoaprovação, papel válido) é conferido de novo no service do estorno.
+     * 29/11: quem autoriza (estorno, preço e desconto geral) só com o PIN, sem e-mail. O sistema descobre de quem é o
+     * PIN testando-o contra TODOS os portadores ativos do tenant (dono e supervisores), sem parar no primeiro acerto; se
+     * zero ou mais de um conferem (PINs antigos repetidos), recusa. Se a pessoa pode autorizar ESTE ato (setor, papel
+     * válido) é conferido de novo no service. Quem tem PIN pode autorizar a si mesmo.
      *
-     * @return array{admin: int}|array{falha: 'faltando'|'limite'|'invalido'}  "admin" = quem autorizou
+     * Bloqueio crescente POR TENANT: a tentativa conta ANTES de conferir (incremento atômico), a cada 5 erros o tenant
+     * trava por 30 s, 2 min, 10 min e 30 min; um acerto devolve só a própria tentativa (não zera); 1 h sem NENHUMA tentativa zera. Sem conferir o PIN enquanto bloqueado.
+     * O PIN existe só nesta chamada: nunca vai para log, auditoria, sessão ou cache.
+     *
+     * @return array{admin: int}|array{falha: 'faltando'|'invalido'}|array{falha: 'limite', segundos: int}
      */
-    public function autorizarEstorno(mixed $email, mixed $segredo): array
+    public function autorizarPorPin(mixed $segredo, ?callable $serve = null): array
     {
-        return $this->comLimite($email, $segredo, fn (string $e, string $s) => $this->autorizadorDeEstorno($e, $s));
+        $tenantId = $this->contexto->tenantId();
+
+        if (! is_string($segredo) || trim($segredo) === '') {
+            return ['falha' => 'faltando'];
+        }
+
+        $chaveErros = "pin:erros:{$tenantId}";
+        $chaveBloqueio = "pin:bloqueio:{$tenantId}";
+        $chaveUltimo = "pin:ultimo:{$tenantId}";
+
+        try {
+            // Um tenant confere um PIN por vez: sem o lock, uma rajada de confirmações passaria inteira pela conferência
+            // antes de o 5º erro gravar o bloqueio.
+            return Cache::lock("pin:lock:{$tenantId}", 15)->block(10, function () use ($segredo, $chaveErros, $chaveBloqueio, $chaveUltimo, $serve) {
+                $ate = (int) Cache::get($chaveBloqueio, 0);
+                if ($ate > now()->getTimestamp()) {
+                    return ['falha' => 'limite', 'segundos' => $ate - now()->getTimestamp()];
+                }
+
+                // 1 h sem tentar errado zera a contagem (o instante da última tentativa é guardado à parte).
+                $ultimo = (int) Cache::get($chaveUltimo, 0);
+                if ($ultimo > 0 && now()->getTimestamp() - $ultimo > self::PIN_ZERA_APOS_S) {
+                    Cache::forget($chaveErros);
+                }
+                Cache::add($chaveErros, 0, 86400);
+                $erros = max(1, (int) Cache::increment($chaveErros));
+                Cache::put($chaveUltimo, now()->getTimestamp(), 86400);
+                if ($erros % self::PIN_ERROS_POR_FAIXA === 0) {
+                    $faixa = min(intdiv($erros, self::PIN_ERROS_POR_FAIXA), count(self::PIN_BLOQUEIOS_S)) - 1;
+                    Cache::put($chaveBloqueio, now()->getTimestamp() + self::PIN_BLOQUEIOS_S[$faixa], 86400);
+                }
+
+                $portador = strlen($segredo) <= 255 ? $this->portadorDoPin($segredo) : null;
+                if ($portador === null) {
+                    return ['falha' => 'invalido'];
+                }
+
+                // 29/11: PIN válido de quem NÃO vale para esta proposta (outro setor) conta como erro, igual ao PIN errado: a tentativa
+                // NÃO é devolvida. Sem isso, o contador (4 erros, depois o candidato; 429 ou 403 na seguinte) revelaria que o PIN existe.
+                if ($serve !== null && ! $serve((int) $portador->id)) {
+                    return ['falha' => 'invalido'];
+                }
+
+                // Acerto devolve só a própria tentativa; NÃO zera a contagem: um PIN válido (mesmo o de outro setor, que o
+                // service recusa depois) nunca pode servir para apagar os erros de quem está chutando o PIN dos outros.
+                Cache::decrement($chaveErros);
+                Cache::forget($chaveBloqueio);
+
+                return ['admin' => (int) $portador->id];
+            });
+        } catch (AuthenticationException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            Log::warning('ReautenticacaoAdmin: falha ao conferir o PIN', [
+                'correlation_id' => (string) Str::uuid(),
+                'excecao' => $e::class,
+                'local' => basename($e->getFile()).':'.$e->getLine(),
+            ]);
+
+            return ['falha' => 'invalido'];
+        }
     }
 
     /**
@@ -220,27 +293,30 @@ class ReautenticacaoAdmin
         }
     }
 
-    /** O dono e o supervisor (marcado) pelo PIN; o Administrador e qualquer outro: null, no mesmo tempo. */
-    private function autorizadorDeEstorno(string $email, string $segredo): ?User
+    /**
+     * O dono ou supervisor ativo do tenant cujo PIN confere. Testa todos (sem sair no primeiro acerto; o tempo cresce com o
+     * número de portadores, o que é aceito: o limite de tentativas é por tenant). Sem portador: uma conferência fictícia. Dois acertos (PINs antigos repetidos): null.
+     */
+    private function portadorDoPin(string $segredo): ?User
     {
-        $usuario = User::query()
-            ->where('email', $email)
+        $segredo = trim($segredo); // o PIN gerado são só dígitos; espaços nas pontas, digitados sem querer, não contam
+        $candidatos = User::query()
             ->where('tenant_id', $this->contexto->tenantId())
             ->where('ativo', true) // 26/11: conta desativada não autoriza (nem pelo PIN)
+            ->whereNotNull('pin_autorizacao')
             ->whereIn('papel', (array) config('sentinel.papeis', []))
-            ->first();
+            ->get()
+            ->filter(fn (User $u) => SupervisaoService::podeTerPin($u));
 
-        // T1: a senha de login do dono deixou de valer; o dono confere pelo PIN, como o supervisor.
-        $hash = $usuario !== null && SupervisaoService::podeTerPin($usuario) ? $usuario->pin_autorizacao : null;
-
-        if ($hash === null) {
+        if ($candidatos->isEmpty()) {
             Hash::check($segredo, self::HASH_FICTICIO);
 
             return null;
         }
 
-        // O PIN gerado são só dígitos (SupervisaoService::gerarPin); espaços nas pontas, digitados sem querer, não contam.
-        return Hash::check(trim($segredo), $hash) ? $usuario : null;
+        $acertos = $candidatos->filter(fn (User $u) => Hash::check($segredo, (string) $u->pin_autorizacao))->values();
+
+        return $acertos->count() === 1 ? $acertos->first() : null;
     }
 
     private function adminQueConfere(string $email, string $senha): ?User

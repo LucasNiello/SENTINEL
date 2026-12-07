@@ -190,7 +190,8 @@ class EstornoNoCardTest extends TestCase
         $doPetshop = $this->supervisor('petshop');
 
         $this->estornarComCard($cobranca, ['email_admin' => $doPetshop->email, 'senha_admin' => self::PIN])
-            ->assertStatus(422)->assertJsonPath('mensagem', fn (string $m) => str_contains($m, 'supervisor do setor clínica'));
+            ->assertStatus(403)->assertJsonPath('codigo', 'AI_REAUTH_FAILED')->assertJsonPath('proposta_aberta', true)
+            ->assertJsonPath('mensagem', 'PIN inválido. Nada foi gravado.'); // 29/11: igual ao PIN errado (sem dizer que o PIN existe)
 
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
@@ -209,26 +210,61 @@ class EstornoNoCardTest extends TestCase
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
 
-    /** B2 (reviewer H, menor 7): errar na lixeira e no estorno gasta os MESMOS limites, nos dois sentidos. */
-    public function test_contadores_sao_compartilhados_entre_o_estorno_e_a_lixeira(): void
+    /** 29/11: bloqueio crescente do PIN por tenant (5 erros → 30 s → 2 min → 10 min → 30 min); acerto e 1 h zeram. */
+    public function test_pin_errado_bloqueia_por_tempo_crescente_no_tenant_e_o_acerto_zera(): void
     {
-        $dono = $this->usuarioClinica('dono');
+        $supervisor = $this->supervisor();
         $reaut = app(ReautenticacaoAdmin::class);
+        $erro = fn () => $reaut->autorizarPorPin('000000');
 
-        for ($i = 0; $i < ReautenticacaoAdmin::LIMITE_POR_ADMIN; $i++) {
-            $this->assertSame(['falha' => 'invalido'], $reaut->autorizar($dono->email, 'errada'));
+        foreach ([30, 120, 600, 1800, 1800] as $segundos) {
+            for ($i = 0; $i < ReautenticacaoAdmin::PIN_ERROS_POR_FAIXA; $i++) {
+                $this->assertSame('invalido', $erro()['falha']);
+            }
+            // Bloqueado: nem o PIN certo é conferido, e a resposta diz quanto falta.
+            $r = $reaut->autorizarPorPin(self::PIN);
+            $this->assertSame('limite', $r['falha']);
+            $this->assertSame($segundos, $r['segundos']);
+            $this->travel($segundos + 1)->seconds();
         }
-        // Os 5 erros foram da lixeira; o estorno, com a senha certa, já encontra o limite estourado.
-        $this->assertSame(['falha' => 'limite'], $reaut->autorizarEstorno($dono->email, 'password'));
 
-        \Illuminate\Support\Facades\Cache::flush();
-
-        for ($i = 0; $i < ReautenticacaoAdmin::LIMITE_POR_ADMIN; $i++) {
-            $this->assertSame(['falha' => 'invalido'], $reaut->autorizarEstorno($dono->email, 'errada'));
+        // Liberado: o PIN certo vale, mas NÃO zera a contagem (devolve só a própria tentativa); 1 h sem tentar zera.
+        $this->assertSame(['admin' => $supervisor->id], $reaut->autorizarPorPin(self::PIN));
+        // Um PIN válido não apaga os erros: logo depois, 5 erros ainda caem na faixa MAIS ALTA (a contagem não voltou a zero).
+        for ($i = 0; $i < ReautenticacaoAdmin::PIN_ERROS_POR_FAIXA; $i++) {
+            $erro();
         }
-        // Agora o inverso: erros no estorno travam a lixeira.
-        $this->assertSame(['falha' => 'limite'], $reaut->autorizar($dono->email, 'password'));
+        $this->assertSame(1800, $reaut->autorizarPorPin(self::PIN)['segundos']);
+        $this->travel(3601)->seconds(); // 1 h sem tentar: recomeça na primeira faixa
+        for ($i = 0; $i < ReautenticacaoAdmin::PIN_ERROS_POR_FAIXA; $i++) {
+            $erro();
+        }
+        $this->assertSame(30, $reaut->autorizarPorPin(self::PIN)['segundos']);
     }
+
+    public function test_pin_repetido_no_tenant_e_recusado_e_o_gerado_nunca_repete(): void
+    {
+        $this->supervisor();
+        $outro = $this->comPin($this->usuarioClinica('dono'), self::PIN); // dado antigo: o mesmo PIN em duas pessoas
+        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarPorPin(self::PIN));
+
+        $supervisao = app(SupervisaoService::class);
+        $sup2 = $this->usuarioClinica('veterinario');
+        $supervisao->marcarSupervisor($sup2->id, 'clinica', $outro->id, self::T);
+        $pins = [];
+        for ($i = 0; $i < 5; $i++) {
+            $pins[] = $supervisao->gerarPin($sup2->id, $outro->id, self::T);
+            $this->assertNotSame(self::PIN, end($pins), 'nunca igual ao PIN de outro portador');
+        }
+    }
+
+    public function test_pin_de_outro_tenant_nao_identifica_ninguem(): void
+    {
+        $donoDeFora = $this->comPin($this->usuarioClinica('dono', self::OUTRO_TENANT), '135790');
+        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarPorPin('135790'));
+        $this->assertNotNull($donoDeFora);
+    }
+
 
     /** B2 (reviewer H, menor 5): o PIN digitado no card não aparece em nenhuma chamada de log, no acerto nem no erro. */
     public function test_pin_nao_vai_para_o_log_nem_no_acerto_nem_no_erro(): void
@@ -272,11 +308,61 @@ class EstornoNoCardTest extends TestCase
         // A bancada lê formulario.tipo_autorizacao: no estorno, o PIN do supervisor ou do dono (T1); sem a chave, o texto da lixeira.
         $this->get('/agente')->assertOk()
             ->assertSee("formulario.tipo_autorizacao === 'estorno'", false)
-            ->assertSee('Supervisor do setor ou dono: e-mail e PIN de autorização.', false)
+            ->assertSee('Supervisor do setor ou dono: só o PIN de autorização.', false)
             ->assertSee("segredo: 'PIN de quem autoriza'", false)
             ->assertDontSee('o dono usa a senha', false)
             ->assertSee('Autorização de um administrador', false)
             // O campo do PIN continua de senha e sem preenchimento automático.
             ->assertSee('class="admin-senha" autocomplete="new-password"', false);
     }
-}
+    public function test_pin_errado_no_contrato_do_token_mantem_a_proposta_e_devolve_um_token_novo(): void
+    {
+        $cobranca = $this->paga();
+        $supervisor = $this->supervisor();
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+
+        $r = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '000000'])->assertStatus(403);
+        $this->assertTrue((bool) $r->json('proposta_aberta'));
+        $this->assertSame('senha_admin', $r->json('campo'));
+        $novo = $r->json('token');
+        $this->assertIsString($novo);
+        $this->assertNotSame($token, $novo);
+        $this->assertSame('paga', $cobranca->fresh()->status);
+
+        $this->postJson('/agente/confirmar', ['token' => $novo, 'senha_admin' => self::PIN])->assertOk();
+        $this->assertSame('cancelada', $cobranca->fresh()->status);
+        $this->assertNotNull($supervisor);
+    }
+
+    public function test_pin_de_outro_setor_conta_como_erro_e_nao_devolve_a_tentativa(): void
+    {
+        $cobranca = $this->paga();
+        $this->supervisor('petshop');
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+
+        // 4 PINs errados e o PIN (válido) de outro setor: é a 5ª tentativa errada. Quem chuta não descobre que ele existe:
+        // a 6ª recebe 429 em qualquer caso, e o PIN do setor certo também está bloqueado.
+        for ($i = 0; $i < 4; $i++) {
+            $token = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '00000'.$i])->assertStatus(403)->json('token');
+        }
+        $token = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => self::PIN])->assertStatus(403)->json('token');
+        $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => '000009'])->assertStatus(429);
+    }
+
+    public function test_estado_que_mudou_entre_revisar_e_confirmar_recusa_no_contrato_do_token_e_a_proposta_segue(): void
+    {
+        $cobranca = $this->paga();
+        $this->supervisor();
+        $token = $this->propor(['id' => $cobranca->id, 'motivo' => 'Duplicidade.', 'modo' => 'tudo'], 'estornar_cobranca');
+        $this->travel(2)->seconds();
+        // Outra pessoa já estornou tudo: a cobrança não está mais paga.
+        \Illuminate\Support\Facades\DB::table('cobrancas')->where('id', $cobranca->id)->update(['status' => 'cancelada']);
+
+        $r = $this->postJson('/agente/confirmar', ['token' => $token, 'senha_admin' => self::PIN]);
+        $this->assertContains($r->status(), [422]);
+        $this->assertSame('AI_STATE_CHANGED', $r->json('codigo'));
+        $this->assertTrue((bool) $r->json('proposta_aberta'));
+        $this->assertSame(0, \App\Models\Estorno::count());
+    }}

@@ -16,7 +16,7 @@ class TutorService
 {
     use ExclusaoSegura, FiltroPorNome;
 
-    private const CAMPOS = ['nome', 'documento', 'email', 'telefone', 'endereco'];
+    private const CAMPOS = ['nome', 'documento', 'email', 'telefone', 'endereco', 'tipo_pessoa'];
 
     /** Lixeira (RF08/RF12): relações cujos registros impedem excluir. */
     private const DEPENDENTES = ['pets', 'vendas', 'mensagens'];
@@ -26,6 +26,7 @@ class TutorService
     public function criar(array $dados, int $tenantId): Tutor
     {
         $this->exigirNome($dados['nome'] ?? null);
+        $dados = $this->conferirDocumento($dados);
 
         return Tutor::create([...Arr::only($dados, self::CAMPOS), 'tenant_id' => $tenantId]);
     }
@@ -74,6 +75,68 @@ class TutorService
         });
     }
 
+    /**
+     * 29/11: pessoa física confere o CPF; jurídica, o CNPJ (pelos dígitos verificadores) e o documento válido sai formatado.
+     * Sem tipo informado (e sem tipo no cadastro) nada é conferido: os cadastros antigos continuam como estão. Documento
+     * mascarado ("manter o atual") nunca é gravado como novo.
+     *
+     * @param  array<string, mixed>  $dados
+     * @return array<string, mixed>
+     */
+    private function conferirDocumento(array $dados, ?Tutor $atual = null): array
+    {
+        $tipo = $dados['tipo_pessoa'] ?? null;
+        if ($tipo !== null && ! in_array($tipo, ['fisica', 'juridica'], true)) {
+            throw new RegraDeNegocioException('O tipo de pessoa deve ser física ou jurídica.');
+        }
+        if (array_key_exists('documento', $dados) && \App\Support\Mascara::mascarado($dados['documento'])) {
+            unset($dados['documento']); // valor mascarado = "manter o atual": nunca é gravado
+        }
+        $confere = function (string $documento, string $tipoPessoa): string {
+            $achado = \App\Support\Documento::tipo($documento);
+            if ($tipoPessoa === 'juridica' && $achado !== 'cnpj') {
+                throw new RegraDeNegocioException('Pessoa jurídica precisa de um CNPJ válido: confira os 14 dígitos.');
+            }
+            if ($tipoPessoa === 'fisica' && $achado !== 'cpf') {
+                throw new RegraDeNegocioException('Pessoa física precisa de um CPF válido: confira os 11 dígitos.');
+            }
+
+            return \App\Support\Documento::formatar($documento);
+        };
+
+        $temDocumento = array_key_exists('documento', $dados) && $dados['documento'] !== null && trim((string) $dados['documento']) !== '';
+        if (! $temDocumento) {
+            // Só o tipo mudou: o documento JÁ gravado tem de valer para o tipo novo (PF com CPF virando PJ não passa).
+            if ($tipo !== null && $atual !== null && $tipo !== $atual->tipo_pessoa && trim((string) $atual->documento) !== '') {
+                $confere((string) $atual->documento, $tipo);
+            }
+
+            return $dados;
+        }
+
+        // Só se confere o que MUDOU: editar o telefone de um cadastro antigo (CPF fictício) não o trava.
+        if ($atual !== null
+            && \App\Support\Documento::digitos($dados['documento']) === \App\Support\Documento::digitos((string) $atual->documento)
+            && ($tipo === null || $tipo === $atual->tipo_pessoa)) {
+            return $dados;
+        }
+
+        $achado = \App\Support\Documento::tipo($dados['documento']);
+        // Sem tipo informado: o cadastro existente manda (física ou jurídica); na criação, deduz pelo documento válido
+        // (CNPJ -> jurídica). Criação com documento inválido e sem tipo segue como antes (cadastros legados não são conferidos).
+        $tipo ??= $atual?->tipo_pessoa;
+        if ($tipo === null && $achado !== null) {
+            $tipo = $achado === 'cnpj' ? 'juridica' : 'fisica';
+            $dados['tipo_pessoa'] = $tipo;
+        }
+        if ($tipo === null) {
+            return $dados;
+        }
+        $dados['documento'] = $confere((string) $dados['documento'], $tipo);
+
+        return $dados;
+    }
+
     /** Registro de outro tenant ou na lixeira: ModelNotFoundException (inexistente). */
     public function atualizar(int $id, array $dados, int $tenantId): Tutor
     {
@@ -83,6 +146,7 @@ class TutorService
             $this->exigirNome($dados['nome']);
         }
 
+        $dados = $this->conferirDocumento($dados, $tutor);
         $tutor->update(Arr::only($dados, self::CAMPOS));
 
         return $tutor;

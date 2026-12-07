@@ -45,6 +45,8 @@ class HandleInertiaRequests extends Middleware
             'id' => (int) $usuario->id,
             'nome' => $usuario->name,
             'iniciais' => mb_strtoupper($iniciais),
+            // O nome do arquivo vai na URL só para o navegador não mostrar a foto antiga.
+            'foto' => $usuario->avatar ? '/perfil/foto?v='.substr(md5($usuario->avatar), 0, 8) : null,
             'papel' => (string) $papel,
             'rotuloPapel' => (string) ($rotulos[$papel] ?? $papel),
             // O CRMV é do próprio usuário (aparece na área do avatar, útil nas demonstrações); só quando cadastrado.
@@ -84,7 +86,7 @@ class HandleInertiaRequests extends Middleware
         $pode = fn (callable $regra) => rescue($regra, false, false);
         if ($pode(fn () => app(AiAgentService::class)->podeExecutar('consultar_lixeira'))) $itens[] = ['lixeira', 'Lixeira', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5'];
         if ($pode(fn () => $ctx->ehAdministrativo())) $itens[] = ['auditoria', 'Auditoria', 'M6 3h9l3 3v15H6V3m4 5h4m-4 4h4m-4 4h4'];
-        if ($pode(fn () => $ctx->dominio() === 'clinica' && ($ctx->ehDono() || $ctx->ehAdminDaClinica()))) $itens[] = ['supervisao', 'Supervisão', 'M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3m-3 9 2 2 4-4'];
+        if ($pode(fn () => $ctx->dominio() === 'clinica' && ($ctx->ehDono() || $ctx->ehAdminDaClinica()))) $itens[] = [\App\Support\Front::react() ? 'colaboradores' : 'supervisao', \App\Support\Front::react() ? 'Colaboradores' : 'Supervisão', 'M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3m-3 9 2 2 4-4'];
 
         return array_map(fn (array $i) => [
             'caminho' => $i[0],

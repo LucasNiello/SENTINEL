@@ -23,7 +23,8 @@ trait ComArquivamento
 
     protected function scopeNaLixeira(Builder $query): Builder
     {
-        return $query->onlyTrashed()->whereNull('arquivado_em');
+        // 01/12/2026: não existe mais "arquivado" no meio do caminho; tudo o que está excluído está na lixeira.
+        return $query->onlyTrashed();
     }
 
     protected function scopeArquivados(Builder $query): Builder

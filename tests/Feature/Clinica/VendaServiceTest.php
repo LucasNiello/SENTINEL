@@ -169,10 +169,14 @@ class VendaServiceTest extends TestCase
         $previa = $this->vendas->previa([['catalogo_item_id' => $racao->id, 'quantidade' => 2], ['catalogo_item_id' => $banho->id, 'quantidade' => 1]],
             $this->usuarioClinica('vendedor')->id, null, self::T);
 
+        // 29/11: a prévia também leva o bruto, os descontos e o id/preço/ajuste de cada linha (para o card de preço e descontos).
         $this->assertSame(['setor' => 'petshop', 'linhas' => [
             ['descricao' => 'Ração 10 kg', 'quantidade' => 2, 'subtotal_centavos' => 42000],
             ['descricao' => 'Banho', 'quantidade' => 1, 'subtotal_centavos' => 5000],
-        ], 'total_centavos' => 47000, 'avisos' => []], $previa);
+        ], 'total_centavos' => 47000, 'avisos' => []], [
+            'setor' => $previa['setor'], 'linhas' => array_map(fn ($l) => \Illuminate\Support\Arr::only($l, ['descricao', 'quantidade', 'subtotal_centavos']), $previa['linhas']),
+            'total_centavos' => $previa['total_centavos'], 'avisos' => $previa['avisos']]);
+        $this->assertSame([47000, 0, 0], [$previa['bruto_centavos'], $previa['desconto_linhas_centavos'], $previa['desconto_geral_centavos']]);
         $this->assertSame([0, 0, 10], [Venda::count(), VendaItem::count(), $racao->fresh()->estoque], 'a prévia não grava nem baixa estoque');
 
         // Sem saldo, a prévia não recusa: avisa (o card mostra em aviso, sem bloquear) e continua sem gravar.

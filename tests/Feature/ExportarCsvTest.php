@@ -53,7 +53,7 @@ class ExportarCsvTest extends TestCase
         return array_map(fn (string $linha) => str_getcsv($linha, ';', '"', ''), array_values(array_filter(explode("\n", substr($csv, 3)))));
     }
 
-    public function test_exporta_a_tabela_com_a_mascara_da_tela_bom_e_auditoria(): void
+    public function test_exporta_a_tabela_como_a_tela_e_grava_auditoria(): void
     {
         Cliente::create(['nome' => 'José da Silva', 'documento' => '123.456.789-01', 'email' => 'jose@exemplo.com', 'tenant_id' => 1]);
         Cliente::create(['nome' => 'Mercado Ação', 'documento' => '12.345.678/0001-90', 'tenant_id' => 1]);
@@ -63,12 +63,11 @@ class ExportarCsvTest extends TestCase
         $this->assertStringContainsString('attachment; filename="clientes-', $resposta->headers->get('Content-Disposition'));
 
         $csv = $resposta->getContent();
-        $this->assertStringNotContainsString('123.456.789-01', $csv);
-        $this->assertStringNotContainsString('12345678901', $csv);
+        $this->assertStringContainsString('123.456.789-01', $csv); // 29/11: o CSV sai sem máscara (documento descartado após o uso)
 
         $linhas = $this->linhas($csv);
         $this->assertSame(['id', 'nome', 'documento', 'email', 'telefone'], $linhas[0]);
-        $this->assertSame('123.***.**9-01', $linhas[1][2], 'CPF mascarado como na tabela');
+        $this->assertSame('123.456.789-01', $linhas[1][2], 'CPF em claro como na tabela');
         $this->assertSame('José da Silva', $linhas[1][1], 'acento em UTF-8');
         $this->assertSame('12.345.678/0001-90', $linhas[2][2], 'CNPJ visível como na tabela');
         $this->assertCount(3, $linhas);

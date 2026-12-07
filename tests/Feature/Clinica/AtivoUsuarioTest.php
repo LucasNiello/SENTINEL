@@ -73,16 +73,21 @@ class AtivoUsuarioTest extends TestCase
         $this->assertSame(0, DB::table('sessions')->where('user_id', $recepcao->id)->count());
     }
 
-    public function test_so_o_administrador_liga_e_desliga_e_a_negacao_e_auditada(): void
+    public function test_so_o_dono_e_o_administrador_ligam_e_desligam_e_a_negacao_e_auditada(): void
     {
+        // 01/12 (decisão do Lucas): o dono tem o mesmo poder do Administrador na /supervisao.
         $alvo = $this->usuarioClinica('recepcao');
-        foreach (['dono', 'veterinario', 'recepcao', 'vendedor'] as $papel) {
+        foreach (['veterinario', 'recepcao', 'vendedor', 'atendente'] as $papel) {
             $this->actingAs($this->usuarioClinica($papel));
             $this->definir($alvo, false)->assertStatus(403);
         }
 
         $this->assertTrue($alvo->fresh()->ativo);
         $this->assertSame(4, AuditLog::query()->where('tool', 'alterar_ativo_usuario')->where('resultado', 'negado')->count());
+
+        $this->actingAs($this->usuarioClinica('dono'));
+        $this->definir($alvo, false)->assertOk();
+        $this->assertFalse($alvo->fresh()->ativo);
     }
 
     public function test_ninguem_se_tranca_para_fora_nem_desliga_o_dono(): void
@@ -256,10 +261,10 @@ class AtivoUsuarioTest extends TestCase
         app(SupervisaoService::class)->marcarSupervisor($vet->id, 'clinica', $dono->id, self::T);
         $vet->forceFill(['pin_autorizacao' => Hash::make('482913')])->save();
         $this->actingAs($this->usuarioClinica('recepcao'));
-        $this->assertSame(['admin' => $vet->id], app(ReautenticacaoAdmin::class)->autorizarEstorno($vet->email, '482913'));
+        $this->assertSame(['admin' => $vet->id], app(ReautenticacaoAdmin::class)->autorizarPorPin('482913'));
 
         DB::table('users')->where('id', $vet->id)->update(['ativo' => false]);
 
-        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarEstorno($vet->email, '482913'));
+        $this->assertSame(['falha' => 'invalido'], app(ReautenticacaoAdmin::class)->autorizarPorPin('482913'));
     }
 }

@@ -20,6 +20,8 @@ class TutorRequest extends FormRequest
             'email' => 'nullable|email|max:255',
             'telefone' => 'nullable|string|max:20',
             'endereco' => 'nullable|string|max:255',
+            // 29/11: física ou jurídica; informado, o documento é validado pelos dígitos (CPF ou CNPJ) no TutorService.
+            'tipo_pessoa' => 'nullable|in:fisica,juridica',
             'tenant_id' => 'required|integer',
         ];
     }

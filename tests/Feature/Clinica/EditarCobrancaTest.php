@@ -155,7 +155,7 @@ class EditarCobrancaTest extends TestCase
         $body['valores']['linhas'] = [['item_id' => $linha->id, 'quantidade' => 1, 'remover' => true, 'motivo' => 'Retirado']];
         $this->postJson('/agente/confirmar', $body)->assertOk();
         $servico = $c->itens()->whereNull('prontuario_item_id')->where('excluido_financeiramente', false)->sole();
-        \App\Models\CatalogoItem::find($servico->catalogo_item_id)->update(['preco_centavos' => 1]);
+        \App\Models\CatalogoItem::find($servico->catalogo_item_id)->update(['preco_centavos' => 99999]); // 29/11: catálogo mais CARO não muda o preço copiado (o mais barato vale, ver MenorPrecoTest)
         $body = $this->card($c);
         $body['valores']['linhas'] = [['item_id' => $servico->id, 'quantidade' => 2, 'remover' => false]];
         $this->postJson('/agente/confirmar', $body)->assertOk();

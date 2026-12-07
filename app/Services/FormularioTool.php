@@ -44,7 +44,7 @@ class FormularioTool
 
         foreach (self::campos($regras) as $nome => $partes) {
             $valor = $valores[$nome] ?? null;
-            $sensivel = in_array($nome, AuditoriaService::camposSensiveis(), true);
+            $sensivel = in_array($nome, AuditoriaService::camposSensiveis(), true) && ! in_array($nome, AuditoriaService::VISIVEIS_NA_TELA, true);
             $mascara = match (true) {
                 ! $sensivel => null,
                 // Dinheiro que este usuário pode conferir: em reais, só nesta resposta ao front.
@@ -254,6 +254,7 @@ class FormularioTool
         // Pet: o rótulo traz o tutor ("Thor · Maria Souza · #12"), para achar o animal certo entre nomes iguais.
         $comTutor = $tabela === 'pets' && Schema::hasColumn('pets', 'tutor_id');
         $colunas = array_filter([$chave, $coluna, $comTutor ? 'tutor_id' : null]);
+        // 01/12: o pet leva o id do dono: o card filtra os pets pelo dono escolhido e o pet escolhido preenche o dono.
 
         $linhas = $escopo()->orderByDesc($chave)->limit(self::LIMITE_REFERENCIAS)->get($colunas);
 
@@ -268,6 +269,7 @@ class FormularioTool
         return $linhas
             ->map(fn (object $linha) => [
                 'valor' => $linha->{$chave},
+                ...($comTutor ? ['tutor_id' => $linha->tutor_id] : []),
                 // Nome primeiro ("Retorno · #2"): digitar no select acha pelo começo do rótulo, e o número ficava na frente.
                 'rotulo' => $coluna
                     ? $linha->{$coluna}.($comTutor && ($tutores[$linha->tutor_id ?? 0] ?? null) ? ' · '.$tutores[$linha->tutor_id] : '').' · #'.$linha->{$chave}

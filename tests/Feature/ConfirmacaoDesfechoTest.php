@@ -321,11 +321,10 @@ class ConfirmacaoDesfechoTest extends TestCase
 
         $this->post('/logout')->assertRedirect('/login');
 
-        $log = AuditLog::query()->sole();
-        $this->assertSame('cancelado', $log->resultado);
-        $this->assertSame('Encerrada ao sair do sistema. Nada foi gravado.', $log->mensagem);
-        $this->assertSame($usuarioId, $log->user_id, 'auditada em nome de quem saiu');
-        $this->assertEquals(self::LANCAMENTO, $log->parametros_propostos);
+        // 29/11: sair NÃO encerra a proposta (ela vive no banco, presa ao usuário): nada é auditado e ela segue aberta.
+        $this->assertSame(0, AuditLog::query()->count());
+        $linha = \App\Models\PropostaAberta::sole();
+        $this->assertSame($usuarioId, $linha->user_id);
         $this->assertGuest();
     }
 
@@ -338,7 +337,8 @@ class ConfirmacaoDesfechoTest extends TestCase
 
         $this->post('/logout')->assertRedirect('/login');
 
-        $this->assertSame(['cancelado'], $this->resultadosAuditados());
+        $this->assertSame([], $this->resultadosAuditados(), '29/11: sair não encerra a proposta');
+        $this->assertSame(1, \App\Models\PropostaAberta::count());
         $this->assertGuest();
     }
 

@@ -5,6 +5,7 @@ namespace App\Services\Agente;
 use App\Http\Requests\AgendarRequest;
 use App\Http\Requests\AlterarServicoAgendamentoRequest;
 use App\Http\Requests\AlterarStatusAgendamentoRequest;
+use App\Http\Requests\AjustarEstoqueRequest;
 use App\Http\Requests\CatalogoItemAtualizacaoRequest;
 use App\Http\Requests\CatalogoItemRequest;
 use App\Http\Requests\EntradaEstoqueRequest;
@@ -27,6 +28,7 @@ use App\Models\User;
 use App\Models\Venda;
 use App\Services\AgendaService;
 use App\Services\CatalogoService;
+use App\Services\Concerns\ConfereAutorizadorDoSetor;
 use App\Services\CobrancaService;
 use App\Services\MensagemService;
 use App\Services\PetService;
@@ -45,6 +47,8 @@ use App\Services\VendaService;
  */
 trait CatalogoDaClinica
 {
+    use ConfereAutorizadorDoSetor;
+
     private const PAPEIS_EQUIPE = ['atendente', 'vendedor', 'recepcao', 'veterinario', 'dono'];
 
     private const PAPEIS_DO_DONO = ['dono'];
@@ -72,6 +76,8 @@ trait CatalogoDaClinica
         $tutores = app(TutorService::class);
         $pets = app(PetService::class);
         $catalogo = app(CatalogoService::class);
+        // 01/12: catálogo e estoque são dois (clínica e petshop); o item de outro setor é "inexistente" para quem não o atende.
+        $doSetor = new CatalogoDoSetor($catalogo, fn () => $this->setoresDoCatalogo());
 
         return [
             ...$this->definirCadastro(
@@ -114,9 +120,15 @@ trait CatalogoDaClinica
                     'tutor_id' => ['type' => 'integer', 'description' => 'Id do tutor, para listar só os pets dele.'],
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
-                buscar: fn (array $a) => $pets->buscarPorFiltro($a['nome'] ?? null, isset($a['tutor_id']) ? (int) $a['tutor_id'] : null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null),
+                // 29/11: a tabela mostra o NOME do tutor (não o id); uma consulta só, dentro do tenant.
+                buscar: function (array $a) use ($pets) {
+                    $achados = $pets->buscarPorFiltro($a['nome'] ?? null, isset($a['tutor_id']) ? (int) $a['tutor_id'] : null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null);
+                    $nomes = Tutor::query()->where('tenant_id', $a['tenant_id'])->whereIn('id', $achados->pluck('tutor_id')->unique()->all())->pluck('nome', 'id');
+
+                    return $achados->each(fn (Pet $p) => $p->setAttribute('tutor', $nomes[$p->tutor_id] ?? null));
+                },
                 gravar: fn (array $dados, int $tenantId) => $pets->criar($dados, $tenantId),
-                colunas: ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor_id', 'alertas', 'observacoes', 'inativado_em'],
+                colunas: ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor', 'alertas', 'observacoes', 'inativado_em'],
                 colunaRotulo: 'nome',
                 papeisLeitura: self::PAPEIS_EQUIPE,
                 papeisEscrita: self::PAPEIS_EQUIPE,
@@ -222,7 +234,7 @@ trait CatalogoDaClinica
                 plural: 'catalogo',
                 rotulo: 'o item do catálogo',
                 rotuloPlural: 'itens do catálogo',
-                servico: $catalogo,
+                servico: $doSetor,
                 requestCriar: CatalogoItemRequest::class,
                 propriedadesCriar: [
                     'tipo' => ['type' => 'string', 'enum' => CatalogoItem::TIPOS],
@@ -234,30 +246,37 @@ trait CatalogoDaClinica
                     'controla_estoque' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Só preencha se o usuário disser se o item controla estoque; se ele não disse, deixe de fora, mesmo para serviço: quem cadastra escolhe no card. Nunca presuma.'],
                     'estoque' => ['type' => 'integer', 'description' => 'Estoque inicial, só produto que controla estoque.'],
                     'exige_receita' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Só preencha se o usuário disser se o item exige receita; se ele não disse, deixe de fora: quem cadastra escolhe no card. Nunca presuma. Só item de farmácia da clínica pode ser "sim".'],
+                    'permite_desconto' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Se o item aceita desconto (padrão sim). Só preencha se o usuário disser que o item NÃO aceita desconto.'],
                 ],
                 obrigatorios: ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'exige_receita'],
                 propriedadesAtualizar: [
                     'categoria' => ['type' => 'string'],
                     'nome_comercial' => ['type' => 'string', 'description' => 'Nome novo, só se for mudar.'],
                     'preco_centavos' => ['type' => 'integer', 'description' => 'Preço novo em CENTAVOS inteiros; vale só daqui para frente.'],
+                    'permite_desconto' => ['type' => 'boolean', 'description' => 'Se o item aceita desconto; só se for mudar.'],
                 ],
                 filtros: [
                     'setor' => ['type' => 'string', 'enum' => CatalogoItem::SETORES],
                     'categoria' => ['type' => 'string'],
                     'nome' => ['type' => 'string', 'description' => 'Parte do nome comercial.'],
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
+                    'situacao' => ['type' => 'string', 'enum' => ['ativo', 'arquivado'], 'description' => 'Padrão: só os ativos. "arquivado" lista os itens arquivados.'],
                 ],
-                buscar: fn (array $a) => $catalogo->buscarPorFiltro($a['setor'] ?? null, $a['categoria'] ?? null, $a['nome'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                buscar: fn (array $a) => $catalogo->buscarPorFiltro($a['setor'] ?? null, $a['categoria'] ?? null, $a['nome'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, (string) ($a['situacao'] ?? 'ativo'))
+                    ->filter(fn (CatalogoItem $i) => $doSetor->vale($i->setor))
+                    ->values()
                     ->map(function (CatalogoItem $i) {
                         $negativo = $i->controla_estoque && $i->estoque < 0;
 
                         return [
-                            ...$i->only(['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita']),
+                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em']),
                             'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : null,
                             ...($negativo ? ['destaque' => 'aviso'] : []),
                         ];
                     })->all(),
                 gravar: fn (array $dados, int $tenantId) => $catalogo->criar([
+                    // 01/12: só se cadastra no estoque do próprio setor (o dono, nos dois).
+                    ...(! $doSetor->vale($dados['setor'] ?? null) ? throw new \App\Exceptions\RegraDeNegocioException('Você cadastra só itens do seu setor ('.implode(' e ', $this->setoresDoCatalogo()).').') : []),
                     ...$dados,
                     // O formulário e a IA falam "sim"/"nao"; o service guarda verdadeiro/falso.
                     // Obrigatórios e já validados (sem padrão); só o estoque inicial tem padrão (0, falha segura).
@@ -265,10 +284,11 @@ trait CatalogoDaClinica
                     'exige_receita' => $dados['exige_receita'] === 'sim',
                     'estoque' => $dados['estoque'] ?? 0,
                 ], $tenantId),
-                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'alerta'],
+                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'inativado_em', 'alerta'],
                 colunaRotulo: 'nome_comercial',
+                // 01/12: cadastrar, alterar (inclusive preço) e dar entrada é da equipe, no seu setor; excluir, arquivar e recontar pedem PIN.
                 papeisLeitura: self::PAPEIS_EQUIPE,
-                papeisEscrita: self::PAPEIS_DO_DONO,
+                papeisEscrita: self::PAPEIS_EQUIPE,
                 tituloCriar: 'Cadastrar item do catálogo',
                 sucessoCriar: 'Item do catálogo cadastrado',
                 tituloAtualizar: 'Alterar item do catálogo',
@@ -280,24 +300,29 @@ trait CatalogoDaClinica
                 descricao: 'Dá entrada de unidades de um produto com controle de estoque, somando ao saldo atual. Localize pelo ID ou nome comercial. Quantidade inteira de 1 a 100000; motivo opcional de até 200 caracteres. Nunca substitui o saldo.',
                 acao: 'entrada_estoque',
                 entidade: 'CatalogoItem',
-                papeis: self::PAPEIS_DO_DONO,
+                // 01/12: quem recebe a mercadoria dá a entrada, no estoque do seu setor (sem PIN; o motivo fica na auditoria).
+                papeis: self::PAPEIS_EQUIPE,
                 propriedades: [
                     'quantidade' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100000],
                     'motivo' => ['type' => 'string', 'maxLength' => 200],
                 ],
                 obrigatorios: ['quantidade'],
                 formRequest: EntradaEstoqueRequest::class,
-                executar: fn (array $d, int $tenantId) => $catalogo->entradaDeEstoque($d['id'], $d['quantidade'], $tenantId),
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->entradaDeEstoque($d['id'], $d['quantidade'], $tenantId);
+                },
                 mensagemErro: 'Não consegui registrar a entrada de estoque. Nada foi gravado.',
                 titulo: 'Entrada de estoque',
                 sucesso: 'Entrada de estoque registrada',
-                conferir: function (array $a): ?array {
+                conferir: function (array $a) use ($doSetor): ?array {
                     $item = CatalogoItem::where('tenant_id', $a['tenant_id'])->find($a['id'] ?? 0);
 
-                    return $item !== null && $item->tipo === 'produto' && $item->controla_estoque
-                        ? null : ['campo' => 'id', 'motivo' => 'A entrada exige um produto deste tenant com controle de estoque.'];
+                    return $item !== null && $doSetor->vale($item->setor) && $item->tipo === 'produto' && $item->controla_estoque
+                        ? null : ['campo' => 'id', 'motivo' => 'A entrada exige um produto do seu setor com controle de estoque.'];
                 },
-                localizar: $catalogo->localizar(...),
+                localizar: $doSetor->localizar(...),
                 rotulo: 'o produto',
                 buscaPor: 'nome comercial',
                 colunaRotulo: 'nome_comercial',
@@ -308,6 +333,103 @@ trait CatalogoDaClinica
 
                     return [['rotulo' => 'Produto', 'valor' => $item->nome_comercial], ['rotulo' => 'Saldo atual', 'valor' => $item->estoque]];
                 },
+            ),
+            // 01/12: recontagem manual do estoque (para mais ou para menos). A equipe do setor propõe; só o PIN do supervisor do
+            // setor ou do dono autoriza, na própria conta (como o estorno). Risco "exclusao": segurar 2 s.
+            $this->definirAcao(
+                nome: 'ajustar_estoque',
+                descricao: 'Recontagem manual: define o saldo de um produto com controle de estoque como o número contado na prateleira (substitui o saldo do sistema, para mais ou para menos). Exige o motivo. Só o supervisor do setor ou o dono autoriza, com o PIN no card. Localize pelo ID ou nome comercial.',
+                acao: 'ajustar_estoque',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [
+                    'novo_saldo' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 100000, 'description' => 'O saldo CONTADO (não a diferença).'],
+                    'motivo' => ['type' => 'string', 'maxLength' => 200, 'description' => 'Por que o saldo muda (contagem, perda, vencimento, quebra).'],
+                ],
+                obrigatorios: ['novo_saldo', 'motivo'],
+                formRequest: AjustarEstoqueRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->ajustarEstoque((int) $d['id'], (int) $d['novo_saldo'], (string) $d['motivo'], $tenantId);
+                },
+                mensagemErro: 'Não consegui ajustar o estoque. Nada foi gravado.',
+                titulo: 'Recontagem de estoque',
+                sucesso: 'Estoque ajustado',
+                conferir: function (array $a) use ($doSetor): ?array {
+                    $item = CatalogoItem::where('tenant_id', $a['tenant_id'])->find($a['id'] ?? 0);
+
+                    return $item !== null && $doSetor->vale($item->setor) && $item->tipo === 'produto' && $item->controla_estoque
+                        ? null : ['campo' => 'id', 'motivo' => 'A recontagem exige um produto do seu setor com controle de estoque.'];
+                },
+                risco: 'exclusao',
+                localizar: $doSetor->localizar(...),
+                rotulo: 'o produto',
+                buscaPor: 'nome comercial',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Ajustar estoque',
+                campos: ['novo_saldo', 'motivo'],
+                resumir: function (array $v, int $tenantId): array {
+                    $item = CatalogoItem::where('tenant_id', $tenantId)->findOrFail($v['id']);
+
+                    return [['rotulo' => 'Produto', 'valor' => $item->nome_comercial], ['rotulo' => 'Saldo atual no sistema', 'valor' => $item->estoque]];
+                },
+                reautenticar: 'estorno',
+            ),
+            // 01/12: arquivar item do catálogo (some das listas e da venda; o histórico fica; reativar traz de volta). PIN do
+            // supervisor do setor ou do dono, na conta do funcionário.
+            $this->definirAcao(
+                nome: 'arquivar_item_catalogo',
+                descricao: 'Arquiva um item do catálogo: ele sai das listas e da venda, sem apagar nada. Exige o PIN do supervisor do setor ou do dono, no card. Achado pelo id ou pelo nome comercial.',
+                acao: 'arquivar',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [],
+                obrigatorios: [],
+                formRequest: RegistroIdRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->arquivarCadastro((int) $d['id'], $tenantId);
+                },
+                mensagemErro: 'Não consegui arquivar o item. Nada foi gravado.',
+                titulo: 'Arquivar item do catálogo',
+                sucesso: 'Item arquivado',
+                conferir: fn (array $a) => $doSetor->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'])->filter(fn (CatalogoItem $i) => $i->inativado_em === null)->isEmpty()
+                    ? ['campo' => 'id', 'motivo' => 'Não encontrei o item ativo #'.(int) ($a['id'] ?? 0).' no seu setor.'] : null,
+                risco: 'exclusao',
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $doSetor->localizar($id, $busca, $tenantId)->filter(fn (CatalogoItem $i) => $i->inativado_em === null)->values(),
+                rotulo: 'o item do catálogo',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Arquivar',
+                campos: [],
+                reautenticar: 'estorno',
+            ),
+            $this->definirAcao(
+                nome: 'reativar_item_catalogo',
+                descricao: 'Reativa um item arquivado do catálogo: ele volta às listas e à venda. Exige o PIN do supervisor do setor ou do dono, no card. Achado pelo id ou pelo nome comercial.',
+                acao: 'reativar',
+                entidade: 'CatalogoItem',
+                papeis: self::PAPEIS_EQUIPE,
+                propriedades: [],
+                obrigatorios: [],
+                formRequest: RegistroIdRequest::class,
+                executar: function (array $d, int $tenantId) use ($catalogo, $doSetor) {
+                    $doSetor->conferir((int) $d['id'], $tenantId);
+
+                    return $catalogo->reativarCadastro((int) $d['id'], $tenantId);
+                },
+                mensagemErro: 'Não consegui reativar o item. Nada foi gravado.',
+                titulo: 'Reativar item do catálogo',
+                sucesso: 'Item reativado',
+                conferir: fn (array $a) => $doSetor->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'])->filter(fn (CatalogoItem $i) => $i->inativado_em !== null)->isEmpty()
+                    ? ['campo' => 'id', 'motivo' => 'Não encontrei o item arquivado #'.(int) ($a['id'] ?? 0).' no seu setor.'] : null,
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $doSetor->localizar($id, $busca, $tenantId)->filter(fn (CatalogoItem $i) => $i->inativado_em !== null)->values(),
+                rotulo: 'o item arquivado',
+                colunaRotulo: 'nome_comercial',
+                rotuloAcao: 'Reativar',
+                campos: [],
+                reautenticar: 'estorno',
             ),
             ...$this->toolsDeAtendimento(),
             ...$this->definirLixeira($this->lixeirasDaClinica()),
@@ -519,12 +641,16 @@ trait CatalogoDaClinica
                 papeis: self::PAPEIS_DA_AGENDA,
                 propriedades: [
                     'inicio' => ['type' => 'string', 'description' => 'Novo início COMPLETO (data e hora): AAAA-MM-DD HH:MM. Só quando o usuário disser dia E hora; senão use dia/dia_do_mes/hora.'],
-                    'dia' => ['type' => 'string', 'description' => 'Só o NOVO DIA, AAAA-MM-DD ("pra amanhã", "pro dia 5 de dezembro"). O servidor mantém o horário do agendamento. Nunca invente o horário.'],
+                    'dia' => ['type' => 'string', 'description' => 'Só o NOVO DIA, AAAA-MM-DD, quando o usuário disser uma data ("pro dia 5 de dezembro"). Para "hoje", "amanhã" e "depois de amanhã" use dias_a_partir_de_hoje (você não sabe a data de hoje). O servidor mantém o horário do agendamento. Nunca invente o horário.'],
+                    'dias_a_partir_de_hoje' => ['type' => 'integer', 'description' => 'O novo dia contado a partir de HOJE: "hoje" = 0, "amanhã" = 1, "depois de amanhã" = 2. O servidor sabe a data de hoje. Use SEMPRE para esses pedidos, nunca somar_dias.'],
                     'dia_do_mes' => ['type' => 'integer', 'description' => 'Só o número do dia ("pro dia 21"), 1 a 31: vale no mês do próprio agendamento. O servidor mantém o horário.'],
-                    'somar_dias' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em dias a partir do dia do próprio agendamento: "no dia seguinte" = 1, "daqui a 3 dias" = 3. O servidor mantém o horário e calcula a data; você nunca sabe a data atual do agendamento, então use isto em vez de chutar "dia". 1 a 366.'],
+                    'somar_dias' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em dias a partir do dia do PRÓPRIO AGENDAMENTO (não de hoje; nunca para "amanhã", "hoje" ou "depois de amanhã", que usam dias_a_partir_de_hoje): "no dia seguinte ao atual" = 1, "daqui a 3 dias" = 3. O servidor mantém o horário e calcula a data; você nunca sabe a data atual do agendamento, então use isto em vez de chutar "dia". 1 a 366.'],
                     'somar_semanas' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em semanas ("semana que vem" = 1): mesmo dia da semana e mesmo horário. 1 a 52.'],
                     'somar_meses' => ['type' => 'integer', 'description' => 'Deslocamento RELATIVO em meses ("mês que vem" = 1): mesmo dia do mês e mesmo horário. 1 a 12.'],
                     'hora' => ['type' => 'string', 'description' => 'Só a HORA nova, HH:MM, quando o usuário disser ("às 10h"). Sem ela, o horário não muda.'],
+                    'hora_minima' => ['type' => 'string', 'description' => 'HH:MM. "Depois das 12h", "à tarde" (12:00), "não pode de manhã" (12:00): o servidor escolhe o primeiro horário livre a partir dessa hora. Vale sozinho (sem primeiro_horario_livre).'],
+                    'hora_maxima' => ['type' => 'string', 'description' => 'HH:MM. "Antes das 10h", "de manhã" (12:00): o primeiro horário livre que COMEÇA até essa hora. Pode vir com hora_minima.'],
+                    'primeiro_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o primeiro horário disponível/livre" (de amanhã, do dia 5): o servidor acha o horário (sem dia dito, procura a partir do dia do próprio agendamento, ou de hoje se ele já passou); use junto com dia (ou somar_dias) e NUNCA invente a hora. Não use hora nesse caso.'],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Só se o usuário pedir outro profissional (do mesmo setor).'],
                 ],
                 obrigatorios: [],
@@ -681,8 +807,10 @@ trait CatalogoDaClinica
                         'pet' => $c->getAttribute('pet'),
                         'servico' => $c->getAttribute('servico'),
                         'atendimento' => \Carbon\CarbonImmutable::parse($c->getAttribute('atendimento_em'), (string) config('app.timezone'))->format('d/m/Y H:i'),
-                        'bruto' => $this->reais((int) $c->total_centavos + (int) $c->desconto_centavos),
-                        'desconto' => $this->reais((int) $c->desconto_centavos),
+                        // 29/11: bruto, desconto (geral + das linhas), % e líquido: nada escondido.
+                        'bruto' => $this->reais($bruto = (int) $c->total_centavos + (int) $c->desconto_centavos + (int) $c->getAttribute('desconto_linhas_centavos')),
+                        'desconto' => $this->reais($desc = (int) $c->desconto_centavos + (int) $c->getAttribute('desconto_linhas_centavos')),
+                        'desconto_pct' => $bruto > 0 ? number_format(intdiv($desc * 10000, $bruto) / 100, 2, ',', '.').'%' : '0,00%',
                         'total' => $this->reais((int) $c->total_centavos),
                         // T2: estornado (soma dos estornos por itens; estorno antigo, de antes da T2: a coluna estorno_valor) e líquido.
                         'estornado' => $this->reais($estornado = $this->estornadoDaCobranca($c)),
@@ -690,10 +818,13 @@ trait CatalogoDaClinica
                         'liquido' => $c->status === 'paga' || $estornado > 0 ? $this->reais((int) $c->total_centavos - $estornado) : '—',
                         'status' => $c->status === 'fechada' ? 'a receber' : $c->status,
                         'forma_pagamento' => $c->forma_pagamento,
-                        ...($c->status === 'fechada' && $this->podeEditar('receber_cobranca') ? ['acao' => ['tool' => 'receber_cobranca', 'rotulo' => 'Receber']] : []),
+                        'setor' => (string) $c->setor,
+                        // 29/11: sem ação (editar, receber, cancelar) nas cobranças de outro setor do papel (o servidor também recusa).
+                        'sem_acao' => ! in_array((string) $c->setor, $this->setoresDeEdicao() ?? [], true),
+                        ...($c->status === 'fechada' && $this->podeEditar('receber_cobranca') && in_array((string) $c->setor, $this->setoresDeEdicao() ?? [], true) ? ['acao' => ['tool' => 'receber_cobranca', 'rotulo' => 'Receber']] : []),
                     ])->all(),
                 mensagemErro: 'Não consegui consultar as cobranças agora. Tente novamente.',
-                colunas: ['id', 'pet', 'servico', 'atendimento', 'bruto', 'desconto', 'total', 'estornado', 'liquido', 'status', 'forma_pagamento'],
+                colunas: ['id', 'pet', 'servico', 'atendimento', 'bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido', 'status', 'forma_pagamento'],
             ),
             $this->definirAcao(
                 nome: 'cobrar_atendimento',
@@ -730,20 +861,22 @@ trait CatalogoDaClinica
                 propriedades: [],
                 obrigatorios: [],
                 formRequest: \App\Http\Requests\EditarCobrancaRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->editarItens($d['id'], $d, $tenantId),
+                // Quem autorizou (PIN) é o que o card conferiu (autorizadoPor), nunca a IA nem o navegador.
+                executar: fn (array $d, int $tenantId) => $cobrancas->editarItens($d['id'], $d, $tenantId, $this->setoresDeEdicao(), $this->autorizadoPor()),
+                exigePin: fn (array $v, int $tenantId) => $cobrancas->exigePinNaEdicao((int) ($v['id'] ?? 0), $v, $tenantId),
                 mensagemErro: 'Não consegui editar a cobrança. Nada foi gravado.',
                 titulo: 'Editar cobrança',
                 sucesso: 'Cobrança editada',
-                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['aberta', 'fechada']),
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['aberta', 'fechada'], $this->setoresDeEdicao()),
                 rotulo: 'a cobrança',
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Editar',
                 campos: ['versao', 'linhas', 'novos', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
                 resumir: function (array $v, int $tenantId) use ($cobrancas) {
-                    $editor = $cobrancas->editor((int) $v['id'], $tenantId);
+                    $editor = $cobrancas->editor((int) $v['id'], $tenantId, $this->setoresDeEdicao());
                     if (strlen((string) ($v['versao'] ?? '')) === 64) {
                         try {
-                            $editor['financeiro'] = $cobrancas->previaEdicao((int) $v['id'], $v, $tenantId);
+                            $editor['financeiro'] = $cobrancas->previaEdicao((int) $v['id'], $v, $tenantId, $this->setoresDeEdicao());
                         } catch (\App\Exceptions\RegraDeNegocioException $e) {
                             $editor['financeiro'] = null;
                             $editor['erro_previa'] = $e->getMessage();
@@ -762,27 +895,20 @@ trait CatalogoDaClinica
                 propriedades: ['forma_pagamento' => ['type' => 'string', 'enum' => Cobranca::FORMAS_PAGAMENTO]],
                 obrigatorios: ['forma_pagamento'],
                 formRequest: ReceberCobrancaRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->registrarPagamento($d['id'], $d['forma_pagamento'], $tenantId, $d['versao']),
+                executar: fn (array $d, int $tenantId) => $cobrancas->registrarPagamento($d['id'], $d['forma_pagamento'], $tenantId, $d['versao'], $this->setoresDeEdicao()),
                 mensagemErro: 'Não consegui registrar o pagamento. Nada foi gravado.',
                 titulo: 'Receber a cobrança',
                 sucesso: 'Pagamento registrado',
-                conferir: fn (array $a) => $cobrancas->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'], ['fechada'])->isEmpty()
+                conferir: fn (array $a) => $cobrancas->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'], ['fechada'], $this->setoresDeEdicao())->isEmpty()
                     ? ['campo' => 'id', 'motivo' => 'Não encontrei a cobrança a receber #'.(int) ($a['id'] ?? 0).'.'] : null,
-                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['fechada']),
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['fechada'], $this->setoresDeEdicao()),
                 rotulo: 'a cobrança a receber',
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Receber',
                 campos: ['forma_pagamento'],
-                preparar: function (array $a, array $propostos, int $tenantId) use ($cobrancas): array {
-                    // Versão e resumo da mesma leitura protegida. Revisar/confirmar não renovam esta versão.
-                    return \Illuminate\Support\Facades\DB::transaction(function () use ($a, $tenantId, $cobrancas) {
-                        $versao = $cobrancas->versaoParaRecebimento((int) $a['id'], $tenantId);
-
-                        return [...$a, 'versao' => $versao,
-                            'resumo_recebimento' => $this->resumoDaCobranca((int) $a['id'], $tenantId)];
-                    });
-                },
+                preparar: fn (array $a, array $propostos, int $tenantId) => $this->prepararRecebimento($a, $tenantId),
                 resumir: fn (array $v, int $tenantId) => $v['resumo_recebimento'] ?? [],
+                comVersao: true,
             ),
             $this->definirAcao(
                 nome: 'cancelar_cobranca',
@@ -793,14 +919,14 @@ trait CatalogoDaClinica
                 propriedades: [],
                 obrigatorios: [],
                 formRequest: RegistroIdRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->cancelar($d['id'], $tenantId),
+                executar: fn (array $d, int $tenantId) => $cobrancas->cancelar($d['id'], $tenantId, $this->setoresDeEdicao()),
                 mensagemErro: 'Não consegui cancelar a cobrança. Nada foi gravado.',
                 titulo: 'Cancelar a cobrança',
                 sucesso: 'Cobrança cancelada',
-                conferir: fn (array $a) => $cobrancas->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'], ['aberta', 'fechada'])->isEmpty()
+                conferir: fn (array $a) => $cobrancas->localizar((int) ($a['id'] ?? 0), null, (int) $a['tenant_id'], ['aberta', 'fechada'], $this->setoresDeEdicao())->isEmpty()
                     ? ['campo' => 'id', 'motivo' => 'Não encontrei a cobrança em aberto #'.(int) ($a['id'] ?? 0).'.'] : null,
                 risco: 'exclusao',
-                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['aberta', 'fechada']),
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->localizar($id, $busca, $tenantId, ['aberta', 'fechada'], $this->setoresDeEdicao()),
                 rotulo: 'a cobrança em aberto',
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Cancelar',
@@ -871,21 +997,44 @@ trait CatalogoDaClinica
                 obrigatorios: ['itens'],
                 formRequest: RegistrarVendaRequest::class,
                 // O vendedor é sempre quem está logado (o $ator), nunca alguém informado pela IA ou pelo navegador.
+                // 29/11: os ajustes (preço editado, descontos) só vêm do card; o PIN conferido (autoriza) é o do /agente/confirmar.
                 executar: fn (array $d, int $tenantId, User $ator) => $vendas->registrar($this->itensDaVenda($d['itens']), $ator->id, $d['tutor_id'] ?? null,
-                    $d['forma_pagamento'] ?? null, $tenantId, $d['pet_id'] ?? null, $d['agendamento_id'] ?? null),
+                    $d['forma_pagamento'] ?? null, $tenantId, $d['pet_id'] ?? null, $d['agendamento_id'] ?? null,
+                    $d['ajustes'] ?? [], $this->geralDaVenda($d), $this->autorizadoPor(), false, $d['documento'] ?? null),
+                exigePin: fn (array $v, int $tenantId) => $vendas->exigePinNaVenda($this->itensDaVenda($v['itens'] ?? []),
+                    is_array($v['ajustes'] ?? null) ? $v['ajustes'] : [], $this->geralDaVenda($v), $tenantId),
                 mensagemErro: 'Não consegui registrar a venda. Nada foi gravado.',
                 titulo: 'Registrar a venda',
                 sucesso: 'Venda registrada',
                 conferir: fn (array $a) => $this->recusaDe(fn () => $this->previaDaVenda($vendas, $a, (int) $a['tenant_id']), 'a venda', 'itens'),
-                campos: ['forma_pagamento', 'tutor_id', 'pet_id'],
+                campos: ['forma_pagamento', 'tutor_id', 'pet_id', 'documento', 'ajustes', 'desconto_tipo', 'desconto_valor', 'desconto_motivo'],
                 resumir: function (array $v, int $tenantId) use ($vendas): array {
-                    $previa = $this->previaDaVenda($vendas, $v, $tenantId);
+                    $erroPrevia = null;
+                    try {
+                        $previa = $this->previaDaVenda($vendas, $v, $tenantId);
+                    } catch (\App\Exceptions\RegraDeNegocioException $e) {
+                        // Ajuste inválido (motivo em falta, valor ruim...): mostra a venda sem os ajustes e a frase da recusa no card.
+                        $erroPrevia = $e->getMessage();
+                        $previa = $this->previaDaVenda($vendas, [...$v, 'ajustes' => [], 'desconto_valor' => ''], $tenantId);
+                    }
+                    $catalogo = CatalogoItem::query()->where('tenant_id', $tenantId)->whereIn('id', array_column($previa['linhas'], 'catalogo_item_id'))
+                        ->get(['id', 'preco_centavos', 'permite_desconto'])->keyBy('id');
 
                     return ['resumo' => [
                         ['rotulo' => 'Setor', 'valor' => $previa['setor'] === 'clinica' ? 'Clínica' : 'Petshop'],
                         ...(isset($v['agendamento_id']) ? $this->resumoDoAgendamento((int) $v['agendamento_id'], $tenantId, 'Atendimento') : []),
                         ...$this->linhasDoResumo($previa['linhas'], $previa['total_centavos']),
-                    ], 'avisos' => $previa['avisos']];
+                    ], 'avisos' => $previa['avisos'],
+                        // 29/11: o card edita preço e descontos por item (o servidor recalcula e decide o PIN pelos valores).
+                        'edicao_venda' => ['erro_previa' => $erroPrevia, 'financeiro' => [
+                            'bruto_centavos' => $previa['bruto_centavos'], 'desconto_linhas_centavos' => $previa['desconto_linhas_centavos'],
+                            'desconto_centavos' => $previa['desconto_geral_centavos'], 'total_centavos' => $previa['total_centavos'],
+                        ], 'linhas' => array_map(fn (array $l) => [
+                            'catalogo_item_id' => (int) $l['catalogo_item_id'], 'descricao' => $l['descricao'], 'quantidade' => (int) $l['quantidade'],
+                            'preco_unitario_centavos' => (int) $l['preco_unitario_centavos'], 'subtotal_centavos' => (int) $l['subtotal_centavos'],
+                            'preco_catalogo_centavos' => (int) ($catalogo[$l['catalogo_item_id']]->preco_centavos ?? $l['preco_unitario_centavos']),
+                            'aceita_desconto' => (bool) ($catalogo[$l['catalogo_item_id']]->permite_desconto ?? true),
+                        ], $previa['linhas'])]];
                 },
             ),
 
@@ -911,15 +1060,20 @@ trait CatalogoDaClinica
                         'setor' => $venda->setor === 'clinica' ? 'Clínica' : 'Petshop',
                         'tutor' => $venda->getAttribute('tutor'),
                         'pet' => $venda->getAttribute('pet'),
+                        // 29/11: bruto, desconto (geral + das linhas), % e líquido: nada escondido.
+                        'bruto' => $this->reais($bruto = (int) $venda->total_centavos + (int) $venda->desconto_centavos + (int) $venda->getAttribute('desconto_linhas_centavos')),
+                        'desconto' => $this->reais($desc = (int) $venda->desconto_centavos + (int) $venda->getAttribute('desconto_linhas_centavos')),
+                        'desconto_pct' => $bruto > 0 ? number_format(intdiv($desc * 10000, $bruto) / 100, 2, ',', '.').'%' : '0,00%',
                         'total' => $this->reais((int) $venda->total_centavos),
                         'estornado' => $this->reais((int) $venda->getAttribute('estornado_centavos')),
                         'liquido' => $venda->status === 'paga' || (int) $venda->getAttribute('estornado_centavos') > 0
                             ? $this->reais((int) $venda->total_centavos - (int) $venda->getAttribute('estornado_centavos')) : '—',
                         'status' => $venda->status,
                         'forma_pagamento' => $venda->forma_pagamento,
+                        'sem_acao' => ! in_array((string) $venda->setor, $this->setoresFinanceiros(), true), // 29/11: outro setor do papel: sem ação nem recibo
                     ])->all(),
                 mensagemErro: 'Não consegui consultar as vendas agora. Tente novamente.',
-                colunas: ['id', 'data', 'setor', 'tutor', 'pet', 'total', 'estornado', 'liquido', 'status', 'forma_pagamento'],
+                colunas: ['id', 'data', 'setor', 'tutor', 'pet', 'bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido', 'status', 'forma_pagamento'],
             ),
             $this->definirAcao(
                 nome: 'estornar_venda',
@@ -934,7 +1088,7 @@ trait CatalogoDaClinica
                 obrigatorios: [],
                 formRequest: EstornarVendaRequest::class,
                 executar: fn (array $d, int $tenantId, User $ator) => $vendas->estornar($d['id'], (string) $d['motivo'], $ator->id,
-                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? [])),
+                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? []), $d['plano_estorno'] ?? null),
                 mensagemErro: 'Não consegui estornar a venda. Nada foi gravado.',
                 titulo: 'Estornar a venda',
                 sucesso: 'Estorno registrado',
@@ -948,6 +1102,7 @@ trait CatalogoDaClinica
                 colunaRotulo: 'tutor',
                 rotuloAcao: 'Estornar',
                 colunasLista: ['id', 'data', 'tutor', 'pet', 'total'], // 24/11: idem
+                preparar: fn (array $a) => $this->prepararPlanoEstorno('estornar_venda', $a),
                 campos: ['modo', 'motivo', 'linhas'],
                 resumir: fn (array $v, int $tenantId) => $this->resumoDoEstorno(
                     $this->resumoDaVenda((int) ($v['id'] ?? 0), $tenantId),
@@ -1087,7 +1242,7 @@ trait CatalogoDaClinica
             $cabecalho[] = ['rotulo' => 'Pet', 'valor' => $pet->nome, 'href' => '/pets/'.$pet->id];
             $tutor = $pet->tutor !== null && (int) $pet->tutor->tenant_id === $tenantId ? $pet->tutor : null;
             if ($tutor !== null) {
-                $cabecalho[] = ['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.\App\Support\Mascara::telefone($tutor->telefone) : ''), 'href' => '/tutores/'.$tutor->id];
+                $cabecalho[] = ['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.$tutor->telefone : ''), 'href' => '/tutores/'.$tutor->id];
             }
         }
         if ($ag !== null) {
@@ -1152,12 +1307,25 @@ trait CatalogoDaClinica
         $somarSemanas = filter_var($propostos['somar_semanas'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 52]]);
         $somarMeses = filter_var($propostos['somar_meses'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]);
         $relativo = $somarDias !== false || $somarSemanas !== false || $somarMeses !== false;
+        // 29/11: "amanhã", "hoje", "depois de amanhã": contados de HOJE pelo servidor (somar_dias é do dia do agendamento, não de hoje).
+        $deHoje = filter_var($propostos['dias_a_partir_de_hoje'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 366]]);
+        // 29/11: "o primeiro horário disponível" (de amanhã, do dia 5...): o servidor escolhe o horário, a IA nunca. Hora dita pelo usuário vale mais.
+        $faixa = fn (string $chave) => is_string($propostos[$chave] ?? null) && preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', trim($propostos[$chave])) === 1 ? str_pad(trim($propostos[$chave]), 5, '0', STR_PAD_LEFT) : null;
+        $horaMinima = $faixa('hora_minima');
+        $horaMaxima = $faixa('hora_maxima');
+        $primeiroLivre = $hora === null && (filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
+        // 29/11: "dia 5 às 14h, depois do almoço": a IA manda o "inicio" completo junto com a faixa. O dia dele vale; a hora, não (a faixa manda).
+        if ($primeiroLivre && $dia === null && $deHoje === false && $diaDoMes === false && ! $relativo
+            && is_string($argumentos['inicio'] ?? null) && preg_match('/^(\d{4}-\d{2}-\d{2})\b/', trim($argumentos['inicio']), $m) === 1) {
+            $dia = $m[1];
+        }
 
-        if ($dia === null && $diaDoMes === false && $hora === null && ! $relativo) {
+        if ($dia === null && $deHoje === false && $diaDoMes === false && $hora === null && ! $relativo && ! $primeiroLivre) {
             return $argumentos;
         }
 
-        $atual = Agendamento::query()->where('tenant_id', $tenantId)->find((int) ($argumentos['id'] ?? 0))?->inicio;
+        $agendamento = Agendamento::query()->where('tenant_id', $tenantId)->find((int) ($argumentos['id'] ?? 0));
+        $atual = $agendamento?->inicio;
         if ($atual === null) {
             return $argumentos;
         }
@@ -1166,18 +1334,43 @@ trait CatalogoDaClinica
         if ($dia !== null) {
             $data = \Carbon\CarbonImmutable::createFromFormat('!Y-m-d', $dia, $atual->getTimezone());
             $data = $data !== false && $data->format('Y-m-d') === $dia ? $data : null;
+        } elseif ($deHoje !== false) {
+            $data = \Carbon\CarbonImmutable::now($atual->getTimezone())->startOfDay()->addDays($deHoje);
         } elseif ($diaDoMes !== false) {
             // Dia 31 num mês de 30 dias não existe: fica em branco (a ficha pede o dia), em vez de "pular" para o mês seguinte.
             $data = $diaDoMes <= $atual->daysInMonth ? $atual->setDate($atual->year, $atual->month, $diaDoMes) : null;
         } elseif ($relativo) {
             // Meses sem estouro (31/01 + 1 mês = 28/02); depois semanas e dias. A data nova pode ficar no passado só se a conta der isso: a ficha confere.
             $data = $atual->addMonthsNoOverflow($somarMeses === false ? 0 : $somarMeses)->addWeeks($somarSemanas === false ? 0 : $somarSemanas)->addDays($somarDias === false ? 0 : $somarDias);
+        } elseif ($primeiroLivre) {
+            // Sem dia dito: a partir de hoje, ou do dia do próprio agendamento se ele ainda não passou ("não pode de manhã" é sobre o mesmo dia).
+            $data = max(\Carbon\CarbonImmutable::now($atual->getTimezone())->startOfDay(), $atual->startOfDay());
         } else {
             $data = $atual;
         }
 
         if ($data === null) {
             return [...$argumentos, 'inicio' => null];
+        }
+
+        if ($primeiroLivre && $agendamento !== null) {
+            // Dia dito: só ele. Sem dia: o primeiro dia com vaga nos próximos 30. Mesmo profissional (ou o que o usuário pediu); a trava real é a da gravação.
+            $dias = ($dia !== null || $deHoje !== false || $diaDoMes !== false || $relativo) ? 1 : 30;
+            $agenda = app(\App\Services\AgendaService::class);
+            for ($d = 0; $d < $dias; $d++) {
+                try {
+                    $disp = $agenda->disponibilidadeDoDia((int) $agendamento->catalogo_item_id, $data->addDays($d)->format('Y-m-d'), $argumentos['profissional_id'] ?? $agendamento->profissional_id, $agendamento->id, $this->setoresDaAgenda(), $tenantId);
+                } catch (\App\Exceptions\RegraDeNegocioException) {
+                    continue;
+                }
+                foreach ($disp['horarios'] as $h) {
+                    if ($h['vagas'] > 0 && ($horaMinima === null || $h['hora'] >= $horaMinima) && ($horaMaxima === null || $h['hora'] <= $horaMaxima)) {
+                        return [...$argumentos, 'inicio' => $h['inicio']];
+                    }
+                }
+            }
+
+            return [...$argumentos, 'inicio' => null]; // sem vaga: a ficha abre com o calendário
         }
 
         return [...$argumentos, 'inicio' => $data->format('Y-m-d').' '.($hora !== null ? str_pad($hora, 5, '0', STR_PAD_LEFT) : $atual->format('H:i'))];
@@ -1253,7 +1446,7 @@ trait CatalogoDaClinica
         $pet = $petId >= 1 && $this->podeExecutar('consultar_tutores') ? Pet::query()->where('tenant_id', $tenantId)->find($petId) : null;
         $tutor = $pet === null ? null : Tutor::query()->where('tenant_id', $tenantId)->find($pet->tutor_id);
 
-        return $tutor === null ? [] : [['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.\App\Support\Mascara::telefone($tutor->telefone) : ''), 'href' => '/tutores/'.$tutor->id]];
+        return $tutor === null ? [] : [['rotulo' => 'Tutor', 'valor' => $tutor->nome.($tutor->telefone ? ' · '.$tutor->telefone : ''), 'href' => '/tutores/'.$tutor->id]];
     }
 
     /**
@@ -1305,6 +1498,50 @@ trait CatalogoDaClinica
         };
     }
 
+    /**
+     * 29/11 (B): setores cujas cobranças o papel logado edita na tool editar_cobranca — recepção a clínica; atendente
+     * o petshop; o dono os dois. Outro papel não está nos papéis da tool: o RBAC já o nega (403) antes de qualquer
+     * execução, então aqui não filtra (null) e a negativa continua sendo a do RBAC. O vendedor edita a venda (2.5).
+     *
+     * @return string[]|null
+     */
+    public function setoresDeEdicao(): ?array
+    {
+        return match ($this->contexto->papel()) {
+            'recepcao' => ['clinica'],
+            'atendente' => ['petshop'],
+            'dono' => ['clinica', 'petshop'],
+            default => null,
+        };
+    }
+
+    /**
+     * 01/12: setores do catálogo e do estoque por papel (dois estoques, um por setor): recepção e veterinário a clínica;
+     * atendente e vendedor o petshop; dono os dois. Outro papel (inclusive o Administrador) não tem setor.
+     *
+     * @return string[]
+     */
+    public function setoresDoCatalogo(): array
+    {
+        return match ($this->contexto->papel()) {
+            'recepcao', 'veterinario' => ['clinica'],
+            'atendente', 'vendedor' => ['petshop'],
+            'dono' => ['clinica', 'petshop'],
+            default => [],
+        };
+    }
+
+    /** 29/11: setores do financeiro (venda e recibo) por papel: recepção a clínica; atendente e vendedor o petshop; dono os dois. */
+    public function setoresFinanceiros(): array
+    {
+        return match ($this->contexto->papel()) {
+            'recepcao' => ['clinica'],
+            'atendente', 'vendedor' => ['petshop'],
+            'dono' => ['clinica', 'petshop'],
+            default => [],
+        };
+    }
+
     /** Quem só vê um setor fica preso nele, qualquer que seja o setor pedido (como na tela /agenda). */
     private function setorDaAgendaPedido(mixed $setor): ?string
     {
@@ -1350,10 +1587,27 @@ trait CatalogoDaClinica
         return $prefixo === '' ? $linhas : array_map(fn (array $l) => [...$l, 'rotulo' => $prefixo.': '.mb_strtolower($l['rotulo'])], $linhas);
     }
 
-    /** A cobrança no card: pet, serviço, cada linha (cópia do preço da época), total e situação. Sem $comLinhas (estorno): só o cabeçalho. */
-    private function resumoDaCobranca(int $id, int $tenantId, bool $comLinhas = true): array
+    public function prepararRecebimento(array $argumentos, int $tenantId): array
     {
-        $cobranca = Cobranca::query()->where('tenant_id', $tenantId)->with(['agendamento.pet', 'agendamento.servico', 'itens'])->find($id);
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($argumentos, $tenantId) {
+            $id = (int) $argumentos['id'];
+            $projecao = app(CobrancaService::class)->projecaoDoCard($id, $tenantId, $this->setoresDeEdicao());
+
+            return [...$argumentos, 'versao' => $projecao['versao'] ?? '',
+                'resumo_recebimento' => $this->resumoDaCobranca($id, $tenantId, projecao: $projecao)];
+        });
+    }
+
+    /** A cobrança no card: pet, serviço, cada linha (cópia do preço da época), total e situação. Sem $comLinhas (estorno): só o cabeçalho. */
+    private function resumoDaCobranca(int $id, int $tenantId, bool $comLinhas = true, ?array $projecao = null): array
+    {
+        $consulta = Cobranca::where('tenant_id', $tenantId)->with(['agendamento.pet', 'agendamento.servico']);
+        if ($projecao !== null) {
+            $consulta->lockForUpdate()->with(['itens' => fn ($q) => $q->orderBy('id')->lockForUpdate()]);
+        } else {
+            $consulta->with('itens');
+        }
+        $cobranca = $consulta->find($id);
 
         if ($cobranca === null) {
             return [];
@@ -1367,13 +1621,26 @@ trait CatalogoDaClinica
             ];
         }
 
+        // 29/11 (C): cobrança a receber mostra o menor preço já aplicado, o mesmo valor que o pagamento vai gravar.
+        $projecao ??= $cobranca->status === 'fechada' ? app(\App\Services\CobrancaService::class)->projecaoDoCard((int) $cobranca->id, $tenantId) : null;
+        $total = $projecao['total_centavos'] ?? (int) $cobranca->total_centavos;
+        $desconto = $projecao['desconto_centavos'] ?? (int) $cobranca->desconto_centavos;
+        $descLinhas = (int) $cobranca->itens->where('excluido_financeiramente', false)->sum('desconto_centavos');
+
         return [
             ['rotulo' => 'Pet', 'valor' => $cobranca->agendamento?->pet?->nome],
             ['rotulo' => 'Atendimento', 'valor' => $cobranca->agendamento?->servico?->nome_comercial.' em '.$cobranca->agendamento?->inicio?->format('d/m/Y H:i')],
-            ...$this->linhasDoResumo($cobranca->itens->where('excluido_financeiramente', false)->sortBy('id')->map(fn ($l) => ['descricao' => $l->descricao, 'quantidade' => $l->quantidade, 'subtotal_centavos' => $l->subtotal_centavos])->values()->all(), (int) $cobranca->total_centavos),
-            ['rotulo' => 'Valor cheio', 'valor' => $this->reais((int) $cobranca->total_centavos + (int) $cobranca->desconto_centavos)],
-            ['rotulo' => 'Desconto geral', 'valor' => $this->reais((int) $cobranca->desconto_centavos)],
-            ['rotulo' => 'Total líquido', 'valor' => $this->reais((int) $cobranca->total_centavos)],
+            ...$this->linhasDoResumo($cobranca->itens->where('excluido_financeiramente', false)->sortBy('id')->map(fn ($l) => [
+                'descricao' => $l->descricao.(($projecao['linhas'][(int) $l->id]['de'] ?? null) !== null ? ' (menor preço: era '.$this->reais($projecao['linhas'][(int) $l->id]['de']).')' : '')
+                    // 29/11: nada escondido: a linha com desconto mostra bruto, % e R$; a de preço alterado, o preço de catálogo.
+                    .($l->ajuste === 'desconto' ? ' (bruto '.$this->reais((int) $l->subtotal_centavos + (int) $l->desconto_centavos).', desconto '
+                        .($l->desconto_tipo === 'percentual' ? number_format((int) $l->desconto_percentual_bp / 100, 2, ',', '.').'% = ' : '').$this->reais((int) $l->desconto_centavos).')' : '')
+                    .($l->ajuste === 'preco' && $l->preco_original_centavos !== null ? ' (preço alterado, de '.$this->reais((int) $l->preco_original_centavos).')' : ''),
+                'quantidade' => $l->quantidade, 'subtotal_centavos' => $projecao['linhas'][(int) $l->id]['subtotal'] ?? $l->subtotal_centavos])->values()->all(), $total),
+            ['rotulo' => 'Valor bruto', 'valor' => $this->reais($total + $desconto + $descLinhas)],
+            ...($descLinhas > 0 ? [['rotulo' => 'Descontos nas linhas', 'valor' => $this->reais($descLinhas)]] : []),
+            ['rotulo' => 'Desconto geral', 'valor' => $this->reais($desconto).($desconto > 0 && $cobranca->desconto_tipo === 'percentual' ? ' ('.number_format((int) $cobranca->desconto_percentual_bp / 100, 2, ',', '.').'%)' : '')],
+            ['rotulo' => 'Total líquido', 'valor' => $this->reais($total)],
             ['rotulo' => 'Situação', 'valor' => $cobranca->status === 'fechada' ? 'a receber' : $cobranca->status],
         ];
     }
@@ -1436,7 +1703,7 @@ trait CatalogoDaClinica
         $plano = $servico->planoDoEstorno((int) ($revisados['id'] ?? 0), (string) ($revisados['modo'] ?? ''),
             $this->itensDoEstorno($revisados['linhas'] ?? []), $this->contexto->tenantId());
 
-        return [...$revisados, ...($tool === 'estornar_cobranca' ? ['plano_estorno' => [...$plano, 'versao' => \App\Support\PlanoEstorno::versao($plano)]] : []),
+        return [...$revisados, 'plano_estorno' => [...$plano, 'versao' => \App\Support\PlanoEstorno::versao($plano)],
             'modo' => 'itens', 'linhas' => array_values(array_map(
             fn (array $l) => ['item_id' => $l['item_id'], 'quantidade' => $l['quantidade']],
             array_filter($plano['linhas'], fn (array $l) => $l['quantidade'] >= 1),
@@ -1446,7 +1713,7 @@ trait CatalogoDaClinica
     /** Proposta/prévia podem estar incompletas: só guardar um plano que foi calculado pelo servidor. */
     public function prepararPlanoEstorno(string $tool, array $valores): array
     {
-        if ($tool !== 'estornar_cobranca') {
+        if (! in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
             return $valores;
         }
         unset($valores['plano_estorno']);
@@ -1491,13 +1758,70 @@ trait CatalogoDaClinica
     }
 
     /**
+     * 29/11: o PIN que o Confirmar acabou de conferir pertence a alguém que vale para o SETOR desta proposta (dono, ou o supervisor
+     * do setor)? Conferido ANTES de dar o desfecho, para que o PIN de outro setor tenha a mesma resposta do PIN errado (quem chuta
+     * PINs não descobre qual existe) e a proposta siga aberta. true quando a tool não tem setor próprio: o service decide.
+     */
+    public function autorizadorServeAProposta(string $tool, array $valores, int $autorizadorId): bool
+    {
+        $tenantId = $this->contexto->tenantId();
+        $id = (int) ($valores['id'] ?? 0);
+        $setor = match ($tool) {
+            'editar_cobranca', 'receber_cobranca', 'estornar_cobranca' => Cobranca::where('tenant_id', $tenantId)->find($id)?->setor,
+            'estornar_venda' => Venda::where('tenant_id', $tenantId)->find($id)?->setor,
+            // 01/12: excluir, arquivar, reativar e recontar item do catálogo: o PIN tem de ser do supervisor do setor DO ITEM (ou do dono).
+            'excluir_item_catalogo', 'arquivar_item_catalogo', 'reativar_item_catalogo', 'ajustar_estoque'
+                => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->find($id)?->setor,
+            'registrar_venda' => CatalogoItem::where('tenant_id', $tenantId)
+                ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))->value('setor'),
+            default => null,
+        };
+
+        return $setor === null || $this->autorizadorServeAoSetor((string) $setor, $autorizadorId, $tenantId);
+    }
+
+    /**
+     * 29/11: a "fotografia" do estado de que a proposta depende (preço, estoque, cobrança, o que ainda resta estornar), como hash.
+     * Guardada na proposta quando ela nasce e comparada no Confirmar, ANTES de o desfecho ser dado: se mudou, o Confirmar recusa
+     * com frase clara e a proposta segue aberta (substitui o prazo de 5 min). null: a tool não depende de estado externo.
+     * Só leitura; depende só do que o SERVIDOR guardou (id, linhas, itens), nunca do que o navegador mandou agora.
+     */
+    public function fotografiaDoEstado(string $tool, array $valores): ?string
+    {
+        $tenantId = $this->contexto->tenantId();
+        $id = (int) ($valores['id'] ?? 0);
+
+        try {
+            $estado = match ($tool) {
+                'editar_cobranca' => app(CobrancaService::class)->editor($id, $tenantId, $this->setoresDeEdicao())['versao'],
+                'receber_cobranca' => app(CobrancaService::class)->versaoFinanceira($id, $tenantId),
+                'estornar_cobranca', 'estornar_venda' => $this->referenciaDoPlano($tool, ['id' => $id, 'modo' => 'tudo']) ?? 'indisponivel',
+                // 01/12: recontagem: se o saldo, o controle, o arquivo ou a lixeira do item mudaram desde o card, o Confirmar recusa
+                // (senão uma venda feita depois da proposta seria sobrescrita pelo número contado antes dela).
+                'ajustar_estoque' => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)->whereKey($id)
+                    ->get(['id', 'estoque', 'controla_estoque', 'inativado_em', 'deleted_at'])->toArray(),
+                'registrar_venda' => CatalogoItem::withTrashed()->where('tenant_id', $tenantId)
+                    ->whereIn('id', array_map(fn ($i) => (int) ($i['catalogo_item_id'] ?? 0), (array) ($valores['itens'] ?? [])))
+                    ->orderBy('id')->get(['id', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'deleted_at'])->toArray(),
+                default => null,
+            };
+        } catch (\App\Exceptions\RegraDeNegocioException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $estado = 'indisponivel'; // alvo sumiu ou mudou de status: também é "mudou" se antes estava disponível
+        }
+
+        return $estado === null ? null : substr(hash('sha256', json_encode([$tool, $id, $estado])), 0, 32);
+    }
+
+    /**
      * Bateria da clínica (15/11): o card da venda não escolhe itens, e o pedido tem uma resposta só (a consulta do catálogo
      * não volta para a IA). A descrição dos itens leva o número e o nome de cada item ativo do catálogo DO TENANT logado:
      * nada de preço, estoque ou dado de pessoa. Acima de LIMITE_CATALOGO_NA_DESCRICAO itens, a lista sai (protótipo).
      */
     private function numerosDoCatalogo(): string
     {
-        $itens = app(CatalogoService::class)->buscarPorFiltro(null, null, null, $this->contexto->tenantId());
+        // 01/12: a IA só recebe os nomes do catálogo do setor do usuário (o servidor também barra a venda de outro setor).
+        $itens = app(CatalogoService::class)->buscarPorFiltro(null, null, null, $this->contexto->tenantId())
+            ->filter(fn (CatalogoItem $i) => in_array($i->setor, $this->setoresDoCatalogo(), true));
         if ($itens->isEmpty() || $itens->count() > self::LIMITE_CATALOGO_NA_DESCRICAO) {
             return '';
         }
@@ -1612,7 +1936,15 @@ trait CatalogoDaClinica
     {
         return $vendas->previa($this->itensDaVenda($a['itens'] ?? []), $this->contexto->usuario()->id,
             $this->idInformado($a['tutor_id'] ?? null, 'o tutor'), $tenantId, $this->idInformado($a['pet_id'] ?? null, 'o pet'),
-            $this->idInformado($a['agendamento_id'] ?? null, 'o atendimento'));
+            $this->idInformado($a['agendamento_id'] ?? null, 'o atendimento'),
+            is_array($a['ajustes'] ?? null) ? $a['ajustes'] : [], $this->geralDaVenda($a), is_scalar($a['documento'] ?? null) ? (string) $a['documento'] : null);
+    }
+
+    /** Desconto geral da venda como veio do card (tipo, valor digitado, motivo); null se não há. */
+    private function geralDaVenda(array $d): ?array
+    {
+        return isset($d['desconto_valor']) && $d['desconto_valor'] !== ''
+            ? ['tipo' => $d['desconto_tipo'] ?? 'reais', 'valor' => $d['desconto_valor'], 'motivo' => $d['desconto_motivo'] ?? ''] : null;
     }
 
     /** Itens da venda com id e quantidade inteiros quando vierem como texto de número; o resto o service recusa. */
@@ -1678,8 +2010,11 @@ trait CatalogoDaClinica
                 'busca_por' => 'nome', 'coluna_rotulo' => 'nome', 'colunas' => ['nome', 'documento', 'email', 'telefone'], 'papeis' => self::PAPEIS_DO_DONO],
             'pet' => ['entidade' => 'Pet', 'modelo' => Pet::class, 'rotulo' => 'o pet', 'servico' => app(PetService::class),
                 'busca_por' => 'nome', 'coluna_rotulo' => 'nome', 'colunas' => ['nome', 'especie', 'raca', 'microchip'], 'papeis' => self::PAPEIS_DO_DONO],
-            'item_catalogo' => ['entidade' => 'CatalogoItem', 'modelo' => CatalogoItem::class, 'rotulo' => 'o item do catálogo', 'servico' => app(CatalogoService::class),
-                'busca_por' => 'nome', 'coluna_rotulo' => 'nome_comercial', 'colunas' => ['nome_comercial', 'setor', 'categoria', 'preco_centavos'], 'papeis' => self::PAPEIS_DO_DONO],
+            // 01/12: o funcionário do setor propõe excluir o item; o PIN do supervisor do setor (ou do dono) autoriza, na conta dele.
+            'item_catalogo' => ['entidade' => 'CatalogoItem', 'modelo' => CatalogoItem::class, 'rotulo' => 'o item do catálogo',
+                'servico' => new CatalogoDoSetor(app(CatalogoService::class), fn () => $this->setoresDoCatalogo()),
+                'busca_por' => 'nome', 'coluna_rotulo' => 'nome_comercial', 'colunas' => ['nome_comercial', 'setor', 'categoria', 'preco_centavos'], 'papeis' => self::PAPEIS_DO_DONO,
+                'papeis_excluir' => self::PAPEIS_EQUIPE, 'excluir_com_pin' => true],
         ];
     }
 
@@ -1692,6 +2027,7 @@ trait CatalogoDaClinica
             'email' => ['type' => 'string'],
             'telefone' => ['type' => 'string'],
             'endereco' => ['type' => 'string'],
+            'tipo_pessoa' => ['type' => 'string', 'enum' => ['fisica', 'juridica'], 'description' => 'Pessoa física (CPF) ou jurídica (CNPJ: fazenda, haras, empresa). Só preencha se o usuário disser.'],
         ];
     }
 

@@ -30,7 +30,10 @@ class SupervisaoService
 
     public function marcarSupervisor(int $usuarioId, ?string $setor, int $donoId, int $tenantId): User
     {
-        $this->dono($donoId, $tenantId);
+        // 01/12 (decisão do Lucas): na /supervisao o dono e o Administrador têm o mesmo poder (marcar setor, PIN, ligar conta).
+        // Fora da clínica não há Administrador desta tela: continua valendo só o dono, como antes.
+        $papeis = array_values(array_intersect(ContextoUsuario::tenantDaClinica($tenantId) ? ['dono', 'admin'] : ['dono'], (array) config('sentinel.papeis', [])));
+        $this->usuarioDoTenant($donoId, $tenantId, $papeis, 'o dono ou o Administrador', 'Só o dono e o Administrador marcam supervisores.');
         // 2ª passada do Bloco B (15/11): leitura TRAVADA, como no gerarPin. Sem a trava, um PIN gerado em outra aba entre a
         // leitura e o save() sobrevivia à troca de setor (null → null não entra no UPDATE).
         $usuario = User::query()->where('tenant_id', $tenantId)->lockForUpdate()->find($this->idValido($usuarioId))
@@ -81,11 +84,12 @@ class SupervisaoService
             throw new RegraDeNegocioException('Conta desativada: reative a conta antes de gerar o PIN.');
         }
 
-        // Diferente da senha de login: quem souber a senha não autoriza estorno com ela.
+        // 29/11: o PIN identifica quem autoriza, então é ÚNICO no tenant (os dos outros portadores). Diferente também da senha de login.
+        $outros = User::query()->where('tenant_id', $tenantId)->where('id', '!=', $alvo->id)->whereNotNull('pin_autorizacao')->pluck('pin_autorizacao');
         for ($tentativa = 0; $tentativa < 10; $tentativa++) {
             $codigo = str_pad((string) random_int(0, 10 ** self::PIN_DIGITOS - 1), self::PIN_DIGITOS, '0', STR_PAD_LEFT);
 
-            if (! Hash::check($codigo, (string) $alvo->password)) {
+            if (! Hash::check($codigo, (string) $alvo->password) && ! $outros->contains(fn ($hash) => Hash::check($codigo, (string) $hash))) {
                 $alvo->forceFill(['pin_autorizacao' => Hash::make($codigo)])->save();
 
                 return $codigo;
@@ -117,8 +121,7 @@ class SupervisaoService
      */
     public function definirAtivo(int $usuarioId, bool $ativo, int $gestorId, int $tenantId): User
     {
-        $papeis = ContextoUsuario::tenantDaClinica($tenantId) ? array_values(array_intersect(['admin'], (array) config('sentinel.papeis', []))) : [];
-        $gestor = $this->usuarioDoTenant($gestorId, $tenantId, $papeis, 'o Administrador', 'Só o Administrador liga ou desliga contas.');
+        $gestor = $this->gestorDoPin($gestorId, $tenantId);
 
         $usuario = User::query()->where('tenant_id', $tenantId)->lockForUpdate()->find($this->idValido($usuarioId))
             ?? throw new RegraDeNegocioException("Não encontrei o usuário #{$usuarioId}.");
@@ -128,6 +131,13 @@ class SupervisaoService
         }
         if ($usuario->papel === 'dono') {
             throw new RegraDeNegocioException('A conta do dono não é ligada nem desligada por aqui.');
+        }
+        // 01/12: a conta de um Administrador é do dono; e quem está arquivado volta pelo "desarquivar", não pelo interruptor.
+        if ($usuario->papel === 'admin' && $gestor->papel !== 'dono') {
+            throw new RegraDeNegocioException('Só o dono liga ou desliga a conta de um Administrador.');
+        }
+        if ($ativo && $usuario->arquivado_em !== null) {
+            throw new RegraDeNegocioException('Esta pessoa está arquivada: desarquive antes de ligar a conta.');
         }
 
         if ((bool) $usuario->ativo !== $ativo) {
@@ -154,14 +164,6 @@ class SupervisaoService
         return in_array($usuario->papel, (array) config('sentinel.papeis', []), true)
             && $usuario->papel !== 'admin'
             && ($usuario->papel === 'dono' || $usuario->supervisor_setor !== null);
-    }
-
-    private function dono(int $donoId, int $tenantId): User
-    {
-        // nº 6-6: 'dono' só vale enquanto for papel da hierarquia (config('sentinel.papeis')); fora dela, ninguém é dono.
-        $papeis = array_values(array_intersect(['dono'], (array) config('sentinel.papeis', [])));
-
-        return $this->usuarioDoTenant($donoId, $tenantId, $papeis, 'o dono', 'Só o dono marca supervisores.');
     }
 
     /** Decisão do Lucas (15/11): o dono gera e revoga o próprio PIN e o dos supervisores; o de outro dono, não (o Admin sim). */

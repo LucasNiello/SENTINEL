@@ -32,6 +32,7 @@ abstract class TestCase extends BaseTestCase
         parent::setUp();
 
         $this->withoutVite();
+        config(['sentinel.validar_digitos_documento' => true]); // a conferência real dos dígitos (produção); o modo do TCC tem teste próprio
 
         // O provedor é só a Anthropic; os testes dão credencial falsa e as respostas simuladas passam pelo conversor abaixo.
         config(['services.anthropic.api_key' => 'k', 'services.anthropic.model' => 'claude-haiku-5-5']);
@@ -99,6 +100,32 @@ abstract class TestCase extends BaseTestCase
         return new \GuzzleHttp\Psr7\Response($r->getStatusCode(), ['Content-Type' => 'application/json'], json_encode($saida ?? $invalido));
     }
 
+    /** 29/11: o rascunho da proposta mora no banco (propostas_abertas), não na sessão. Devolve o conteúdo guardado, ou null. */
+    protected function rascunhoGuardado(string $proposta): ?array
+    {
+        return \App\Models\PropostaAberta::where('proposta', $proposta)->first()?->conteudo;
+    }
+
+    /** Altera campos do rascunho guardado (simula adulteração ou estado antigo). */
+    protected function adulterarRascunho(string $proposta, array $mudancas): void
+    {
+        $linha = \App\Models\PropostaAberta::where('proposta', $proposta)->firstOrFail();
+        $linha->update(['conteudo' => array_replace_recursive($linha->conteudo, $mudancas)]);
+    }
+
+    /** Troca o conteúdo inteiro do rascunho guardado (simula rascunho legado, malformado ou de outra tool). */
+    protected function substituirRascunho(string $proposta, array $conteudo): void
+    {
+        $linha = \App\Models\PropostaAberta::where('proposta', $proposta)->firstOrFail();
+        $linha->conteudo = $conteudo;
+        $linha->save();
+    }
+    /** Recoloca no banco um rascunho já visto antes (requisição concorrente que leu a proposta antes de ela sair). */
+    protected function recolocarRascunho(string $proposta, array $conteudo): void
+    {
+        \App\Models\PropostaAberta::create(['proposta' => $proposta, 'tenant_id' => $conteudo['dono_tenant_id'], 'user_id' => $conteudo['dono_user_id'],
+            'tool' => $conteudo['tool'], 'origem' => $conteudo['origem'] ?? 'agente', 'conteudo' => $conteudo]);
+    }
     /**
      * Loga um usuário com o papel e o tenant dados (RF10: papel e tenant vêm
      * do usuário logado, não mais de valores fixos em config/sentinel.php).

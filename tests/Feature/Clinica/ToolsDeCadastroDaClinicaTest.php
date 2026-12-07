@@ -65,13 +65,13 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
                     [['nome' => 'X', 'telefone' => str_repeat('9', 21)], 'O telefone aceita no máximo 20 caracteres.'],
                     [['nome' => ['lista']], 'O nome deve ser um texto.'],
                 ],
-                'propriedadesCriar' => ['nome', 'documento', 'email', 'telefone', 'endereco'], 'obrigatorios' => ['nome'],
+                'propriedadesCriar' => ['nome', 'documento', 'email', 'telefone', 'endereco', 'tipo_pessoa'], 'obrigatorios' => ['nome'],
                 'papelSemEscrita' => null,
             ],
             'pet' => [
                 'model' => Pet::class, 'tipo' => 'Pet', 'campoNome' => 'nome',
                 'consultar' => 'consultar_pets', 'criar' => 'criar_pet', 'atualizar' => 'atualizar_pet',
-                'colunas' => ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor_id', 'alertas', 'observacoes', 'inativado_em'],
+                'colunas' => ['id', 'nome', 'especie', 'raca', 'sexo', 'data_nascimento', 'peso_gramas', 'tutor', 'alertas', 'observacoes', 'inativado_em'], // 29/11: o nome do tutor, não o id
                 'criarDados' => fn () => ['tutor_id' => $tutor()->id, 'nome' => 'Thor', 'especie' => 'cao', 'raca' => 'Labrador', 'sexo' => 'macho',
                     'data_nascimento' => '2019-03-10', 'peso_gramas' => 32000, 'microchip' => '985112003456781', 'alertas' => 'Puxa forte na guia'],
                 'semNada' => fn () => ['tutor_id' => $tutor()->id, 'nome' => 'Só o Básico', 'especie' => 'gato'],
@@ -91,7 +91,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             'catalogo' => [
                 'model' => CatalogoItem::class, 'tipo' => 'CatalogoItem', 'campoNome' => 'nome_comercial',
                 'consultar' => 'consultar_catalogo', 'criar' => 'criar_item_catalogo', 'atualizar' => 'atualizar_item_catalogo',
-                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'alerta'],
+                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'exige_receita', 'permite_desconto', 'alerta'],
                 'criarDados' => fn () => ['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'Ração premium 10 kg',
                     'preco_centavos' => 21000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'sim', 'estoque' => 15, 'exige_receita' => 'nao'],
                 'semNada' => ['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Consulta simples', 'preco_centavos' => 15000,
@@ -105,7 +105,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
                     [['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => -5, ...self::FLAGS], 'preço'],
                     [['tipo' => 'brinde', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => 100, ...self::FLAGS], 'tipo'],
                 ],
-                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita'],
+                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita', 'permite_desconto'],
                 'obrigatorios' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'exige_receita'],
                 'papelSemEscrita' => 'recepcao', // o catálogo (preços) é só do dono
             ],

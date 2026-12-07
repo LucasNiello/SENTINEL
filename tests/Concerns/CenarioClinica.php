@@ -40,6 +40,19 @@ trait CenarioClinica
         return $service->estornar($id, $motivo, $solicitante, $autorizador, $tenant, $conferida, $modo, $itens, $plano);
     }
 
+    /** Fixture: revisa antes de estornar; os testes de desatualização guardam o plano explicitamente. */
+    protected function estornarVendaAtual(\App\Services\VendaService $service, int $id, string $motivo, int $solicitante,
+        int $autorizador, int $tenant, bool $conferida, string $modo = 'tudo', array $itens = []): \App\Models\Venda
+    {
+        try {
+            $plano = $service->planoDoEstorno($id, $modo, $itens, $tenant);
+        } catch (\App\Exceptions\RegraDeNegocioException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $plano = null; // Deixar o executor aplicar a recusa original de status, tenant ou autorização.
+        }
+
+        return $service->estornar($id, $motivo, $solicitante, $autorizador, $tenant, $conferida, $modo, $itens, $plano);
+    }
+
     protected function usuarioClinica(string $papel, int $tenant = self::T, bool $comCrmv = true): User
     {
         $crmv = $comCrmv && in_array($papel, ['veterinario', 'dono'], true) ? 'CRMV-SP '.(10000 + ++$this->sequenciaCrmv) : null;

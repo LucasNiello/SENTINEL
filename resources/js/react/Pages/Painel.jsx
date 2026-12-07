@@ -35,7 +35,31 @@ function FormularioClinica({ valores, maxVagas }) {
     </>;
 }
 
-export default function Painel({ abas, aba, indicadores, valores, maxVagas, funcionarios, tutores, total, servicos }) {
+// 29/11: dados da empresa de cada setor (cabeçalho do recibo e nome nos e-mails). POST /painel/empresa/{setor}.
+function FormularioEmpresa({ empresa, setor }) {
+    const { errors, flash } = usePage().props;
+    const form = useForm({ nome_fantasia: empresa.nome_fantasia ?? '', razao_social: empresa.razao_social ?? '', cnpj: empresa.cnpj ?? '', endereco: empresa.endereco ?? '', telefone: empresa.telefone ?? '' });
+    const campo = (nome, rotulo, extra = {}) => <div className="campo">
+        <label htmlFor={`${setor}-${nome}`}>{rotulo}</label>
+        <input id={`${setor}-${nome}`} name={nome} value={form.data[nome]} onChange={(e) => form.setData(nome, e.target.value)} {...extra} />
+    </div>;
+
+    return <form onSubmit={(e) => { e.preventDefault(); form.post(`/painel/empresa/${setor}`, { preserveScroll: true }); }}>
+        <h3>Dados da empresa (aparecem no recibo)</h3>
+        {errors?.empresa && <Aviso tipo="erro" role="alert">{errors.empresa}</Aviso>}
+        <p>{empresa.cadastrada ? 'Estes dados saem no cabeçalho dos recibos deste setor.' : 'Ainda não preenchido: o recibo sai só com o nome padrão do setor.'}</p>
+        <div className="painel-campos">
+            {campo('nome_fantasia', 'Nome fantasia', { required: true, maxLength: 120 })}
+            {campo('razao_social', 'Razão social', { maxLength: 160 })}
+            {campo('cnpj', 'CNPJ', { inputMode: 'numeric', maxLength: 18 })}
+            {campo('endereco', 'Endereço', { maxLength: 200 })}
+            {campo('telefone', 'Telefone', { maxLength: 30 })}
+        </div>
+        <Botao type="submit" variante="primario" disabled={form.processing}>Salvar dados da empresa</Botao>
+    </form>;
+}
+
+export default function Painel({ abas, aba, indicadores, valores, maxVagas, funcionarios, tutores, total, servicos, empresa }) {
     return <Workspace titulo="Painel do Dono">
         <div className="painel-dono">
             <header className="page-header cad-cabecalho">
@@ -54,9 +78,9 @@ export default function Painel({ abas, aba, indicadores, valores, maxVagas, func
                         {c.nota && <small>{c.nota}</small>}
                     </a>)}
                 </div>}
-                {aba === 'clinica' && <FormularioClinica valores={valores} maxVagas={maxVagas} />}
+                {aba === 'clinica' && <><FormularioClinica valores={valores} maxVagas={maxVagas} />{empresa && <FormularioEmpresa empresa={empresa} setor="clinica" />}</>}
                 {aba === 'funcionarios' && <>
-                    <p><a className="botao" href="/supervisao">Supervisores e PINs</a></p>
+                    <p><a className="botao" href="/colaboradores">Gerenciar colaboradores</a></p>
                     <ul className="painel-lista">
                         {funcionarios.length === 0 ? <li>Nenhum funcionário cadastrado.</li> : funcionarios.map((f) => <li key={`${f.nome}-${f.papel}`}>
                             <strong>{f.nome}</strong> · {f.papel}{f.supervisor ? ` · supervisor de ${f.supervisor === 'clinica' ? 'clínica' : 'petshop'}` : ''}
@@ -79,6 +103,7 @@ export default function Painel({ abas, aba, indicadores, valores, maxVagas, func
                             <strong>{s.nome}</strong> · {s.preco}{s.duracao ? ` · ${s.duracao} minutos` : ''}
                         </li>)}
                     </ul>
+                    {empresa && <FormularioEmpresa empresa={empresa} setor="petshop" />}
                 </>}
             </section>
         </div>
