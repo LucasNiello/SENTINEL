@@ -224,7 +224,7 @@ export default function NovaVenda({ categorias = [] }) {
                 proposta.current = { id: f.dados.proposta, chave };
             }
             const r = await enviar('/agente/revisar', { proposta: proposta.current.id, valores: valoresDaVenda() });
-            if (r.dados?.tipo !== 'revisada' || typeof r.dados.token !== 'string') { falhar(frases(r.dados).length ? frases(r.dados) : ['A revisão não passou. Nada foi gravado.']); return; }
+            if (r.dados?.tipo !== 'revisada' || typeof r.dados.token !== 'string') { falhar(frases(r.dados).length ? frases(r.dados) : ['Não foi possível salvar. Nada foi gravado.']); return; }
             token.current = r.dados.token;
             if (r.dados.formulario?.reautenticar) { setErroPin(''); setPedindoPin(true); return; }
             await confirmar(null);
