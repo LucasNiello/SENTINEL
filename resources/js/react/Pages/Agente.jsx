@@ -229,8 +229,8 @@ export default function Agente({ historico = [], propostas = [] }) {
                             <p>Pergunte o que quiser saber ou peça uma ação, do jeito que você falaria.</p>
                             <ol className="agent-passos">
                                 <li><b>01</b><strong>Peça</strong><span>Escreva o que precisa no campo abaixo.</span></li>
-                                <li><b>02</b><strong>Revise</strong><span>Confira os dados e ajuste o que quiser.</span></li>
-                                <li><b>03</b><strong>Confirme</strong><span>Nada é gravado sem a sua confirmação.</span></li>
+                                <li><b>02</b><strong>Confira</strong><span>Veja os dados e ajuste o que quiser.</span></li>
+                                <li><b>03</b><strong>Salve</strong><span>Nada é gravado sem o seu clique em Salvar.</span></li>
                             </ol>
                         </div>}
                         {mensagens.map((mensagem, indice) => mensagem.tira ? <TiraDoHistorico key={indice} tira={mensagem.tira} />

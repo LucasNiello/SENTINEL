@@ -1685,17 +1685,13 @@ class AiAgentService
     /**
      * 25/11: o card dessas tools não tem a etapa Revisar na tela: o Confirmar manda {proposta, valores} direto para
      * /agente/confirmar (AgenteController::confirmarEmUmPasso), que revisa e grava na mesma requisição; conflito (vaga, versão,
-     * CRMV) volta como 422 com o formulário. F0 (27/11): receber, cobrar atendimento e registrar venda também usam
-     * esse contrato. Cancelamentos, estornos, PIN, lote e exclusão seguem com as proteções existentes.
+     * CRMV) volta como 422 com o formulário. 06/12 (decisão do Lucas): vale para TODA escrita, sem botão Revisar em nada:
+     * um botão (Salvar), um clique (ou o segurar de 2 s nas destrutivas). PIN, senha, CRMV, estorno e lote seguem com as
+     * mesmas proteções, conferidas no mesmo pedido.
      */
     public function confirmaEmUmPasso(string $tool): bool
     {
-        return in_array($tool, [
-            'agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento',
-            'receber_cobranca', 'cobrar_atendimento', 'registrar_venda',
-            'dar_entrada_estoque',
-            'editar_cobranca',
-        ], true);
+        return true;
     }
 
     /** Tools cujo Revisar devolve o card refeito com os avisos do que foi revisado (agendar/remarcar: quantos já ocupam o horário). */
