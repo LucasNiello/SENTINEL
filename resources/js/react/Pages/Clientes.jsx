@@ -4,6 +4,7 @@ import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
+import { cancelarProposta, usarCancelarAoSair } from '../Components/usarCartao';
 
 const ESPECIES = { cao: 'Cão', gato: 'Gato', ave: 'Ave', roedor: 'Roedor', reptil: 'Réptil', outro: 'Outro' };
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
@@ -57,6 +58,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
     const [ocupado, setOcupado] = useState(false);
     const [abrindo, setAbrindo] = useState(false);
     const trava = useRef(null);
+    usarCancelarAoSair(cartao?.proposta, trava);
     const atual = useRef(clienteInicial);
     const montado = useRef(true);
     const rolar = useRef(petInicial);
@@ -118,6 +120,7 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
 
     async function abrirCartao(tool, { id, tutor_id } = {}) {
         if (ocupado || trava.current) return;
+        if (cartao) cancelarProposta(cartao.proposta);
         const controller = new AbortController();
         trava.current = controller;
         setOcupado(true);

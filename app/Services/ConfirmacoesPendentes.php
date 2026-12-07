@@ -65,7 +65,7 @@ class ConfirmacoesPendentes
     }
 
     /** Guarda o que a IA propôs como rascunho e devolve o id da proposta. */
-    public function guardarRascunho(Session $sessao, string $tool, array $argumentos, ?array $propostos = null, string $origem = 'agente', ?int $tempoIaMs = null, ?array $loteIds = null): string
+    public function guardarRascunho(Session $sessao, string $tool, array $argumentos, ?array $propostos = null, string $origem = 'agente', ?int $tempoIaMs = null, ?array $loteIds = null, ?string $conversa = null): string
     {
         $proposta = (string) Str::uuid();
 
@@ -81,6 +81,8 @@ class ConfirmacoesPendentes
             ...($tempoIaMs === null ? [] : ['tempo_ia_ms' => $tempoIaMs]),
             // RF03: os ids que o servidor resolveu do filtro do lote, congelados; o Confirmar executa só eles.
             ...($loteIds === null ? [] : ['lote_ids' => array_values(array_map('intval', $loteIds))]),
+            // 07/12: a conversa do chat a que o card pertence; null = card aberto por uma tela (Financeiro, Clientes…).
+            ...($conversa === null ? [] : ['conversa' => $conversa]),
             // R5 (24/11): o rascunho é de quem o abriu. Usuário e tenant do ContextoUsuario, na hora; nunca do navegador.
             'dono_user_id' => (int) app(ContextoUsuario::class)->usuario()->getKey(),
             'dono_tenant_id' => app(ContextoUsuario::class)->tenantId(),
@@ -123,6 +125,29 @@ class ConfirmacoesPendentes
             ->orderBy('id')->get()
             ->map(fn (PropostaAberta $p) => $this->doRegistro($p))
             ->filter(fn ($r) => $r !== null)->values()->all();
+    }
+
+    /**
+     * 07/12 (decisão do Lucas): quando a conversa ou a sessão termina, tudo nela termina. Encerra as propostas abertas do
+     * usuário logado e audita cada uma como "cancelado". Com $conversa, só as daquela conversa ("Nova conversa" e prazo
+     * vencido: o chat aberto em outro aparelho não é tocado); sem ela, todas (entrar e sair do sistema).
+     */
+    public function encerrarAbertas(Session $sessao, AiAgentService $agente, string $motivo, ?string $conversa = null): void
+    {
+        foreach ($this->abertas() as $aberta) {
+            if ($conversa !== null && ($aberta['conversa'] ?? null) !== $conversa) {
+                continue;
+            }
+            $proposta = $aberta['proposta_id'];
+            // Mesma trava do Confirmar e do Cancelar: quem já teve desfecho em outra requisição não é auditada de novo.
+            if (! $this->concluir($proposta)) {
+                continue;
+            }
+            // A auditoria vem antes de apagar a linha: uma falha no apagar não perde o desfecho.
+            $agente->auditarDesfecho($aberta['tool'], self::propostos($aberta), 'cancelado', $motivo, self::origem($aberta),
+                entidadeId: self::entidadeId($aberta), tempoIaMs: self::tempoIa($aberta));
+            $this->encerrar($sessao, $proposta);
+        }
     }
 
     /** O rascunho guardado, só se o dono gravado dentro dele ainda bate com o usuário e o tenant (falha fechada). */
@@ -417,8 +442,8 @@ class ConfirmacoesPendentes
      */
     public function retirarTodas(Session $sessao): array
     {
-        // 29/11: o rascunho mora no banco e não termina por logout nem por pedido novo; sai só ao confirmar, cancelar ou apagar.
-        // Aqui morrem apenas os tokens de segurar da sessão (contrato antigo), sem desfecho: a proposta continua aberta.
+        // O rascunho mora no banco e não termina por pedido novo (o fim da conversa e da sessão é o encerrarAbertas()).
+        // Aqui morrem apenas os tokens de segurar da sessão, sem desfecho: a proposta continua aberta.
         $sessao->forget(self::CHAVE);
 
         return [];

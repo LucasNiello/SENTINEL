@@ -45,8 +45,9 @@ class AgenteController extends Controller
     }
 
     /**
-     * 29/11: o histórico da conversa e as propostas ABERTAS do usuário (tabela propostas_abertas). A proposta não expira e sobrevive a
-     * recarregar, a sair e a "nova conversa": as que a conversa já mostra não se repetem; as demais voltam como card, com Confirmar e Cancelar.
+     * O histórico da conversa e as propostas abertas DESTA conversa. A proposta não expira por tempo e sobrevive ao F5; termina
+     * junto com a conversa (07/12). "propostas" traz só as que o histórico já não mostra (conversa longa); cards de outras telas
+     * e de conversas antigas não aparecem.
      *
      * @return array{historico: list<array<string, mixed>>, propostas: list<array<string, mixed>>}
      */
@@ -55,8 +56,9 @@ class AgenteController extends Controller
         $historico = $this->historicoParaTela($this->conversa->lerParaTela($request->session()), $request->session());
         $naTela = array_filter(array_map(fn ($m) => is_array($m['proposta'] ?? null) ? ($m['proposta']['proposta'] ?? null) : null, $historico));
         $propostas = [];
-        foreach ($this->pendentes->abertas() as $aberta) {
-            if (in_array($aberta['proposta_id'], $naTela, true)) {
+        $conversa = $this->conversa->idAtual($request->session());
+        foreach ($conversa === null ? [] : $this->pendentes->abertas() as $aberta) {
+            if (($aberta['conversa'] ?? null) !== $conversa || in_array($aberta['proposta_id'], $naTela, true)) {
                 continue;
             }
             try {
@@ -325,7 +327,8 @@ class AgenteController extends Controller
         if (($resposta['tipo'] ?? null) === 'confirmacao_pendente') {
             // A sessão guarda a proposta crua; o front só vê CPF/salário/documento mascarados (LGPD).
             $resposta['proposta'] = $this->pendentes->guardarRascunho($request->session(), $resposta['tool'], $resposta['argumentos'], $resposta['propostos'] ?? null,
-                tempoIaMs: $resposta['tempo_ia_ms'] ?? null, loteIds: $resposta['lote_ids'] ?? null);
+                tempoIaMs: $resposta['tempo_ia_ms'] ?? null, loteIds: $resposta['lote_ids'] ?? null,
+                conversa: $this->conversa->idDaConversa($request->session()));
             $this->guardarFotografia($resposta['proposta'], $resposta['tool'], $resposta['argumentos']);
             $resposta['criado_em'] = now()->toIso8601String();
             $this->conversa->vincularProposta($request->session(), $resposta['proposta']);
@@ -374,12 +377,15 @@ class AgenteController extends Controller
     }
 
     /**
-     * "Nova conversa" (26/11; 29/11: NÃO cancela mais as propostas, que ficam no banco e voltam na lista): apaga o que a conversa
-     * guardou (falas, tabelas, cards, lista de posições). Não grava nada de negócio.
+     * "Nova conversa" (07/12): a conversa termina e tudo nela termina: as propostas do chat são canceladas (auditadas) e somem
+     * as falas, tabelas, cards e a lista de posições. Não grava nada de negócio.
      */
     public function nova(Request $request)
     {
         $this->descartarPendencias($request);
+        if (($conversa = $this->conversa->idAtual($request->session())) !== null) {
+            $this->pendentes->encerrarAbertas($request->session(), $this->aiAgentService, 'Conversa encerrada. Nada foi gravado.', $conversa);
+        }
         $this->conversa->esquecer($request->session());
 
         return response()->json(['tipo' => 'ok']);
@@ -983,7 +989,7 @@ class AgenteController extends Controller
         // 01/12 (tela Nova venda): "itens" (carrinho montado na tela) só vale para registrar_venda; o servidor refaz preço,
         // setor e estoque no Revisar, então aqui só se confere o formato.
         $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1',
-            'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
+            'chat' => 'nullable|boolean', 'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
             'itens.*.catalogo_item_id' => 'required|integer|min:1', 'itens.*.quantidade' => 'required|integer|min:1|max:100000']);
 
         if ($validador->fails()) {
@@ -1002,14 +1008,19 @@ class AgenteController extends Controller
         }
 
         if (($resposta['tipo'] ?? null) === 'confirmacao_pendente') {
+            // 07/12: "chat" = o botão foi clicado dentro da conversa: o card faz parte dela.
+            $doChat = (bool) ($dados['chat'] ?? false);
             $resposta['proposta'] = $this->pendentes->guardarRascunho($request->session(), $resposta['tool'], $resposta['argumentos'],
-                $resposta['propostos'] ?? [], 'formulario');
+                $resposta['propostos'] ?? [], 'formulario', conversa: $doChat ? $this->conversa->idDaConversa($request->session()) : null);
             // 25/11: card aberto por tela não vence (null): o front não cria contador (ver ConfirmacoesPendentes::prazoS).
             $resposta['prazo_s'] = ConfirmacoesPendentes::prazoS('formulario');
             $this->guardarFotografia($resposta['proposta'], $resposta['tool'], $resposta['argumentos']);
             $resposta['criado_em'] = now()->toIso8601String();
             $resposta['argumentos'] = AuditoriaService::mascararParaTela($resposta['argumentos']);
             unset($resposta['propostos']);
+            if ($doChat) {
+                $this->conversa->anexarCartao($request->session(), $resposta);
+            }
         }
 
         return response()->json($resposta, $resposta['http_status'] ?? match ($resposta['tipo'] ?? null) {

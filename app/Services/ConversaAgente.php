@@ -3,13 +3,18 @@
 namespace App\Services;
 
 use Illuminate\Contracts\Session\Session;
+use Illuminate\Support\Str;
 
 /** Contexto textual limitado; propostas nunca são registradas como ações executadas. */
 class ConversaAgente
 {
     private const CHAVE = 'agente_conversa';
-    private const MAX_MENSAGENS = 16; // contexto limitado, sem marcadores internos enviados à IA
-    private const MAX_CARACTERES = 8000;
+    // 07/12 (decisão do Lucas): trabalho com continuidade não cabe em 16 mensagens. A tela guarda bem mais do que a IA recebe
+    // (cada chamada reenvia o contexto da IA e custa tokens).
+    private const MAX_MENSAGENS = 200;
+    private const MAX_CARACTERES = 100000;
+    private const MAX_MENSAGENS_IA = 60;
+    private const MAX_CARACTERES_IA = 30000;
     private const AVISO_PROPOSTA = 'Proposta pendente de confirmação humana. Nenhuma escrita foi executada.';
     private const CHAVE_LISTA = 'agente_ultima_lista'; // P-C1
     private const PRAZO_LISTA_S = 1800;
@@ -48,7 +53,55 @@ class ConversaAgente
         return $this->lerTudo($sessao);
     }
 
-    /** "Nova conversa" e fim do prazo: some o que a tela guarda e a lista de posições. As propostas abertas são descartadas por quem chama. */
+    /** 07/12: o id da conversa deste usuário que já passou do prazo e ainda está na sessão; senão null. */
+    public function idVencido(Session $sessao): ?string
+    {
+        $dados = $sessao->get(self::CHAVE);
+        if (! is_array($dados)) {
+            return null;
+        }
+
+        return ($dados['identidade'] ?? null) === $this->identidade() && is_string($dados['id'] ?? null)
+            && now()->getTimestamp() - (int) ($dados['em'] ?? now()->getTimestamp()) > self::PRAZO_CONVERSA_S ? $dados['id'] : null;
+    }
+
+    /** 07/12: o id da conversa em andamento; null se não há (nova, vencida ou de outro usuário). As propostas do chat levam este id. */
+    public function idAtual(Session $sessao): ?string
+    {
+        $this->lerTudo($sessao);
+        $id = $sessao->get(self::CHAVE.'.id');
+
+        return is_string($id) ? $id : null;
+    }
+
+    /** O id da conversa em andamento, criando a conversa (vazia) se ainda não há. */
+    public function idDaConversa(Session $sessao): string
+    {
+        if (($id = $this->idAtual($sessao)) !== null) {
+            return $id;
+        }
+        $this->gravar($sessao, $this->lerTudo($sessao));
+
+        return (string) $sessao->get(self::CHAVE.'.id');
+    }
+
+    /**
+     * 07/12: card aberto por um botão do próprio chat ("Editar" numa tabela ou ficha): entra na conversa, para o F5 trazê-lo
+     * no mesmo lugar. É "interno": a IA não o recebe.
+     *
+     * @param  array<string, mixed>  $resposta  a confirmação pendente já mascarada
+     */
+    public function anexarCartao(Session $sessao, array $resposta): void
+    {
+        $mensagens = $this->lerTudo($sessao);
+        $mensagens[] = ['role' => 'assistant', 'content' => '', 'interno' => true, 'proposta' => $resposta['proposta'],
+            'resumo' => $this->resumoDaProposta($resposta),
+            'titulo' => mb_substr(is_string($resposta['formulario']['titulo'] ?? null) ? $resposta['formulario']['titulo'] : 'Ação proposta', 0, 120),
+            'hora' => now()->format('H:i'), 'tela' => ['tipo' => 'proposta', 'dados' => $resposta]];
+        $this->gravar($sessao, $this->aparar(array_slice($mensagens, -self::MAX_MENSAGENS)));
+    }
+
+    /** "Nova conversa" e fim do prazo: some o que a tela guarda e a lista de posições. As propostas abertas são encerradas por quem chama. */
     public function esquecer(Session $sessao): void
     {
         $sessao->forget(self::CHAVE);
@@ -79,7 +132,9 @@ class ConversaAgente
 
     private function gravar(Session $sessao, array $mensagens): void
     {
-        $sessao->put(self::CHAVE, ['identidade' => $this->identidade(), 'mensagens' => array_values($mensagens), 'em' => now()->getTimestamp()]);
+        $atual = $sessao->get(self::CHAVE, []);
+        $id = ($atual['identidade'] ?? null) === $this->identidade() && is_string($atual['id'] ?? null) ? $atual['id'] : (string) Str::uuid();
+        $sessao->put(self::CHAVE, ['identidade' => $this->identidade(), 'id' => $id, 'mensagens' => array_values($mensagens), 'em' => now()->getTimestamp()]);
     }
 
     public function ler(Session $sessao): array
@@ -97,9 +152,18 @@ class ConversaAgente
         // A IA recebe só o texto: o que a tela guardou (tabela, card) nunca vai junto.
         $todas = array_map(fn ($m) => array_diff_key($m, ['tela' => 1]), $todas);
 
-        return array_values(array_filter($todas, fn ($m) =>
+        $paraIa = array_values(array_filter($todas, fn ($m) =>
             ! ($m['interno'] ?? false)
             && ! (($m['role'] ?? null) === 'assistant' && in_array($m['content'] ?? null, $internosLegados, true))));
+
+        // 07/12: a IA recebe a parte mais recente, dentro do teto dela, começando sempre por uma fala do usuário.
+        $paraIa = array_slice($paraIa, -self::MAX_MENSAGENS_IA);
+        while ($paraIa !== [] && ((($paraIa[0]['role'] ?? null) !== 'user')
+            || array_sum(array_map(fn ($m) => mb_strlen($m['content'] ?? ''), $paraIa)) > self::MAX_CARACTERES_IA)) {
+            array_shift($paraIa);
+        }
+
+        return $paraIa;
     }
 
     public function guardar(Session $sessao, string $mensagem, array $resposta): void
@@ -343,7 +407,10 @@ class ConversaAgente
             if ($bytes() <= self::MAX_BYTES_TELA) {
                 break;
             }
-            unset($mensagens[$i]['tela']);
+            // O card ainda aberto nunca perde a tela (senão viraria "tira pendente" mais um card repetido).
+            if (($mensagens[$i]['tela']['tipo'] ?? null) !== 'proposta') {
+                unset($mensagens[$i]['tela']);
+            }
         }
 
         return $mensagens;
@@ -352,7 +419,8 @@ class ConversaAgente
     private function acrescentar(Session $sessao, string $mensagem, string $texto, bool $interno = false, array $extra = []): void
     {
         // Guarda também as falas internas que têm o que a tela mostrar (ler() as esconde da IA).
-        $historico = array_values(array_filter($this->lerTudo($sessao), fn ($m) => ! ($m['interno'] ?? false) || isset($m['tela'])));
+        // O card aberto pelo chat é interno mas tem título: a tira dele fica depois de finalizado.
+        $historico = array_values(array_filter($this->lerTudo($sessao), fn ($m) => ! ($m['interno'] ?? false) || isset($m['tela']) || isset($m['titulo'])));
         $historico[] = ['role' => 'user', 'content' => $this->sanitizar($mensagem)];
         $historico[] = ['role' => 'assistant', 'content' => $this->sanitizar($texto), ...$extra];
         if ($interno) $historico[array_key_last($historico)]['interno'] = true;
