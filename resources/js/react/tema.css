@@ -653,9 +653,32 @@ html[data-tema] .crmv-tag {color: var(--cor-texto-suave); letter-spacing: .06em;
 html[data-tema] .prontuario-form {display: grid; gap: 16px; max-width: 880px; margin: 0 0 24px}
 html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px}
 @media (max-width: 599px) {html[data-tema] .prontuario-form__linha {grid-template-columns: minmax(0, 1fr)}}
-html[data-tema] .prontuario-form textarea, html[data-tema] .prontuario-conferencia textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
+html[data-tema] .prontuario-form textarea, html[data-tema] .modal-assinatura textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
 html[data-tema] .prontuario-form textarea:disabled, html[data-tema] .prontuario-form select:disabled, html[data-tema] .prontuario-form input:disabled {background: var(--cor-superficie-suave); color: var(--cor-texto); opacity: 1; cursor: default}
-html[data-tema] .prontuario-conferencia {display: grid; gap: 12px; max-width: 520px; padding: 16px 20px; margin: 0 0 24px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-atencao); border-radius: var(--raio); background: var(--cor-superficie)}
+/* 08/12: janela de assinatura e adendo. Borda de risco de escrita à esquerda; sem animação (bancada). */
+html[data-tema] .modal-assinatura {width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-bottom: 200px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-atencao); border-radius: var(--raio); background: var(--cor-superficie); color: var(--cor-texto)}
+html[data-tema] .modal-assinatura::backdrop {background: rgba(0, 0, 0, .65)}
+html:has(.modal-assinatura[open]) {overflow: hidden}
+html[data-tema] .modal-assinatura form {display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px 24px 24px}
+html[data-tema] .modal-assinatura :is(h2, p, dl, dd, .campo, .aviso) {margin: 0}
+html[data-tema] .modal-assinatura h2 {font-size: 1.35rem; line-height: 1.3}
+.modal-assinatura__topo {display: grid; gap: 8px}
+.modal-assinatura__resumo {display: grid; gap: 2px; font-size: 15px}
+.modal-assinatura__resumo > div {display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px}
+html[data-tema] .modal-assinatura__resumo dt {color: var(--cor-texto-suave)}
+.modal-assinatura__resumo dd {overflow-wrap: anywhere}
+html[data-tema] .modal-assinatura__assinante {display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 12px; padding: 8px 14px; border: 1px solid var(--cor-borda); border-radius: 8px; background: var(--cor-superficie-suave); overflow-wrap: anywhere}
+html[data-tema] .modal-assinatura__assinante > span:first-child {grid-column: 1 / -1; font: 12px var(--fonte-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--cor-texto-suave)}
+html[data-tema] .modal-assinatura .campo input {width: 100%; box-sizing: border-box; min-height: 44px}
+html[data-tema] .modal-assinatura__rodape {position: sticky; bottom: 0; display: grid; gap: 8px; margin: 0 -24px -24px; padding: 12px 24px 16px; border-top: 1px solid var(--cor-borda); background: var(--cor-superficie)}
+.modal-assinatura__acoes {display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px}
+html[data-tema] .modal-assinatura__acoes .botao {min-height: 44px; justify-content: center}
+@media (max-width: 479px) {
+    html[data-tema] .modal-assinatura form {gap: 12px; padding: 16px}
+    html[data-tema] .modal-assinatura__rodape {gap: 8px; margin: 0 -16px -16px; padding: 10px 16px 14px}
+    .modal-assinatura__acoes .botao--primario {flex: 1}
+    html[data-tema] .modal-assinatura__acoes .botao {min-width: 0; padding-inline: 12px}
+}
 html[data-tema] .prontuario__adendos-lista {list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px}
 html[data-tema] .prontuario__abrir {margin-left: auto; min-height: 36px; padding: 4px 12px; font-size: 14px}
 
