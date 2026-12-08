@@ -28,8 +28,8 @@ class TelasDaClinicaTest extends TestCase
     {
         $this->logarComo('recepcao', 3);
         $entidades = $this->get('/cadastros')->assertOk()->viewData('entidades');
-        $this->assertSame(['criar_tutor', 'criar_pet', null], [$entidades['tutores']['criar'], $entidades['pets']['criar'], $entidades['catalogo']['criar']],
-            'recepção cadastra tutor e pet, mas o catálogo (preços) é só do dono');
+        $this->assertSame(['criar_tutor', 'criar_pet', 'criar_item_catalogo'], [$entidades['tutores']['criar'], $entidades['pets']['criar'], $entidades['catalogo']['criar']],
+            'a recepção cadastra tutores, pets e itens do próprio setor');
 
         $this->logarComo('dono', 3);
         $this->assertSame('criar_item_catalogo', $this->get('/cadastros')->viewData('entidades')['catalogo']['criar']);

@@ -103,10 +103,11 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/agenda/disponibilidade', [ClinicaTelasController::class, 'disponibilidade'])->middleware('throttle:120,1,agenda-calendario');
 
         Route::post('/agente/comando', [AgenteController::class, 'processar'])->middleware('throttle:agente');
-        Route::post('/agente/confirmar', [AgenteController::class, 'confirmar'])->middleware('throttle:agente-confirmar');
+        // Salvar e Nova conversa escrevem na mesma sessão. Serializar evita que uma aba restaure o histórico encerrado.
+        Route::post('/agente/confirmar', [AgenteController::class, 'confirmar'])->middleware('throttle:agente-confirmar')->block(120, 30);
         Route::post('/agente/revisar', [AgenteController::class, 'revisar'])->middleware('throttle:agente-sem-ia');
         Route::post('/agente/cancelar', [AgenteController::class, 'cancelar'])->middleware('throttle:agente-sem-ia');
-        Route::post('/agente/nova', [AgenteController::class, 'nova'])->middleware('throttle:agente-sem-ia');
+        Route::post('/agente/nova', [AgenteController::class, 'nova'])->middleware('throttle:agente-sem-ia')->block(120, 30);
         // 25/11: cancelar agendamentos em lote, só com os ids MARCADOS numa lista que o usuário viu (nunca às cegas).
         Route::post('/agente/agenda/cancelar-lote', [AgendaLoteController::class, 'cancelar'])->middleware('throttle:agente-sem-ia');
         Route::post('/agente/agenda/remarcar-lote', [AgendaLoteController::class, 'remarcar'])->middleware('throttle:agente-sem-ia');
