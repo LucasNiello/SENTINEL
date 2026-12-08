@@ -1422,6 +1422,36 @@ class AgendaService
     }
 
     /**
+     * A busca reduzida ao dia dito e às palavras que são nome de pet ou de tutor do tenant (saem hora, serviço e
+     * profissional). Vazia quando falta o dia ou o nome: aí não há o que sugerir.
+     */
+    public function buscaSoPeloDia(?string $busca, int $tenantId): string
+    {
+        [$texto, $quando] = $this->separarQuando((string) $busca);
+        if (! isset($quando['dia'])) {
+            return '';
+        }
+
+        $nomes = array_values(array_filter($this->palavrasDaBusca($texto), fn (string $palavra) => $this->comColunasDaAgenda(Agendamento::query())
+            ->where('agendamentos.tenant_id', $tenantId)
+            ->where(function ($grupo) use ($palavra) {
+                $grupo->where(fn ($um) => $this->nomeContem($um, $palavra, 'pets.nome'))
+                    ->orWhere(fn ($um) => $this->nomeContem($um, $palavra, 'tutores.nome'));
+            })
+            ->exists()));
+
+        if ($nomes === []) {
+            return '';
+        }
+
+        $data = isset($quando['mes'])
+            ? sprintf('%02d/%02d', $quando['dia'], $quando['mes']).(isset($quando['ano']) ? '/'.$quando['ano'] : '')
+            : 'dia '.$quando['dia'];
+
+        return implode(' ', $nomes).' '.$data;
+    }
+
+    /**
      * Separa da busca o dia e a hora em que o agendamento ESTÁ marcado ("Zeus consulta 16/12 15h"): dd/mm(/aaaa), "dia 16",
      * "15h", "15h30" e "15:30". O horário gravado é o local (app.timezone). Devolve o texto que sobra e o que foi reconhecido.
      *

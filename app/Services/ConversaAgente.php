@@ -213,6 +213,8 @@ class ConversaAgente
             'versoes' => $lista['versoes'] ?? [],
             // 26/11: remarcar em lote: o horário proposto de cada linha (id → AAAA-MM-DD HH:MM), congelado pelo servidor.
             'novos' => $lista['novos'] ?? [],
+            // O pedido do chat que gerou a lista de escolha ("amanhã depois das 12h"): aplicado no "Escolher".
+            'pedido' => $lista['pedido'] ?? null,
         ]);
     }
 
@@ -246,7 +248,7 @@ class ConversaAgente
             return null;
         }
 
-        return ['entidade' => $lista['entidade'] ?? null, 'linhas' => $lista['linhas'] ?? [], 'selecionavel' => $selecionavel, 'versoes' => $lista['versoes'] ?? [], 'novos' => $lista['novos'] ?? []];
+        return ['entidade' => $lista['entidade'] ?? null, 'linhas' => $lista['linhas'] ?? [], 'selecionavel' => $selecionavel, 'versoes' => $lista['versoes'] ?? [], 'novos' => $lista['novos'] ?? [], 'pedido' => $lista['pedido'] ?? null];
     }
 
     /** Uma tabela com checkboxes só vale para UM envio: depois de gravar, some (reenviar o mesmo pedido não cancela de novo). */

@@ -57,7 +57,7 @@ class IsolamentoDeTenantTest extends TestCase
             'CatalogoService::restaurarDaLixeira', 'CatalogoService::excluirDefinitivo',
             'AgendaService::agendar', 'AgendaService::motivoParaNaoAgendar', 'AgendaService::alterarStatus',
             'AgendaService::motivoParaNaoAlterarStatus', 'AgendaService::buscarPorFiltro', 'AgendaService::buscarAvancado', 'AgendaService::sanearFiltros', 'AgendaService::sentidoEfetivo', 'AgendaService::localizarEmAberto',
-            'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar',
+            'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar', 'AgendaService::buscaSoPeloDia',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
             'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
             'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote',
@@ -262,6 +262,12 @@ class IsolamentoDeTenantTest extends TestCase
                 $agendamento = $this->agendado();
                 $this->assertStringStartsWith('Não encontrei', (string) $agenda->motivoParaNaoRemarcar($agendamento->id, '2030-01-10 10:00', self::B));
                 $this->assertNull($agenda->motivoParaNaoRemarcar($agendamento->id, '2030-01-10 10:00', self::T), 'no tenant dono, a remarcação vale');
+            },
+            'AgendaService::buscaSoPeloDia' => function () use ($agenda) {
+                $agendamento = $this->agendado();
+                $busca = 'thor banho '.$agendamento->inicio->format('d/m').' 23h';
+                $this->assertSame('thor '.$agendamento->inicio->format('d/m'), $agenda->buscaSoPeloDia($busca, self::T));
+                $this->assertSame('', $agenda->buscaSoPeloDia($busca, self::B));
             },
             'AgendaService::localizarParaRemarcar' => function () use ($agenda) {
                 $agendamento = $this->agendado();

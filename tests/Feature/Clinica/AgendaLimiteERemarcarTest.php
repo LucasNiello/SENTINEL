@@ -358,6 +358,38 @@ class AgendaLimiteERemarcarTest extends TestCase
             ->assertJsonPath('formulario.ficha.agendamento_id', $novo->id);
     }
 
+    public function test_escolher_na_lista_aplica_o_horario_pedido_e_o_que_nao_bate_mostra_o_dia(): void
+    {
+        $this->logarComo('recepcao', self::T);
+        $thor = $this->pet(null, self::T, ['nome' => 'Thor']);
+        $consulta = $this->item(['nome_comercial' => 'Consulta']);
+        $marcar = fn (string $inicio) => $this->agendamentoDireto($thor, $this->vet, $consulta, ['inicio' => $inicio, 'fim' => substr($inicio, 0, 14).'45', 'status' => 'agendado']);
+        $manha = $marcar('2026-11-11 09:00');
+        $tarde = $marcar('2026-11-11 14:00');
+
+        $this->comando('remarcar_agendamento', ['busca' => 'Thor 11/11', 'inicio' => '2026-11-16 10:00'])->assertOk()
+            ->assertJsonPath('tipo', 'resultado_leitura')->assertJsonCount(2, 'resultado');
+        $this->postJson('/agente/formulario', ['tool' => 'remarcar_agendamento', 'id' => $tarde->id, 'chat' => true])->assertOk()
+            ->assertJsonPath('argumentos.id', $tarde->id)->assertJsonPath('argumentos.inicio', '2026-11-16 10:00');
+        $this->assertSame('2026-11-16 10:00', \App\Models\PropostaAberta::query()->latest('id')->first()->conteudo['propostos']['inicio'] ?? null, 'o que a IA pediu fica na proposta, para a auditoria');
+
+        // Botão de uma tela (sem "chat"): o pedido da conversa não entra no card.
+        $this->postJson('/agente/formulario', ['tool' => 'remarcar_agendamento', 'id' => $tarde->id])->assertOk()
+            ->assertJsonPath('argumentos.inicio', fn ($inicio) => ! str_starts_with((string) $inicio, '2026-11-16'));
+        // Nome que não existe, no mudar o status: nada de listar agendamentos de outros pets.
+        $this->comando('alterar_status_agendamento', ['busca' => 'Thorr 11/11 17h', 'novo_status' => 'cancelado'])->assertJsonPath('tipo', 'erro');
+
+        // Hora e serviço que não existem nesse dia: mostra o dia do pet em lista, mesmo com uma linha só, nunca a ficha.
+        $this->comando('remarcar_agendamento', ['busca' => 'Thor banho 11/11 17h'])->assertOk()
+            ->assertJsonPath('tipo', 'resultado_leitura')->assertJsonCount(2, 'resultado')
+            ->assertJsonPath('aviso', fn (string $m) => str_contains($m, 'Não achei'));
+        $manha->update(['status' => 'cancelado']);
+        $this->comando('remarcar_agendamento', ['busca' => 'Thor 11/11 17h'])->assertOk()
+            ->assertJsonPath('tipo', 'resultado_leitura')->assertJsonCount(1, 'resultado');
+        $this->comando('remarcar_agendamento', ['busca' => 'Mel 11/11 17h'])->assertJsonPath('tipo', 'erro');
+        $this->assertSame('2026-11-11 14:00', $tarde->fresh()->inicio->format('Y-m-d H:i'), 'nada foi gravado');
+    }
+
     // ---------------------------------------------------------------- remarcar (agente, card e papéis)
 
     public function test_remarcar_pelo_agente_edita_o_existente_com_card_de_so_o_inicio_e_confirma(): void
