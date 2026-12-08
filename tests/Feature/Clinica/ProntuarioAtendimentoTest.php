@@ -187,8 +187,8 @@ class ProntuarioAtendimentoTest extends TestCase
         $meu = $this->agendamentoDireto($pet, $vet, $this->item(), ['inicio' => now()->setTime(10, 0), 'fim' => now()->setTime(10, 30), 'status' => 'agendado']);
         $deOutro = $this->agendamentoDireto($pet, $outro, $this->item(), ['inicio' => now()->setTime(11, 0), 'fim' => now()->setTime(11, 30), 'status' => 'agendado']);
 
-        $this->get('/agenda')->assertOk()->assertInertia(fn ($x) => $x->where('temAtender', true)->where('usuario.crmv', $vet->crmv));
-        $this->get('/agenda')->assertInertia(fn ($x) => $x
+        $this->get('/agenda?escopo=geral')->assertOk()->assertInertia(fn ($x) => $x->where('temAtender', true)->where('usuario.crmv', $vet->crmv));
+        $this->get('/agenda?escopo=geral')->assertInertia(fn ($x) => $x
             ->where('dias.0.linhas', fn ($ls) => collect($ls)->firstWhere('id', $meu->id)['atender']['pet_id'] === $pet->id
                 && collect($ls)->firstWhere('id', $deOutro->id)['atender'] === null));
     }

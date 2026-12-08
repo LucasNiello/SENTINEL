@@ -62,6 +62,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     const form = useRef(null);
     const autorizacao = useRef(null);
     const [processando, setProcessando] = useState(false);
+    const [salvando, setSalvando] = useState(false); // só o Salvar mostra o farol, não o Cancelar
     const [erro, setErro] = useState('');
     const [encerrado, setEncerrado] = useState(false);
     const [fechamento, setFechamento] = useState(null);
@@ -111,7 +112,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             && !autorizacao.current?.validar()) return false;
         const controller = new AbortController();
         trava.current = controller;
-        setProcessando(true);
+        setProcessando(true); setSalvando(acao === 'confirmar');
         definirOcupado(true);
         setErro('');
         const corpo = acao === 'revisar' ? { proposta: proposta.proposta, valores: coletarValores(dados.formulario?.campos ?? [], atuais) }
@@ -256,7 +257,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             delete corpo.senha_admin;
             clearTimeout(timeout);
             trava.current = null;
-            if (montado.current) { setProcessando(false); definirOcupado(false); if (!pinRecusado) setPedindoPin(false); }
+            if (montado.current) { setProcessando(false); setSalvando(false); definirOcupado(false); if (!pinRecusado) setPedindoPin(false); }
         }
     }
 
@@ -354,7 +355,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!loteComErro && <Botao variante={precisaSegurar ? 'perigo' : 'primario'} className="btn-confirmar" disabled={ocupado || restantePin > 0}
-                segurar={precisaSegurar} aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}
+                segurar={precisaSegurar} carregando={salvando} aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}
                 onClick={() => executar('confirmar')}>Salvar</Botao>}
             <Botao variante="fantasma" className="btn-cancelar" disabled={ocupado} onClick={() => executar('cancelar')}>Cancelar</Botao>
         </div>}

@@ -256,8 +256,13 @@ class AgendaService
         if ($quando === null && $semPeriodoPedido && $ordem === null && $limite !== null && ! $fechado && $tipo === 'marcado' && ! isset($f['id']) && $sentido === 'asc') {
             $quando = 'futuro';
         }
+        // 08/12: busca da TELA (pet, tutor ou ID), fora dos parâmetros da tool: a IA não a vê. Olha o histórico todo, do mais recente.
+        $busca = app(RecorteDaTela::class)->ler()['busca'] ?? null;
+        if ($busca !== null) {
+            $sentido = 'desc';
+        }
         // O pedido já se limita sozinho: sem período, a consulta olha o histórico todo (o teto e o "quantos" seguram o tamanho).
-        $limitaSozinho = $tipo !== 'marcado' || $ordem !== null || $limite !== null || $quando !== null || isset($f['id'])
+        $limitaSozinho = $busca !== null || $tipo !== 'marcado' || $ordem !== null || $limite !== null || $quando !== null || isset($f['id'])
             || in_array($status, ['realizado', 'faltou', 'cancelado'], true);
         if ($ini === null && $fim === null && ! $limitaSozinho) {
             $inicioDia = CarbonImmutable::now($fuso)->startOfDay();
@@ -297,6 +302,7 @@ class AgendaService
             ->tap(fn (Builder $q) => $this->comPalavrasDoNome($q, $texto('profissional'), 'users.name'))
             ->when($status !== null, fn ($q) => $q->where('agendamentos.status', $status))
             ->when(in_array($f['origem'] ?? null, Agendamento::ORIGENS, true), fn ($q) => $q->where('agendamentos.origem', $f['origem']))
+            ->when($busca !== null, fn ($q) => $this->buscarNaTela($q, $busca, 'agendamentos.id', ['pets.nome', 'tutores.nome']))
             ->when(in_array($f['cobrado'] ?? null, ['sim', 'nao'], true), function ($q) use ($f, $tenantId) {
                 $existe = fn ($sub) => $sub->select(DB::raw(1))->from('cobrancas')->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')
                     ->where('cobrancas.tenant_id', $tenantId)->where('cobrancas.status', '!=', 'cancelada');
@@ -381,20 +387,38 @@ class AgendaService
         return ['dom' => 0, 'seg' => 1, 'ter' => 2, 'qua' => 3, 'qui' => 4, 'sex' => 5, 'sab' => 6][$chave] ?? null;
     }
 
+    /** Quantos candidatos a lista de escolha mostra; os localizadores trazem um a mais para ela saber que há outros. */
+    public const LIMITE_DA_ESCOLHA = 6;
+
     /**
-     * Para mudar o status: agendamento ainda em aberto (agendado ou confirmado), por id ou pelo nome do pet. Até 6.
+     * Para mudar o status: agendamento ainda em aberto (agendado ou confirmado), por id ou pelo que o usuário disse.
      * $setores (15/11): só os setores que o papel vê na agenda; fora deles o agendamento é tratado como inexistente.
      * Cada um vem com as colunas da tabela da agenda (lista de escolha igual à da agenda).
      */
     public function localizarEmAberto(?int $id, ?string $busca, int $tenantId, ?array $setores = null): Collection
     {
-        return $this->comColunasDaAgenda(Agendamento::query())
+        [$nome, $quando] = $this->separarQuando((string) $busca);
+        $palavras = $this->palavrasDaBusca($nome);
+        // Nome curto ("Bo") não vira palavra: procura o texto inteiro.
+        if ($palavras === [] && $nome !== '') {
+            $palavras = [$nome];
+        }
+        if (! $id && $palavras === [] && $quando === []) {
+            return new Collection;
+        }
+
+        $consulta = $this->comColunasDaAgenda(Agendamento::query())
             ->where('agendamentos.tenant_id', $tenantId)
             ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereIn('agendamentos.status', array_keys(self::TRANSICOES))
-            ->when($id, fn ($query) => $query->where('agendamentos.id', $id), fn ($query) => $this->nomeContem($query, (string) $busca, 'pets.nome'))
-            ->orderBy('agendamentos.inicio')
-            ->limit(6)
+            ->when($id, fn ($query) => $query->where('agendamentos.id', $id));
+        if (! $id) {
+            $this->filtrarPorQuando($consulta, $quando);
+            $this->filtrarPorPalavras($consulta, $palavras);
+        }
+
+        return $this->futurosPrimeiro($consulta)
+            ->limit(self::LIMITE_DA_ESCOLHA + 1)
             ->get($this->selecaoDaAgenda())
             ->each(fn (Agendamento $a) => $this->horarioNaLinha($a));
     }
@@ -524,6 +548,19 @@ class AgendaService
         }
 
         return ['servico' => $servico, 'inicio' => $inicio, 'fim' => $fim, 'origem' => $origem, 'profissional_id' => (int) $dados['profissional_id']];
+    }
+
+    /**
+     * Quem atende nos setores informados (contas ativas do tenant), para o filtro por profissional da tela da Agenda.
+     *
+     * @return array<int, array{id: int, nome: string}>
+     */
+    public function profissionaisDosSetores(array $setores, int $tenantId): array
+    {
+        $papeis = array_merge(...array_values(array_intersect_key(self::PROFISSIONAIS, array_flip($setores))) ?: [[]]);
+
+        return User::query()->where('tenant_id', $tenantId)->where('ativo', true)->whereIn('papel', $papeis)->orderBy('name')
+            ->get(['id', 'name'])->map(fn (User $u) => ['id' => (int) $u->id, 'nome' => (string) $u->name])->all();
     }
 
     /** Os profissionais do setor no tenant, em ordem de id (a ordem única de trava e de desempate). @return int[] */
@@ -944,7 +981,8 @@ class AgendaService
      */
     public function localizarParaRemarcar(?int $id, ?string $busca, int $tenantId, ?array $setores = null): Collection
     {
-        $palavras = $id ? [] : $this->palavrasDaBusca((string) $busca);
+        [$texto, $quando] = $this->separarQuando($id ? '' : (string) $busca);
+        $palavras = $this->palavrasDaBusca($texto);
 
         // "O último", "o mais recente": ordem de criação, não palavra para casar com nome. Sobram as demais palavras como filtro.
         $maisRecente = ! $id && $this->pedeOMaisRecente($palavras);
@@ -952,7 +990,7 @@ class AgendaService
             $palavras = array_values(array_filter($palavras, fn (string $p) => ! in_array(Str::ascii($p), self::PALAVRAS_DO_MAIS_RECENTE, true)));
         }
 
-        if (! $id && ! $maisRecente && $palavras === []) {
+        if (! $id && ! $maisRecente && $palavras === [] && $quando === []) {
             return new Collection;
         }
 
@@ -961,19 +999,14 @@ class AgendaService
             ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereIn('agendamentos.status', array_keys(self::TRANSICOES))
             ->when($id, fn ($query) => $query->where('agendamentos.id', $id));
+        $this->filtrarPorQuando($consulta, $quando);
 
-        foreach ($palavras as $palavra) {
-            $consulta->where(function ($grupo) use ($palavra) {
-                foreach (['pets.nome', 'tutores.nome', 'catalogo_itens.nome_comercial', 'users.name'] as $coluna) {
-                    $grupo->orWhere(fn ($um) => $this->nomeContem($um, $palavra, $coluna));
-                }
-            });
-        }
+        $this->filtrarPorPalavras($consulta, $palavras);
 
-        // O mais recente é UM só (o último criado em aberto); a busca comum devolve até 6 por data.
+        // O mais recente é UM só (o último criado em aberto); a busca comum traz os de hoje em diante primeiro.
         $consulta = $maisRecente
             ? $consulta->orderByDesc('agendamentos.created_at')->orderByDesc('agendamentos.id')->limit(1)
-            : $consulta->orderBy('agendamentos.inicio')->limit(6);
+            : $this->futurosPrimeiro($consulta)->limit(self::LIMITE_DA_ESCOLHA + 1);
 
         return $consulta
             ->get($this->selecaoDaAgenda())
@@ -982,6 +1015,26 @@ class AgendaService
                 $a->setAttribute('resumo', $a->getAttribute('pet').' · '.$a->getAttribute('servico').' · '.$a->getAttribute('profissional')
                     .' · '.$a->inicio->format('d/m H:i'));
             });
+    }
+
+    /** Cada palavra precisa aparecer no nome do pet, do tutor, do serviço ou do profissional. */
+    private function filtrarPorPalavras(Builder $consulta, array $palavras): void
+    {
+        foreach ($palavras as $palavra) {
+            $consulta->where(function ($grupo) use ($palavra) {
+                foreach (['pets.nome', 'tutores.nome', 'catalogo_itens.nome_comercial', 'users.name'] as $coluna) {
+                    $grupo->orWhere(fn ($um) => $this->nomeContem($um, $palavra, $coluna));
+                }
+            });
+        }
+    }
+
+    /** De hoje em diante primeiro, depois os passados ainda em aberto; em cada grupo, por data. */
+    private function futurosPrimeiro(Builder $consulta): Builder
+    {
+        $hoje = CarbonImmutable::now((string) config('app.timezone'))->startOfDay()->format('Y-m-d H:i:s');
+
+        return $consulta->orderByRaw('case when agendamentos.inicio >= ? then 0 else 1 end', [$hoje])->orderBy('agendamentos.inicio');
     }
 
     /** Palavras que dizem "o último criado" (sem acento) e as de enfeite que vêm junto ("o último agendamento que criei"). */
@@ -1286,7 +1339,7 @@ class AgendaService
     /** @return string[] */
     private function selecaoDaAgenda(): array
     {
-        return ['agendamentos.*', 'pets.nome as pet', 'tutores.nome as tutor', 'catalogo_itens.nome_comercial as servico', 'users.name as profissional'];
+        return ['agendamentos.*', 'pets.nome as pet', 'tutores.nome as tutor', 'tutores.id as tutor_numero', 'catalogo_itens.nome_comercial as servico', 'users.name as profissional'];
     }
 
     /** "16/11/2026 09:00–10:00": o mesmo texto da coluna "horario" da consulta da agenda. */
@@ -1409,6 +1462,80 @@ class AgendaService
         $palavras = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($busca), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         return array_values(array_unique(array_filter($palavras, fn (string $p) => mb_strlen($p) >= 3 && ! in_array($p, $ignoradas, true))));
+    }
+
+    /**
+     * A busca reduzida ao dia dito e às palavras que são nome de pet ou de tutor do tenant (saem hora, serviço e
+     * profissional). Vazia quando falta o dia ou o nome: aí não há o que sugerir.
+     */
+    public function buscaSoPeloDia(?string $busca, int $tenantId): string
+    {
+        [$texto, $quando] = $this->separarQuando((string) $busca);
+        if (! isset($quando['dia'])) {
+            return '';
+        }
+
+        $nomes = array_values(array_filter($this->palavrasDaBusca($texto), fn (string $palavra) => $this->comColunasDaAgenda(Agendamento::query())
+            ->where('agendamentos.tenant_id', $tenantId)
+            ->where(function ($grupo) use ($palavra) {
+                $grupo->where(fn ($um) => $this->nomeContem($um, $palavra, 'pets.nome'))
+                    ->orWhere(fn ($um) => $this->nomeContem($um, $palavra, 'tutores.nome'));
+            })
+            ->exists()));
+
+        if ($nomes === []) {
+            return '';
+        }
+
+        $data = isset($quando['mes'])
+            ? sprintf('%02d/%02d', $quando['dia'], $quando['mes']).(isset($quando['ano']) ? '/'.$quando['ano'] : '')
+            : 'dia '.$quando['dia'];
+
+        return implode(' ', $nomes).' '.$data;
+    }
+
+    /**
+     * Separa da busca o dia e a hora em que o agendamento ESTÁ marcado ("Zeus consulta 16/12 15h"): dd/mm(/aaaa), "dia 16",
+     * "15h", "15h30" e "15:30". O horário gravado é o local (app.timezone). Devolve o texto que sobra e o que foi reconhecido.
+     *
+     * @return array{0: string, 1: array<string, int|string>}
+     */
+    private function separarQuando(string $busca): array
+    {
+        $quando = [];
+        $texto = preg_replace_callback('~(?:\b(?:no |do |de )?dia |\b(?:de|do|em) )?\b(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?:/(\d{4}|\d{2}))?\b~iu', function (array $m) use (&$quando) {
+            $quando += ['dia' => (int) $m[1], 'mes' => (int) $m[2]];
+            if (isset($m[3])) {
+                $quando['ano'] = strlen($m[3]) === 2 ? 2000 + (int) $m[3] : (int) $m[3];
+            }
+
+            return ' ';
+        }, $busca);
+        $texto = preg_replace_callback('~\b(?:no |do |de )?dia (0?[1-9]|[12]\d|3[01])\b~iu', function (array $m) use (&$quando) {
+            $quando += ['dia' => (int) $m[1]];
+
+            return ' ';
+        }, (string) $texto);
+        $texto = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(?:às|as|das) )?([01]?\d|2[0-3])(?::([0-5]\d)|\s?h(?:oras?|rs?)?\s?([0-5]\d)?)(?![\p{L}\p{N}])~iu', function (array $m) use (&$quando) {
+            $minuto = ($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? '');
+            $hora = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+            // "15h" vale a hora cheia inteira (15:00 a 15:59); "15h30" é exato.
+            $quando += ['de' => $hora.':'.($minuto !== '' ? $minuto : '00').':00', 'ate' => $hora.':'.($minuto !== '' ? $minuto : '59').':59'];
+
+            return ' ';
+        }, (string) $texto);
+
+        return [trim((string) preg_replace('~[\s,;]+~u', ' ', (string) $texto)), $quando];
+    }
+
+    /** @param  array<string, int|string>  $quando  o que separarQuando() reconheceu */
+    private function filtrarPorQuando(Builder $consulta, array $quando): void
+    {
+        $consulta
+            ->when(isset($quando['dia']), fn ($q) => $q->whereDay('agendamentos.inicio', $quando['dia']))
+            ->when(isset($quando['mes']), fn ($q) => $q->whereMonth('agendamentos.inicio', $quando['mes']))
+            ->when(isset($quando['ano']), fn ($q) => $q->whereYear('agendamentos.inicio', $quando['ano']))
+            ->when(isset($quando['de']), fn ($q) => $q->whereRaw('time(agendamentos.inicio) between ? and ?', [$quando['de'], $quando['ate']]));
     }
 
     /** "8 h" ou "45 min": a duração máxima como aparece na frase de recusa. */

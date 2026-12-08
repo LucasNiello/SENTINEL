@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 
 const caminhos = {
     receber_cobranca: 'M20 7 10 17l-5-5',
+    receber: 'M12 2v20M17 6.5C16 5 14.5 4.5 12 4.5c-3 0-5 1.5-5 3.75 0 5 10 2.5 10 7.5 0 2.25-2 3.75-5 3.75-2.5 0-4.5-.75-5.5-2.5',
+    recibo: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6',
     cancelar_cobranca: 'M6 6l12 12M18 6 6 18',
     novo: 'M12 5v14M5 12h14',
     restaurar: 'M4 5v6h6M4 11a8 8 0 1 1 1.8 7.2',

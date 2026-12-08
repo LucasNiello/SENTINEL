@@ -97,6 +97,13 @@
     `estorno_itens`. Autoriza o PIN do supervisor do setor ou do dono (a
     senha de login do dono não vale mais). O Revisar congela o plano mostrado
     no card. Cancelar cobrança/venda não paga continua sem PIN.
+- **Assinou, gerou (decisão do Lucas, 08/12)**: assinar o prontuário (ou
+  vincular ao encaixe um já assinado) gera na hora a cobrança "a receber"; se
+  falhar, a assinatura vale, a tela diz o motivo e Cobranças lista os
+  "realizados sem cobrança" com o botão Gerar cobrança. Cortesia total não gera.
+  O veterinário **cobra e recebe cobranças da clínica** (e abre o recibo delas);
+  não edita, não cancela e não estorna. Substitui, nesse ponto, a regra de 15/11
+  ("o veterinário vê, mas não cobra nem recebe").
 - **Equipe, catálogo e estoque (decisões do Lucas, 01/12; detalhe em
   `.claude/decisoes/2026-12-01.md`)**:
   - **/supervisao**: dono e Administrador marcam setor de supervisor, geram e

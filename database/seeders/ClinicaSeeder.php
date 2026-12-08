@@ -299,17 +299,11 @@ class ClinicaSeeder extends Seeder
             $prontuarios->assinar($prontuario->id, $veterinario->id, self::TENANT);
         });
 
-        $this->em($fechamento ?? $inicio->copy()->addMinutes(40), function () use ($agendamento, $itens, $pagamento) {
+        $this->em($fechamento ?? $inicio->copy()->addMinutes(40), function () use ($agendamento, $pagamento) {
             $cobrancas = app(CobrancaService::class);
-            $cobranca = $cobrancas->abrir($agendamento->id, self::TENANT);
-            if ($itens !== []) {
-                $cobrancas->importarDoProntuario($cobranca->id, self::TENANT);
-            }
-            if ($pagamento === 'aberta') {
-                return;
-            }
-            $cobrancas->fechar($cobranca->id, self::TENANT);
-            if ($pagamento !== 'a_receber') {
+            // 08/12: como na assinatura pela tela, a cobrança da clínica nasce "a receber".
+            $cobranca = $cobrancas->cobrarAtendimento($agendamento->id, self::TENANT);
+            if (! in_array($pagamento, ['a_receber', 'aberta'], true)) {
                 $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT, $cobrancas->versaoParaRecebimento($cobranca->id, self::TENANT));
             }
         });
