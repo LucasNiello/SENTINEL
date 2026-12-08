@@ -60,7 +60,7 @@ class IsolamentoDeTenantTest extends TestCase
             'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar', 'AgendaService::buscaSoPeloDia',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
             'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
-            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote',
+            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote', 'AgendaService::profissionaisDosSetores',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
@@ -237,6 +237,11 @@ class IsolamentoDeTenantTest extends TestCase
                 fn (int $t) => $agenda->buscarPorFiltro(null, null, null, null, null, null, $t)),
             // Função pura (sem tenant nem banco): só limpa o tipo dos filtros; tenant_id nunca sobrevive a ela.
             'AgendaService::sanearFiltros' => fn () => $this->assertSame(['id' => 5], AgendaService::sanearFiltros(['id' => '5', 'tenant_id' => 9, 'limite' => [1], 'ordenar' => ['x']])),
+            'AgendaService::profissionaisDosSetores' => function () use ($agenda) {
+                $this->usuarioClinica('veterinario');
+                $this->assertNotEmpty($agenda->profissionaisDosSetores(['clinica'], self::T));
+                $this->assertSame([], $agenda->profissionaisDosSetores(['clinica', 'petshop'], self::B));
+            },
             'AgendaService::sentidoEfetivo' => fn () => $this->assertSame('desc', AgendaService::sentidoEfetivo(['status' => 'realizado'])),
             'AgendaService::buscarAvancado' => fn () => $this->soNoProprioTenant(
                 fn () => $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['inicio' => now()->addHour(), 'fim' => now()->addHours(2), 'status' => 'agendado']),

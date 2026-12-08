@@ -842,8 +842,11 @@ html[data-tema] .cad-acoes .cad-icone:hover {background: var(--cor-marca-suave);
 .agenda-filtros {padding: 0 16px; margin: 0 0 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); box-shadow: var(--sombra-suave)}
 .agenda-filtros summary {cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600}
 .agenda-filtros summary span {margin-inline-start: 8px; color: var(--cor-texto-suave); font-weight: 400}
-.agenda-filtros form {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px; padding-bottom: 16px}
-.agenda-filtros .campo {min-width: 0}
+.agenda-abas {display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px}
+html[data-tema] .agenda-abas a.botao {min-height: 44px; justify-content: center}
+html[data-tema] .agenda-abas a[aria-current] {background: var(--cor-marca-forte); color: var(--cor-sobre-primario); font-weight: 600}
+.agenda-filtros form {display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding-bottom: 16px}
+.agenda-filtros .campo {flex: 1 1 180px; min-width: 0}
 .agenda-periodo nav, .agenda-acoes {display: flex; gap: 6px; align-items: center}
 html[data-tema] .agenda-periodo nav a.botao {min-width: 44px; min-height: 44px; justify-content: center}
 .agenda-confirmado {color: var(--cor-info); background: var(--cor-info-faixa)}
@@ -853,7 +856,7 @@ html[data-tema] .agenda-periodo nav a.botao {min-width: 44px; min-height: 44px; 
 .agenda-dado {display: contents}
 .agenda-petshop h4 {margin: 0 0 8px}
 @media (max-width: 599px) {
-    .agenda-filtros form {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    .agenda-filtros .campo {flex-basis: 40%}
     .agenda-periodo {gap: 8px}
     .agenda-acoes {flex-wrap: wrap; justify-content: flex-end}
     .agenda-filtros input[type="date"] {min-width: 0; width: 100%}

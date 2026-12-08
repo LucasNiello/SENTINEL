@@ -41,7 +41,7 @@ function AcoesHorario({ linha, podeMudarStatus, ocupado, abrir }) {
     </div>;
 }
 
-export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false }) {
+export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false, escopo = 'geral', podeMinha = false, profissionais = [], profissional = null }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     const [consultando, setConsultando] = useState(false);
@@ -56,7 +56,10 @@ export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anter
     }, []);
     const semana = visao === 'semana';
     const aoMensagem = texto => { setAviso(texto); router.reload(); };
-    const link = data => '/agenda?' + new URLSearchParams({ visao, dia: data, ...(setor && { setor }) });
+    const minha = escopo === 'minha';
+    const nomeProfissional = profissionais.find(p => p.id === profissional)?.nome;
+    const link = data => '/agenda?' + new URLSearchParams({ visao, dia: data, ...(podeMinha && { escopo }), ...(!minha && setor && { setor }), ...(profissional && { profissional }) });
+    const aba = alvo => '/agenda?' + new URLSearchParams({ escopo: alvo, visao, dia });
     const temAcoes = podeMudarStatus || temAtender;
     const acoes = linha => <AcoesHorario {...{ linha, podeMudarStatus, ocupado, abrir }} />;
     const periodo = semana && dias.length > 1 ? `${dias[0].rotulo} – ${dias.at(-1).rotulo}` : dias[0]?.rotulo;
@@ -69,21 +72,33 @@ export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anter
             {podeAgendar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir('agendar_atendimento')}><IconeCadastro tipo="novo" />Agendar atendimento</Botao>}
         </header>
 
+        {podeMinha && <nav className="agenda-abas" aria-label="Qual agenda">
+            {[['minha', 'Minha agenda'], ['geral', 'Toda a agenda']].map(([chave, nome]) =>
+                <a key={chave} className="botao" href={aba(chave)} aria-current={escopo === chave ? 'page' : undefined} onClick={e => {
+                    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) setConsultando(true);
+                }}>{nome}</a>)}
+        </nav>}
+
         <details className="agenda-filtros" open={filtrosAbertos} onToggle={e => setFiltrosAbertos(e.currentTarget.open)}>
-            <summary>Filtros <span>{semana ? 'Semana' : 'Dia'} · {SETORES[setor] || 'Todos os setores'}</span></summary>
+            <summary>Filtros <span>{semana ? 'Semana' : 'Dia'}{!minha && ` · ${SETORES[setor] || 'Todos os setores'}`}{nomeProfissional && ` · ${nomeProfissional}`}</span></summary>
             <form method="GET" action="/agenda" aria-label="Filtros da agenda" onSubmit={() => setConsultando(true)}>
                 <div className="campo"><label htmlFor="visao">Período</label><select id="visao" name="visao" defaultValue={visao}><option value="dia">Dia</option><option value="semana">Semana</option></select></div>
-                <div className="campo"><label htmlFor="setor">Setor</label><select id="setor" name="setor" defaultValue={setor} disabled={soUmSetor}>
+                {podeMinha && <input type="hidden" name="escopo" value={escopo} />}
+                {!minha && <div className="campo"><label htmlFor="setor">Setor</label><select id="setor" name="setor" defaultValue={setor} disabled={soUmSetor}>
                     {!soUmSetor && <option value="">Todos os setores</option>}
                     {Object.entries(SETORES).filter(([k]) => !soUmSetor || setor === k).map(([k, nome]) => <option key={k} value={k}>{nome}</option>)}
-                </select>{soUmSetor && <input type="hidden" name="setor" value={setor} />}</div>
+                </select>{soUmSetor && <input type="hidden" name="setor" value={setor} />}</div>}
+                {!minha && <div className="campo"><label htmlFor="profissional">Profissional</label><select id="profissional" name="profissional" defaultValue={profissional ?? ''}>
+                    <option value="">Todos os profissionais</option>
+                    {profissionais.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                </select></div>}
                 <div className="campo"><label htmlFor="dia">Data</label><input type="date" id="dia" name="dia" defaultValue={dia} /></div>
                 <Botao type="submit" variante="primario">Filtrar</Botao>
             </form>
         </details>
 
         <div className="agenda-periodo cad-resumo">
-            <div><h2>{semana ? 'Agenda da semana' : 'Agenda do dia'}</h2>
+            <div><h2>{minha ? (semana ? 'Minha semana' : 'Meu dia') : (semana ? 'Agenda da semana' : 'Agenda do dia')}</h2>
                 <span className="cad-conta">{periodo}{!erro && !consultando && ` · ${total} ${total === 1 ? 'agendamento' : 'agendamentos'}`}</span></div>
             <nav aria-label="Navegação por data" onClick={e => {
                 if (e.target.closest('a') && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) setConsultando(true);
@@ -104,7 +119,7 @@ export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anter
 
         {!consultando && !erro && <>
             {noTeto && <Aviso tipo="atencao">A agenda mostra só os 200 primeiros horários do período. Os últimos dias podem estar incompletos: veja um dia de cada vez ou filtre por setor.</Aviso>}
-            {!total ? <div className="cad-vazio" role="status">Nenhum agendamento {semana ? 'nesta semana' : 'neste dia'} para {SETORES[setor] || 'os setores consultados'}.</div>
+            {!total ? <div className="cad-vazio" role="status">{minha ? 'Você não tem agendamento' : 'Nenhum agendamento'} {semana ? 'nesta semana' : 'neste dia'}{!minha && ` para ${nomeProfissional || SETORES[setor] || 'os setores consultados'}`}.</div>
                 : dias.map((bloco, i) => <section key={bloco.rotulo} className="dia-agenda" aria-labelledby={`dia-${i}`}>
                     <h3 id={`dia-${i}`}>{bloco.semana} <span className="cad-conta">{bloco.rotulo}</span></h3>
                     {!bloco.linhas.length ? <p className="vazio">Nenhum agendamento neste dia.</p>

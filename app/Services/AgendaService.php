@@ -544,6 +544,19 @@ class AgendaService
         return ['servico' => $servico, 'inicio' => $inicio, 'fim' => $fim, 'origem' => $origem, 'profissional_id' => (int) $dados['profissional_id']];
     }
 
+    /**
+     * Quem atende nos setores informados (contas ativas do tenant), para o filtro por profissional da tela da Agenda.
+     *
+     * @return array<int, array{id: int, nome: string}>
+     */
+    public function profissionaisDosSetores(array $setores, int $tenantId): array
+    {
+        $papeis = array_merge(...array_values(array_intersect_key(self::PROFISSIONAIS, array_flip($setores))) ?: [[]]);
+
+        return User::query()->where('tenant_id', $tenantId)->where('ativo', true)->whereIn('papel', $papeis)->orderBy('name')
+            ->get(['id', 'name'])->map(fn (User $u) => ['id' => (int) $u->id, 'nome' => (string) $u->name])->all();
+    }
+
     /** Os profissionais do setor no tenant, em ordem de id (a ordem única de trava e de desempate). @return int[] */
     private function idsDosCandidatos(string $setor, int $tenantId): array
     {

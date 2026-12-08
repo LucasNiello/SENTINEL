@@ -62,15 +62,33 @@ class ClinicaTelasController extends Controller
             'visao' => 'nullable|in:dia,semana',
             'dia' => 'nullable|date_format:Y-m-d',
             'setor' => 'nullable|in:clinica,petshop',
+            'escopo' => 'in:minha,geral',
+            'profissional' => 'regex:/^\d{1,18}$/',
         ]);
         $visao = $filtros['visao'] ?? 'dia';
         // Quem só vê um setor fica preso nele, qualquer que seja o filtro pedido.
         $setor = count($setores) === 1 ? $setores[0] : ($filtros['setor'] ?? null);
+        // 08/12: "Minha agenda" e filtro por profissional (só React). Quem atende abre na própria; quem gerencia, na geral.
+        $papel = $this->contexto->papel();
+        $podeMinha = Front::react() && (in_array($papel, ['veterinario', 'atendente'], true) || ($papel === 'dono' && $this->podeAtender()));
+        $escopo = $podeMinha ? ($filtros['escopo'] ?? ($papel === 'dono' ? 'geral' : 'minha')) : 'geral';
+        $profissionais = Front::react() ? app(AgendaService::class)->profissionaisDosSetores($setores, $this->contexto->tenantId()) : [];
+        $profissional = null;
+        if ($escopo === 'minha') {
+            // O profissional vem do login, nunca da URL.
+            $profissionalId = (int) $this->contexto->usuario()->getKey();
+            $setor = count($setores) === 1 ? $setores[0] : null;
+        } else {
+            // Só vale quem está na lista do próprio tenant e dos setores que o papel vê.
+            $profissional = collect($profissionais)->firstWhere('id', (int) ($filtros['profissional'] ?? 0))['id'] ?? null;
+            $profissionalId = $profissional;
+        }
         $dia = $this->data($filtros['dia'] ?? null);
         [$inicio, $fim] = $visao === 'semana' ? [$dia->startOfWeek(CarbonImmutable::MONDAY), $dia->endOfWeek(CarbonImmutable::SUNDAY)] : [$dia, $dia];
 
         $resposta = $this->consultar('consultar_agenda', array_filter([
             'data_inicio' => $inicio->toDateString(), 'data_fim' => $fim->toDateString(), 'setor' => $setor,
+            'profissional_id' => $profissionalId,
         ]));
 
         // Um bloco por dia, na ordem; o horário vem pronto da tool ("15/11/2026 09:00–09:30").
@@ -127,6 +145,10 @@ class ClinicaTelasController extends Controller
         return Front::tela('clinica.agenda', 'Agenda', [
             ...\Illuminate\Support\Arr::except($dados, ['dias', 'dia', 'setores']),
             'temAtender' => $atender !== [],
+            'escopo' => $escopo,
+            'podeMinha' => $podeMinha,
+            'profissionais' => $profissionais,
+            'profissional' => $profissional,
             'dia' => $dia->toDateString(),
             'dias' => collect($dados['dias'])->map(fn (array $b, string $rotulo) => [
                 'rotulo' => $rotulo,
