@@ -310,7 +310,7 @@ class AgendaLimiteERemarcarTest extends TestCase
         $this->assertSame([$alvo->id, $maisTarde->id], $this->agenda->localizarParaRemarcar(null, 'zeus 16/12', self::T)->pluck('id')->all(), 'sem hora, o dia todo');
         $this->assertSame([$maisTarde->id], $this->agenda->localizarParaRemarcar(null, 'zeus 17h30', self::T)->pluck('id')->all());
         $this->assertCount(0, $this->agenda->localizarParaRemarcar(null, 'zeus 16/12 9h', self::T), 'hora errada não cai em outro agendamento');
-        $this->assertCount(6, $this->agenda->localizarParaRemarcar(null, 'zeus', self::T), 'sem data, segue como antes');
+        $this->assertCount(7, $this->agenda->localizarParaRemarcar(null, 'zeus', self::T), 'um a mais que a lista mostra, para ela avisar que há outros');
         $this->assertSame([$alvo->id], $this->agenda->localizarEmAberto(null, 'Zeus 16/12 às 15h', self::T)->pluck('id')->all(), 'mudar o status acha do mesmo jeito');
         $this->assertSame([$alvo->id], $this->agenda->localizarEmAberto(null, '16/12 15h', self::T)->pluck('id')->all());
     }

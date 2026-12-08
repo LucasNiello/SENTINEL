@@ -222,7 +222,7 @@ try {
     const slotsReady = () => until(async () => await calendar().getByRole('button', { name: '10:00 · 2 vaga(s)', exact: true }).count() > 0);
     await slotsReady();
     assert.equal(await calendar().getByRole('button', { name: '23 de novembro, sem vaga', exact: true }).isDisabled(), true);
-    assert.equal(await calendar().getByRole('button', { name: '09:00 · lotado', exact: true }).isDisabled(), true);
+    assert.equal(await calendar().getByRole('button', { name: '09:00 · lotado', exact: true }).count(), 0, 'horário sem vaga não aparece');
     assert.equal(await calendar().getByRole('button', { name: 'Mês anterior' }).isDisabled(), true);
     await calendar().getByRole('button', { name: 'Próximo mês' }).click();
     await until(async () => await calendar().getByRole('button', { name: '2 de dezembro, com vaga' }).count() > 0);

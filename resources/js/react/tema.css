@@ -227,7 +227,7 @@ html[data-tema] .botao--perigo {background: var(--cor-erro); border: 1px solid v
 html[data-tema] .botao--perigo:hover:not(:disabled) {background: var(--cor-erro); filter: brightness(1.06)}
 html[data-tema] .botao--fantasma {background: transparent; border: 1px solid transparent; color: var(--cor-texto-suave)}
 html[data-tema] .botao--fantasma:hover:not(:disabled) {background: var(--cor-superficie-suave); color: var(--cor-texto)}
-html[data-tema] .botao:disabled {box-shadow: none; cursor: not-allowed}
+html[data-tema] .botao:disabled {box-shadow: none; cursor: default}
 /* Segurar: a barra enche por baixo do rótulo; a cor é a do botão, mais escura. */
 html[data-tema] .botao__barra {position: absolute; inset: auto 0 0 0; height: 100%; width: 0%; background: color-mix(in srgb, var(--cor-sombra) 22%, transparent); pointer-events: none}
 html[data-tema="escuro"] .botao--perigo .botao__barra {background: color-mix(in srgb, var(--cor-sombra) 30%, transparent)}
@@ -593,14 +593,23 @@ html[data-tema] .farol-facho--dir {transform-origin: 68px 28px; animation: facho
 /* No chat: farolzinho no lugar da próxima mensagem. */
 html[data-tema] .agent-workspace #historico .chat-carregando {display: flex; align-items: center; min-height: 36px}
 html[data-tema] .chat-carregando .farol-carregando {width: 32px; height: 32px}
-/* Botão enquanto algo carrega: bloqueado contra duplo clique, mas sem o cursor de proibido. */
-html[data-tema] .botao:disabled {cursor: progress}
+/* 08/12 (Lucas): o ponteiro nunca troca. O carregamento do Salvar é o farol que sai de trás do botão; o recorte esconde a parte "dentro" dele. */
+html[data-tema] .farol-botao {position: fixed; z-index: 60; width: 44px; height: 44px; pointer-events: none; clip-path: inset(-44px -60px 5px -60px)}
+html[data-tema] .farol-botao--baixo {transform: rotate(180deg)}
+html[data-tema] .farol-botao__corpo {animation: farol-sobe .25s ease-out both}
+html[data-tema] .farol-botao--saindo .farol-botao__corpo {animation: farol-desce .2s ease-in both}
+html[data-tema] .farol-botao .farol-carregando {display: block; width: 44px; height: 44px}
+@keyframes farol-sobe {from {transform: translateY(100%)} to {transform: translateY(0)}}
+@keyframes farol-desce {from {transform: translateY(0)} to {transform: translateY(100%)}}
+@media (prefers-reduced-motion: reduce) {
+    html[data-tema] .farol-botao__corpo, html[data-tema] .farol-botao--saindo .farol-botao__corpo {animation: none}
+}
 /* Nova conversa (rodapé do chat) */
 html[data-tema] .composer-note {flex-wrap: wrap; gap: 4px 12px}
 html[data-tema] .nova-conversa {display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--cor-texto)}
 html[data-tema] .nova-conversa__btn {min-height: 32px; padding: 2px 10px; border: 1px solid var(--cor-borda); border-radius: 8px; background: transparent; color: var(--cor-texto-suave); font: inherit; font-size: 14px; cursor: pointer}
 html[data-tema] .nova-conversa__btn:hover:not(:disabled) {background: var(--cor-superficie-suave); color: var(--cor-texto)}
-html[data-tema] .nova-conversa__btn:disabled {cursor: progress; opacity: .6}
+html[data-tema] .nova-conversa__btn:disabled {cursor: default; opacity: .6}
 /* Prontuário na ficha do pet (só leitura) */
 html[data-tema] .prontuarios {list-style: none; margin: 0; padding: 0; display: grid; gap: 16px}
 html[data-tema] .prontuario {display: grid; gap: 12px; padding: 16px 20px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-marca-forte); border-radius: var(--raio); background: var(--cor-superficie)}

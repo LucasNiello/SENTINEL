@@ -49,12 +49,7 @@ class PetService
 
     public function localizar(?int $id, ?string $busca, int $tenantId, string $situacao = 'ativo'): Collection
     {
-        return Pet::query()
-            ->naSituacao($situacao)
-            ->where('tenant_id', $tenantId)
-            ->when($id, fn ($query) => $query->whereKey($id), fn ($query) => $this->nomeContem($query, (string) $busca))
-            ->limit(6)
-            ->get();
+        return $this->porIdOuNome(Pet::query()->naSituacao($situacao)->where('tenant_id', $tenantId), $id, (string) $busca);
     }
 
     public function buscarPorFiltro(?string $nome, ?int $tutorId, int $tenantId, ?int $id = null): Collection
@@ -124,10 +119,30 @@ class PetService
     /** Pets para escolher na ação de arquivar (ativos) ou reativar (arquivados). */
     public function localizarPorCadastro(?int $id, ?string $busca, int $tenantId, bool $arquivados): Collection
     {
-        return Pet::query()->where('tenant_id', $tenantId)
-            ->when($arquivados, fn ($q) => $q->whereNotNull('inativado_em'), fn ($q) => $q->whereNull('inativado_em'))
-            ->when($id, fn ($q) => $q->whereKey($id), fn ($q) => $this->nomeContem($q, (string) $busca))
-            ->limit(6)->get();
+        return $this->porIdOuNome(Pet::query()->where('tenant_id', $tenantId)
+            ->when($arquivados, fn ($q) => $q->whereNotNull('inativado_em'), fn ($q) => $q->whereNull('inativado_em')), $id, (string) $busca);
+    }
+
+    /**
+     * Até 6, por id ou pelo nome do pet. Se o texto inteiro não é nome de pet ("Zeus da Juliana"), cada palavra pode
+     * ser do pet ou do tutor.
+     */
+    private function porIdOuNome(\Illuminate\Database\Eloquent\Builder $base, ?int $id, string $busca): Collection
+    {
+        if ($id) {
+            return $base->whereKey($id)->get();
+        }
+        $achados = $this->nomeContem(clone $base, $busca)->limit(6)->get();
+        $palavras = array_filter(preg_split('/[^\p{L}\p{N}]+/u', $busca, -1, PREG_SPLIT_NO_EMPTY) ?: [], fn (string $p) => mb_strlen($p) >= 3 && ! in_array(mb_strtolower($p), ['dos', 'das'], true));
+        if ($achados->isNotEmpty() || count($palavras) < 2) {
+            return $achados;
+        }
+        foreach ($palavras as $palavra) {
+            $base->where(fn ($grupo) => $grupo->where(fn ($pet) => $this->nomeContem($pet, $palavra))
+                ->orWhereHas('tutor', fn ($tutor) => $this->nomeContem($tutor, $palavra)));
+        }
+
+        return $base->limit(6)->get();
     }
 
     /** @return array{bloqueado: bool, motivo?: string} */

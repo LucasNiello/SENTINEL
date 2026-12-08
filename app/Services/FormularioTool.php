@@ -265,6 +265,10 @@ class FormularioTool
         $tutores = $comTutor
             ? DB::table('tutores')->where('tenant_id', $tenantId)->whereIn('id', $linhas->pluck('tutor_id')->filter()->unique()->all())->pluck('nome', 'id')
             : collect();
+        // Dois tutores com o mesmo nome: o rótulo do pet leva também o número do tutor.
+        $repetidos = $tutores->isEmpty() ? collect()
+            : DB::table('tutores')->where('tenant_id', $tenantId)->whereNull('deleted_at')->whereIn('nome', $tutores->values()->all())->pluck('nome')
+                ->countBy()->filter(fn (int $quantos) => $quantos > 1);
 
         return $linhas
             ->map(fn (object $linha) => [
@@ -272,7 +276,7 @@ class FormularioTool
                 ...($comTutor ? ['tutor_id' => $linha->tutor_id] : []),
                 // Nome primeiro ("Retorno · #2"): digitar no select acha pelo começo do rótulo, e o número ficava na frente.
                 'rotulo' => $coluna
-                    ? $linha->{$coluna}.($comTutor && ($tutores[$linha->tutor_id ?? 0] ?? null) ? ' · '.$tutores[$linha->tutor_id] : '').' · #'.$linha->{$chave}
+                    ? $linha->{$coluna}.($comTutor && ($tutores[$linha->tutor_id ?? 0] ?? null) ? ' · '.$tutores[$linha->tutor_id].($repetidos->has($tutores[$linha->tutor_id]) ? ' (tutor #'.$linha->tutor_id.')' : '') : '').' · #'.$linha->{$chave}
                     : '#'.$linha->{$chave},
             ])
             ->all();

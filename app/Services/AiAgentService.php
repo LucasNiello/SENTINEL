@@ -1287,20 +1287,31 @@ class AiAgentService
             }
         }
 
+        // A agenda traz um a mais: se veio, há outros além dos mostrados, e a pessoa precisa saber.
+        $cortada = in_array($tool, ['alterar_status_agendamento', 'remarcar_agendamento', 'alterar_servico_agendamento'], true) && $encontrados->count() > AgendaService::LIMITE_DA_ESCOLHA;
+        if ($cortada) {
+            $encontrados = $encontrados->take(AgendaService::LIMITE_DA_ESCOLHA)->values();
+        }
+        $haMais = $cortada ? ' Há mais além destes (primeiro os de hoje em diante): diga o dia ou a hora para eu achar o certo.' : '';
+
         // 25/11: "cancela a consulta do Thor" com mais de um Thor: em vez de "Escolher", a MESMA lista com caixa de marcar do cancelar em
         // lote (pode marcar mais de um; nada às cegas: o usuário marca e segura o botão). Só para cancelamento de agendamento.
         if (! $soDoDia && $encontrados->count() > 1 && $tool === 'alterar_status_agendamento' && ($argumentos['novo_status'] ?? null) === 'cancelado') {
             $agenda = app(AgendaService::class);
             $tenantId = $this->contexto->tenantId();
 
+            $colunas = ['id', 'horario', 'pet', 'tutor', 'servico', 'profissional', 'status', 'observacao'];
+            [$linhas, $homonimos] = $this->distinguirNomesRepetidos($definicao['entidade'], $encontrados,
+                $encontrados->map(fn (Model $m) => $agenda->linhaParaCancelar($m, $tenantId))->values()->all(), $colunas);
+
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => $agenda->linhaParaCancelar($m, $tenantId))->values()->all(),
-                'colunas' => ['id', 'horario', 'pet', 'tutor', 'servico', 'profissional', 'status', 'observacao'],
+                'resultado' => $linhas,
+                'colunas' => $colunas,
                 'selecao' => ['url' => '/agente/agenda/cancelar-lote', 'rotulo' => 'Cancelar selecionados', 'segurar' => true],
                 'aviso' => 'Achei '.$encontrados->count().' agendamentos'.($busca !== null && $busca !== '' ? ' que batem com “'.$busca.'”' : '')
-                    .'. Marque na caixinha o que você quer cancelar (pode ser mais de um) e segure o botão para confirmar.',
+                    .'. Marque na caixinha o que você quer cancelar (pode ser mais de um) e segure o botão para confirmar.'.$haMais.$homonimos,
             ]];
         }
 
@@ -1309,16 +1320,19 @@ class AiAgentService
             // Bloco 4: na lixeira o botão de cada linha é a própria ação ("Restaurar"), não "Editar".
             $acao = $definicao['rotulo_acao'] !== '' ? ['acao' => ['tool' => $tool, 'rotulo' => $definicao['rotulo_acao']]] : [];
 
+            [$linhas, $homonimos] = $this->distinguirNomesRepetidos($definicao['entidade'], $encontrados,
+                $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(), $colunas);
+
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
+                'resultado' => $linhas,
                 'colunas' => $colunas,
                 ...($acao === [] ? ['editar' => $tool] : []),
                 // 25/11: conversa, não "aviso de sistema": diz quantos achou, de quê, e como seguir.
-                'aviso' => $soDoDia
+                'aviso' => ($soDoDia
                     ? 'Não achei “'.$busca.'” exatamente. Este é o que está em aberto nesse dia: clique em “Escolher” na linha certa.'
-                    : $this->fraseDeVariosEncontrados($definicao, $encontrados->count(), $busca),
+                    : $this->fraseDeVariosEncontrados($definicao, $encontrados->count(), $busca)).$haMais.$homonimos,
             ]];
         }
 
@@ -1327,6 +1341,60 @@ class AiAgentService
             unset($argumentos['desconto_tipo'], $argumentos['desconto_valor'], $argumentos['desconto_motivo']);
         }
         return ['argumentos' => $this->valoresDoFormulario($definicao, $encontrados->first(), $argumentos)];
+    }
+
+    /**
+     * Para distinguir nomes iguais na lista de escolha: agenda e pets mostram o tutor e a coluna "id tutor"; a de tutores
+     * mostra os pets. Havendo mais de um tutor com o mesmo nome na clínica, o aviso pede para conferir. Sem telefone nem CPF.
+     *
+     * @param  array<int, array<string, mixed>>  $linhas  na mesma ordem de $registros
+     * @param  string[]  $colunas  pode ganhar a coluna nova
+     * @return array{0: array<int, array<string, mixed>>, 1: string} as linhas e o aviso (vazio sem repetição)
+     */
+    private function distinguirNomesRepetidos(?string $entidade, \Illuminate\Support\Collection $registros, array $linhas, array &$colunas): array
+    {
+        if (! in_array($entidade, ['Agendamento', 'Pet', 'Tutor'], true)) {
+            return [$linhas, ''];
+        }
+        $tenantId = $this->contexto->tenantId();
+        $registros = $registros->values();
+
+        if ($entidade === 'Tutor') {
+            $pets = \App\Models\Pet::query()->where('tenant_id', $tenantId)->whereIn('tutor_id', $registros->map(fn (Model $m) => $m->getKey())->all())
+                ->orderBy('nome')->get(['nome', 'tutor_id'])->groupBy('tutor_id');
+            foreach ($registros as $i => $tutor) {
+                $linhas[$i]['pets'] = ($pets[$tutor->getKey()] ?? collect())->pluck('nome')->implode(', ');
+            }
+            $colunas = array_values(array_unique([...$colunas, 'pets']));
+
+            return [$linhas, ''];
+        }
+
+        $campo = $entidade === 'Pet' ? 'tutor_id' : 'tutor_numero';
+        $nomes = \App\Models\Tutor::query()->withTrashed()->where('tenant_id', $tenantId)
+            ->whereIn('id', $registros->map(fn (Model $m) => (int) $m->getAttribute($campo))->all())->pluck('nome', 'id');
+        $repetidos = \App\Models\Tutor::query()->where('tenant_id', $tenantId)->whereIn('nome', $nomes->values()->all())->pluck('nome')
+            ->map(fn (string $n) => mb_strtolower($n))->countBy()->filter(fn (int $quantos) => $quantos > 1);
+
+        $algum = false;
+        foreach ($registros as $i => $registro) {
+            $id = (int) $registro->getAttribute($campo);
+            // Lista que não traz o número do tutor (outro localizador): a linha fica como veio.
+            if ($id < 1) {
+                continue;
+            }
+            $nome = (string) ($nomes[$id] ?? '');
+            $algum = $algum || $repetidos->has(mb_strtolower($nome));
+            $linhas[$i]['tutor'] = $nome;
+            $linhas[$i]['id tutor'] = $id;
+        }
+        if ($nomes->isNotEmpty()) {
+            $colunas = array_values(array_unique([...$colunas, 'tutor']));
+            // A chave é o título da coluna na tela; fica logo depois do nome do tutor.
+            array_splice($colunas, array_search('tutor', $colunas, true) + 1, 0, 'id tutor');
+        }
+
+        return [$linhas, $algum ? ' Há mais de um tutor com o mesmo nome: confira a coluna “id tutor”.' : ''];
     }
 
     /**

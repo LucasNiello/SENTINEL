@@ -595,7 +595,7 @@ trait CatalogoDaClinica
             ),
             $this->definirAcao(
                 nome: 'alterar_status_agendamento',
-                descricao: 'Muda o status de um agendamento em aberto (agendado ou confirmado) para confirmado, realizado, cancelado ou faltou. Achado pelo id ou pelo nome do pet, no campo busca; se o usuário disser o dia e a hora em que está marcado, ponha junto, só o que ele disse.',
+                descricao: 'Muda o status de um agendamento em aberto (agendado ou confirmado) para confirmado, realizado, cancelado ou faltou. Achado pelo id ou pelo que o usuário disse (nome do pet ou do tutor, serviço ou profissional), no campo busca; se o usuário disser o dia e a hora em que está marcado, ponha junto, só o que ele disse.',
                 acao: 'atualizar',
                 entidade: 'Agendamento',
                 papeis: self::PAPEIS_DA_AGENDA,
@@ -649,6 +649,7 @@ trait CatalogoDaClinica
                     'hora_minima' => ['type' => 'string', 'description' => 'HH:MM. "Depois das 12h", "à tarde" (12:00), "não pode de manhã" (12:00): o servidor escolhe o primeiro horário livre a partir dessa hora. Vale sozinho (sem primeiro_horario_livre).'],
                     'hora_maxima' => ['type' => 'string', 'description' => 'HH:MM. "Antes das 10h", "de manhã" (12:00): o primeiro horário livre que COMEÇA até essa hora. Pode vir com hora_minima.'],
                     'primeiro_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o primeiro horário disponível/livre" (de amanhã, do dia 5): o servidor acha o horário (sem dia dito, procura a partir do dia do próprio agendamento, ou de hoje se ele já passou); use junto com dia (ou somar_dias) e NUNCA invente a hora. Não use hora nesse caso.'],
+                    'ultimo_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o último horário" (de quinta, do dia 5, da tarde): o servidor acha o último horário livre daquele dia; use junto com dia (ou dias_a_partir_de_hoje/somar_dias), nunca invente a hora e não ponha "último" na busca, que é só para achar o agendamento. Para "último horário da manhã", mande também hora_maxima 12:00.'],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Só se o usuário pedir outro profissional (do mesmo setor).'],
                 ],
                 obrigatorios: [],
@@ -748,6 +749,11 @@ trait CatalogoDaClinica
                     'catalogo_item_id' => ['type' => 'integer', 'description' => 'Id do serviço do catálogo (não produto).'.$this->numerosDosServicos()],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Id do veterinário (clínica) ou do atendente (banho e tosa). Em branco se o usuário não disse quem ("qualquer veterinário").'],
                     'inicio' => ['type' => 'string', 'description' => 'AAAA-MM-DD HH:MM'],
+                    // 08/12: só no agendar normal (o encaixe é do que já aconteceu).
+                    ...($t['origem'] === 'normal' ? [
+                        'dia' => ['type' => 'string', 'format' => 'date', 'description' => 'O dia (AAAA-MM-DD), junto de ultimo_horario_livre, quando o usuário disser o dia sem a hora.'],
+                        'ultimo_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o último horário" de um dia: mande o dia, deixe inicio em branco e nunca invente a hora; o servidor acha o último horário livre.'],
+                    ] : []),
                 ],
                 // profissional_id é opcional (25/11): em branco = "qualquer", e o servidor escolhe o de menos atendimentos no dia.
                 obrigatorios: ['pet_id', 'catalogo_item_id', 'inicio'],
@@ -772,7 +778,7 @@ trait CatalogoDaClinica
                 },
                 // Só o agendar normal usa a ficha com o calendário; o encaixe (já aconteceu) segue o card comum.
                 resumir: $t['origem'] === 'normal' ? fn (array $v, int $tenantId) => $this->fichaDoAgendamento('agendar', $v, $tenantId) : null,
-                preparar: fn (array $argumentos, array $propostos, int $tenantId) => $this->prepararPetPeloNome($argumentos, $tenantId),
+                preparar: fn (array $argumentos, array $propostos, int $tenantId) => $this->prepararUltimoHorario($this->prepararPetPeloNome($argumentos, $tenantId), $tenantId),
                 exigeCrmv: $t['origem'] === 'normal' ? fn (array $v, int $tenantId) => $agenda->exigeCrmv(null, $v['catalogo_item_id'] ?? null, $tenantId) : null,
             ), [
                 ['nome' => 'agendar_atendimento', 'origem' => 'normal', 'papeis' => self::PAPEIS_DA_AGENDA,
@@ -1329,7 +1335,9 @@ trait CatalogoDaClinica
         $faixa = fn (string $chave) => is_string($propostos[$chave] ?? null) && preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', trim($propostos[$chave])) === 1 ? str_pad(trim($propostos[$chave]), 5, '0', STR_PAD_LEFT) : null;
         $horaMinima = $faixa('hora_minima');
         $horaMaxima = $faixa('hora_maxima');
-        $primeiroLivre = $hora === null && (filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
+        // 08/12: "no último horário": a mesma procura, de trás para frente.
+        $ultimoLivre = $hora === null && filter_var($propostos['ultimo_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $primeiroLivre = $hora === null && ($ultimoLivre || filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
         // 29/11: "dia 5 às 14h, depois do almoço": a IA manda o "inicio" completo junto com a faixa. O dia dele vale; a hora, não (a faixa manda).
         if ($primeiroLivre && $dia === null && $deHoje === false && $diaDoMes === false && ! $relativo
             && is_string($argumentos['inicio'] ?? null) && preg_match('/^(\d{4}-\d{2}-\d{2})\b/', trim($argumentos['inicio']), $m) === 1) {
@@ -1379,7 +1387,7 @@ trait CatalogoDaClinica
                 } catch (\App\Exceptions\RegraDeNegocioException) {
                     continue;
                 }
-                foreach ($disp['horarios'] as $h) {
+                foreach ($ultimoLivre ? array_reverse($disp['horarios']) : $disp['horarios'] as $h) {
                     if ($h['vagas'] > 0 && ($horaMinima === null || $h['hora'] >= $horaMinima) && ($horaMaxima === null || $h['hora'] <= $horaMaxima)) {
                         return [...$argumentos, 'inicio' => $h['inicio']];
                     }
@@ -1438,6 +1446,31 @@ trait CatalogoDaClinica
             $um = $iguais->count() === 1 ? $iguais->first() : ($pets->count() === 1 ? $pets->first() : null);
             if ($um !== null) {
                 $argumentos['pet_id'] = (int) $um->id;
+            }
+        }
+
+        return $argumentos;
+    }
+
+    /** Agendar "no último horário" (08/12): o servidor acha o último horário livre do dia; sem vaga ou sem serviço, a ficha pede. */
+    private function prepararUltimoHorario(array $argumentos, int $tenantId): array
+    {
+        $pediu = filter_var($argumentos['ultimo_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $dia = (string) ($argumentos['dia'] ?? $argumentos['inicio'] ?? '');
+        unset($argumentos['ultimo_horario_livre'], $argumentos['dia']);
+        if (! $pediu) {
+            return $argumentos;
+        }
+
+        $argumentos['inicio'] = null;
+        try {
+            $disp = app(AgendaService::class)->disponibilidadeDoDia($argumentos['catalogo_item_id'] ?? null, substr($dia, 0, 10), $argumentos['profissional_id'] ?? null, null, $this->setoresDaAgenda(), $tenantId);
+        } catch (\App\Exceptions\RegraDeNegocioException) {
+            return $argumentos;
+        }
+        foreach (array_reverse($disp['horarios']) as $h) {
+            if ($h['vagas'] > 0) {
+                return [...$argumentos, 'inicio' => $h['inicio']];
             }
         }
 

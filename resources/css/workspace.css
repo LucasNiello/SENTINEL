@@ -110,7 +110,7 @@ main:focus {outline:none}
 /* SURFACES / BUTTONS */
 button {min-height:44px;padding:10px 16px;border:1px solid var(--color-borda-campo);border-radius:6px;background:var(--sentinel-paper);color:var(--sentinel-ink);cursor:pointer;transition:background var(--fast),border-color var(--fast),color var(--fast)}
 button:hover {background:var(--sentinel-cream-alt)}
-button:disabled,input:disabled,select:disabled {cursor:not-allowed;opacity:.6}
+button:disabled,input:disabled,select:disabled {cursor:default;opacity:.6}
 #botao-enviar,#botao-novo,.btn-revisar,#botao-filtrar {background:var(--sentinel-blue);color:var(--sentinel-paper);border-color:var(--sentinel-blue)}
 #botao-enviar:hover,#botao-novo:hover,.btn-revisar:hover,#botao-filtrar:hover {background:var(--sentinel-ink);border-color:var(--sentinel-ink)}
 .btn-editar-linha,.btn-ver,.btn-exportar,#botao-exportar {font-size:15px;white-space:nowrap}
@@ -210,7 +210,7 @@ form#form-comando:focus-within {outline:2px solid var(--sentinel-blue);outline-o
 #campo-mensagem {flex:1;min-width:0;width:100%;min-height:44px;padding:10px 4px;font-size:15px;color:var(--sentinel-ink);background:transparent;border:0;outline:none}
 #campo-mensagem::placeholder {color:var(--sentinel-ink-muted)}
 #botao-enviar {display:inline-flex;flex:none;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;padding:0;background:var(--sentinel-night);border-color:var(--sentinel-night);border-radius:50%}
-#botao-enviar:disabled {opacity:1;background:var(--sentinel-ink-muted);border-color:var(--sentinel-ink-muted);cursor:not-allowed}
+#botao-enviar:disabled {opacity:1;background:var(--sentinel-ink-muted);border-color:var(--sentinel-ink-muted);cursor:default}
 #botao-enviar svg {width:18px;height:18px}
 .composer-note {display:flex;gap:8px;font:15px/1.6 var(--fonte-corpo);color:var(--sentinel-ink-muted);margin:12px 0 0}
 .composer-note>span {color:var(--sentinel-blue)}
@@ -265,14 +265,14 @@ form#form-comando:focus-within {outline:2px solid var(--sentinel-blue);outline-o
 .selecao-celula {width:56px;padding:0!important;text-align:center}
 .selecao-celula label {display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;cursor:pointer}
 .selecao-celula input {width:24px;height:24px;accent-color:var(--color-erro)}
-.selecao-celula input:disabled {cursor:not-allowed}
+.selecao-celula input:disabled {cursor:default}
 .selecao-celula input.selecao-caixa--unica {accent-color:var(--color-aco)}
 .linha-bloqueada td {color:var(--sentinel-ink-muted)}
 .linha-escolhida td {background:var(--color-aviso-faixa)}
 .linha-cancelada td {color:var(--sentinel-ink-muted);text-decoration:line-through}
 .selecao-barra {display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin:8px 0 16px;--cor-risco:var(--color-erro);--cor-risco-faixa:var(--color-erro-faixa)}
 .selecao-aviso {flex:1 1 280px;margin:0;color:var(--sentinel-ink)}
-.selecao-barra .btn-confirmar:disabled {border-color:var(--sentinel-border);color:var(--sentinel-ink-muted);cursor:not-allowed}
+.selecao-barra .btn-confirmar:disabled {border-color:var(--sentinel-border);color:var(--sentinel-ink-muted);cursor:default}
 @keyframes toast-desce {from {opacity:0;transform:translateY(-24px)} to {opacity:1;transform:translateY(0)}}
 @media (max-width:599px) {#toasts {left:16px;right:16px;transform:none;width:auto;max-width:none;align-items:stretch}}
 /* AUDIT */
@@ -536,7 +536,7 @@ a.botao:hover {background:var(--sentinel-cream-alt)}
 .ficha-semana span {text-align:center;font:12px var(--fonte-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--sentinel-ink-muted)}
 .ficha-dia {min-height:44px;padding:0;font-family:var(--fonte-mono);font-variant-numeric:tabular-nums}
 .ficha-dia[aria-pressed="true"],.ficha-horario[aria-pressed="true"] {background:var(--sentinel-blue);border:2px solid var(--sentinel-blue);color:var(--sentinel-paper);font-weight:500}
-.ficha-dia:disabled,.ficha-horario:disabled {color:var(--sentinel-ink-muted);border-color:var(--sentinel-border);background:var(--sentinel-cream-alt);cursor:not-allowed;text-decoration:line-through}
+.ficha-dia:disabled,.ficha-horario:disabled {color:var(--sentinel-ink-muted);border-color:var(--sentinel-border);background:var(--sentinel-cream-alt);cursor:default;text-decoration:line-through}
 .ficha-horarios {display:flex;flex-wrap:wrap;gap:8px}
 .ficha-horario {font-variant-numeric:tabular-nums}
 .ficha-estado {margin:0;color:var(--sentinel-ink)}
@@ -601,7 +601,7 @@ body.tela-cheia .workspace-main {margin-left:0}
 .pdv__sugestoes {position:absolute;top:100%;left:0;right:0;z-index:5;margin:4px 0 0;padding:4px;list-style:none;max-height:340px;overflow:auto;border:1px solid var(--sentinel-border);border-radius:var(--radius);background:var(--sentinel-paper);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .pdv__sugestoes li {display:grid;grid-template-columns:64px 1fr auto auto;gap:12px;align-items:center;padding:10px 12px;border-radius:6px;cursor:pointer}
 .pdv__sugestoes li.is-marcada {background:var(--sentinel-cream-alt);outline:1px solid var(--sentinel-blue)}
-.pdv__sugestoes li.is-bloqueada {opacity:.45;cursor:not-allowed}
+.pdv__sugestoes li.is-bloqueada {opacity:.45;cursor:default}
 .pdv__cod {font-variant-numeric:tabular-nums;opacity:.7}
 .pdv__meta {font-size:.85rem;opacity:.7}
 .pdv__preco {font-variant-numeric:tabular-nums;font-weight:600}

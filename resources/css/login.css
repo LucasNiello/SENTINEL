@@ -9,7 +9,7 @@
   --display:'Sora','Segoe UI',system-ui,sans-serif;--body:'IBM Plex Sans','Segoe UI',system-ui,sans-serif;
 }
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;}html{background:var(--cream)}body{font:16px/1.5 var(--body);color:var(--ink);-webkit-font-smoothing:antialiased}
-[hidden]{display:none!important}button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.65}
+[hidden]{display:none!important}button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.65}
 :focus-visible{outline:2px solid var(--blue);outline-offset:3px}::selection{background:var(--ice);color:var(--night)}
 .skip-link{position:fixed;left:12px;top:12px;z-index:100;background:var(--cream);color:var(--ink);padding:10px 14px;transform:translateY(-160%)}.skip-link:focus{transform:none}
 .visually-hidden{position:absolute!important;height:1px!important;width:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;white-space:nowrap!important}
