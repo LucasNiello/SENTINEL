@@ -260,13 +260,10 @@ class MovimentoDemoSeeder extends Seeder
             $prontuarios->assinar($p->id, $vet->id, self::T);
         });
 
-        $this->em($inicio->copy()->addMinutes(45), function () use ($ag, $extra, $inicio) {
-            $cobrancas = app(CobrancaService::class);
-            $c = $cobrancas->abrir($ag->id, self::T);
-            if ($extra !== null) {
-                $cobrancas->importarDoProntuario($c->id, self::T);
-            }
-            $this->fecharEPagar($c->id, $inicio);
+        $this->em($inicio->copy()->addMinutes(45), function () use ($ag, $inicio) {
+            // 08/12: como na assinatura pela tela, a cobrança da clínica nasce "a receber".
+            $c = app(CobrancaService::class)->cobrarAtendimento($ag->id, self::T);
+            $this->fecharEPagar($c->id, $inicio, jaFechada: true);
         });
     }
 
@@ -285,15 +282,17 @@ class MovimentoDemoSeeder extends Seeder
     }
 
     /** Paga na forma sorteada; nos últimos 2 dias alguns ficam abertos, e ~12% do resto fica a receber. */
-    private function fecharEPagar(int $cobrancaId, Carbon $inicio): void
+    private function fecharEPagar(int $cobrancaId, Carbon $inicio, bool $jaFechada = false): void
     {
         $cobrancas = app(CobrancaService::class);
         $recente = $inicio->gt($this->hoje->copy()->subDays(2));
         $sorteio = $this->r(100);
         if ($recente && $sorteio < 25) {
-            return; // cobrança aberta
+            return; // cobrança aberta (na clínica, que já nasce fechada: a receber)
         }
-        $cobrancas->fechar($cobrancaId, self::T);
+        if (! $jaFechada) {
+            $cobrancas->fechar($cobrancaId, self::T);
+        }
         if (! $recente && $sorteio < 12) {
             return; // a receber
         }

@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  */
 class VendaService
 {
-    use ConfereAutorizadorDoSetor, ConfereTenant, EstornoPorItens;
+    use ConfereAutorizadorDoSetor, ConfereTenant, EstornoPorItens, \App\Services\Concerns\FiltroPorNome;
 
     public function __construct(private CatalogoService $catalogo)
     {
@@ -547,14 +547,18 @@ class VendaService
     /**
      * Vendas do tenant, mais novas primeiro, com o tutor, o pet e o estornado (soma dos estornos). Até 100.
      */
-    public function buscarPorFiltro(?string $status, ?string $setor, int $tenantId, ?int $id = null): Collection
+    public function buscarPorFiltro(?string $status, ?string $setor, int $tenantId, ?int $id = null, ?array $recorte = null): Collection
     {
         return $this->consultaDeVendas($tenantId)
             ->when($status, fn ($query) => $query->where('vendas.status', $status))
             ->when($setor, fn ($query) => $query->where('vendas.setor', $setor))
             ->when($id, fn ($query) => $query->where('vendas.id', $id))
+            // 08/12: busca e período da tela (RecorteDaTela). Período = a data mostrada (pagamento ou registro). Sem recorte, 100.
+            ->when($recorte['busca'] ?? null, fn ($query, $busca) => $this->buscarNaTela($query, $busca, 'vendas.id', ['tutores.nome', 'pets.nome']))
+            ->when($recorte['de'] ?? null, fn ($query, $de) => $query->whereRaw('date(coalesce(vendas.pago_em, vendas.created_at)) >= ?', [$de]))
+            ->when($recorte['ate'] ?? null, fn ($query, $ate) => $query->whereRaw('date(coalesce(vendas.pago_em, vendas.created_at)) <= ?', [$ate]))
             ->orderByDesc('vendas.id')
-            ->limit(100)
+            ->when($recorte === null, fn ($query) => $query->limit(100))
             ->get();
     }
 

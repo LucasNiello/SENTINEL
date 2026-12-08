@@ -136,13 +136,48 @@ class ClinicaTelasController extends Controller
         ]);
     }
 
+    private const POR_PAGINA = 20;
+
+    /** @return array{total: int, linhas: array<int, array<string, mixed>>}|null */
+    private function semCobranca(): ?array
+    {
+        if (! Front::react() || ! $this->agente->podeExecutar('cobrar_atendimento')) {
+            return null;
+        }
+        $setores = match ($this->contexto->papel()) {
+            'recepcao', 'veterinario' => ['clinica'],
+            'atendente' => ['petshop'],
+            'dono' => ['clinica', 'petshop'],
+            default => [],
+        };
+
+        return app(\App\Services\CobrancaService::class)->semCobranca($this->contexto->tenantId(), $setores);
+    }
+
+    /** Busca e período da tela (só React); filtro inválido é ignorado, como os outros. O Blade segue sem recorte. */
+    private function recorte(Request $request): ?array
+    {
+        return Front::react()
+            ? $this->filtros($request, ['busca' => 'string|max:100', 'de' => 'date_format:Y-m-d', 'ate' => 'date_format:Y-m-d'])
+            : null;
+    }
+
     /** Cobranças e Vendas: Blade como antes; no React, só as colunas exibidas de cada linha (nada além do que a tabela mostra). */
     private function financeiro(array $dados)
     {
         if (! Front::react()) {
             return view('clinica.financeiro', $dados);
         }
-        $chaves = [...array_keys($dados['colunas']), 'id', 'status', 'sem_acao'];
+        // 08/12: o resumo já somou o filtro inteiro; para o navegador vai só a página pedida.
+        $total = count($dados['linhas']);
+        $paginas = max(1, (int) ceil($total / self::POR_PAGINA));
+        $pedida = request()->query('pagina');
+        $pagina = min($paginas, max(1, is_string($pedida) ? (int) $pedida : 1));
+        $inicio = ($pagina - 1) * self::POR_PAGINA;
+        $dados['linhas'] = array_slice($dados['linhas'], $inicio, self::POR_PAGINA);
+        $dados['paginacao'] = ['pagina' => $pagina, 'paginas' => $paginas, 'total' => $total,
+            'de' => $total === 0 ? 0 : $inicio + 1, 'ate' => $inicio + count($dados['linhas'])];
+        $chaves = [...array_keys($dados['colunas']), 'id', 'status', 'sem_acao', 'tutor'];
         $dados['linhas'] = array_map(fn (array $l) => \Illuminate\Support\Arr::only($l, $chaves), $dados['linhas']);
 
         return Front::tela('clinica.financeiro', 'Financeiro', $dados);
@@ -155,11 +190,14 @@ class ClinicaTelasController extends Controller
         }
 
         $filtros = $this->filtros($request, ['status' => 'nullable|in:'.implode(',', Cobranca::STATUS), 'setor' => 'nullable|in:clinica,petshop']);
-        $resposta = $this->consultar('consultar_cobrancas', $filtros);
+        $recorte = $this->recorte($request);
+        $resposta = app(\App\Services\RecorteDaTela::class)->com($recorte, fn () => $this->consultar('consultar_cobrancas', $filtros));
 
         return $this->financeiro([
             'titulo' => 'Cobranças',
             'rota' => '/cobrancas',
+            // 08/12: o que já podia ter sido cobrado e ficou para trás (só React; a ação confere tudo de novo no servidor).
+            'semCobranca' => $this->semCobranca(),
             'intro' => 'Cobranças dos atendimentos, com o total, o que já foi estornado e o líquido. Receber, cancelar e estornar abrem o card de revisão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
@@ -168,6 +206,9 @@ class ClinicaTelasController extends Controller
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
             'setor' => $filtros['setor'] ?? '',
+            'busca' => $recorte['busca'] ?? '',
+            'de' => $recorte['de'] ?? '',
+            'ate' => $recorte['ate'] ?? '',
             'opcoesStatus' => ['aberta' => 'Aberta', 'fechada' => 'A receber', 'paga' => 'Paga', 'cancelada' => 'Cancelada'],
             // A ação de cada linha sai do status; o /agente/formulario confere papel e tenant de novo.
             'acoes' => array_filter([
@@ -192,7 +233,8 @@ class ClinicaTelasController extends Controller
         }
 
         $filtros = $this->filtros($request, ['status' => 'nullable|in:'.implode(',', Venda::STATUS), 'setor' => 'nullable|in:clinica,petshop']);
-        $resposta = $this->consultar('consultar_vendas', $filtros);
+        $recorte = $this->recorte($request);
+        $resposta = app(\App\Services\RecorteDaTela::class)->com($recorte, fn () => $this->consultar('consultar_vendas', $filtros));
 
         return $this->financeiro([
             'titulo' => 'Vendas',
@@ -205,6 +247,9 @@ class ClinicaTelasController extends Controller
             'resumo' => $this->resumoFinanceiro($resposta['linhas']),
             'status' => $filtros['status'] ?? '',
             'setor' => $filtros['setor'] ?? '',
+            'busca' => $recorte['busca'] ?? '',
+            'de' => $recorte['de'] ?? '',
+            'ate' => $recorte['ate'] ?? '',
             'opcoesStatus' => ['aberta' => 'Aberta', 'paga' => 'Paga', 'cancelada' => 'Cancelada'],
             'acoes' => array_filter([
                 'paga' => array_filter([$this->agente->podeExecutar('estornar_venda') ? ['tool' => 'estornar_venda', 'rotulo' => 'Estornar'] : null]),

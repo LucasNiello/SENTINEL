@@ -805,11 +805,13 @@ trait CatalogoDaClinica
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
                 obrigatorios: [],
-                executar: fn (array $a) => $cobrancas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                executar: fn (array $a) => $cobrancas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, app(\App\Services\RecorteDaTela::class)->ler())
                     ->map(fn (Cobranca $c) => [
                         'id' => (int) $c->id,
                         'pet' => $c->getAttribute('pet'),
                         'servico' => $c->getAttribute('servico'),
+                        // 08/12: o tutor só vai para a tela (painel da cobrança); o chat continua como estava.
+                        ...(app(\App\Services\RecorteDaTela::class)->ler() !== null ? ['tutor' => $c->getAttribute('tutor')] : []),
                         'atendimento' => \Carbon\CarbonImmutable::parse($c->getAttribute('atendimento_em'), (string) config('app.timezone'))->format('d/m/Y H:i'),
                         // 29/11: bruto, desconto (geral + das linhas), % e líquido: nada escondido.
                         'bruto' => $this->reais($bruto = (int) $c->total_centavos + (int) $c->desconto_centavos + (int) $c->getAttribute('desconto_linhas_centavos')),
@@ -835,22 +837,23 @@ trait CatalogoDaClinica
                 descricao: 'Cobra um atendimento já realizado: abre a cobrança com o serviço do agendamento, inclui o que o veterinário registrou no prontuário assinado e deixa a cobrança a receber. Na clínica só depois que o veterinário assina o prontuário; antes disso o servidor responde que o atendimento ainda não acabou. Achado pelo id do agendamento ou pelo nome do pet. Os preços vêm do catálogo: nunca informe valor.',
                 acao: 'cobrar',
                 entidade: 'Cobranca',
-                papeis: $quemCobra,
+                // 08/12 (Lucas): na falta da recepção o veterinário cobra e recebe, só da clínica; editar e cancelar, não.
+                papeis: [...$quemCobra, 'veterinario'],
                 propriedades: [],
                 obrigatorios: [],
                 formRequest: RegistroIdRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->cobrarAtendimento($d['id'], $tenantId),
+                executar: fn (array $d, int $tenantId) => $cobrancas->cobrarAtendimento($d['id'], $tenantId, $this->setoresDeCobranca()),
                 mensagemErro: 'Não consegui cobrar o atendimento. Nada foi gravado.',
                 titulo: 'Cobrar o atendimento',
                 sucesso: 'Atendimento cobrado: a cobrança está a receber',
-                conferir: fn (array $a) => $this->recusaDe(fn () => $cobrancas->previaDaCobranca((int) ($a['id'] ?? 0), (int) $a['tenant_id']), 'o atendimento'),
-                localizar: $cobrancas->atendimentosParaCobrar(...),
+                conferir: fn (array $a) => $this->recusaDe(fn () => $cobrancas->previaDaCobranca((int) ($a['id'] ?? 0), (int) $a['tenant_id'], $this->setoresDeCobranca()), 'o atendimento'),
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->atendimentosParaCobrar($id, $busca, $tenantId, $this->setoresDeCobranca()),
                 rotulo: 'o atendimento',
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Cobrar',
                 campos: [],
                 resumir: function (array $v, int $tenantId) use ($cobrancas): array {
-                    $previa = $cobrancas->previaDaCobranca((int) ($v['id'] ?? 0), $tenantId);
+                    $previa = $cobrancas->previaDaCobranca((int) ($v['id'] ?? 0), $tenantId, $this->setoresDeCobranca());
 
                     return ['resumo' => [...$this->resumoDoAgendamento((int) ($v['id'] ?? 0), $tenantId), ...$this->linhasDoResumo($previa['linhas'], $previa['total_centavos'])],
                         'avisos' => $previa['avisos']];
@@ -895,7 +898,7 @@ trait CatalogoDaClinica
                 descricao: 'Registra o pagamento de uma cobrança a receber (fechada): dinheiro, pix ou cartao. Achada pelo id da cobrança ou pelo nome do pet.',
                 acao: 'receber',
                 entidade: 'Cobranca',
-                papeis: $quemCobra,
+                papeis: [...$quemCobra, 'veterinario'],
                 propriedades: ['forma_pagamento' => ['type' => 'string', 'enum' => Cobranca::FORMAS_PAGAMENTO]],
                 obrigatorios: ['forma_pagamento'],
                 formRequest: ReceberCobrancaRequest::class,
@@ -1065,7 +1068,7 @@ trait CatalogoDaClinica
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
                 obrigatorios: [],
-                executar: fn (array $a) => $vendas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                executar: fn (array $a) => $vendas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, app(\App\Services\RecorteDaTela::class)->ler())
                     ->map(fn (Venda $venda) => [
                         'id' => (int) $venda->id,
                         'data' => ($venda->pago_em ?? $venda->created_at)?->format('d/m/Y H:i'),
@@ -1548,6 +1551,7 @@ trait CatalogoDaClinica
     }
 
     /**
+     * 08/12: o veterinário entra aqui (clínica) porque passou a RECEBER; editar e cancelar continuam fora dos papéis dele.
      * 29/11 (B): setores cujas cobranças o papel logado edita na tool editar_cobranca — recepção a clínica; atendente
      * o petshop; o dono os dois. Outro papel não está nos papéis da tool: o RBAC já o nega (403) antes de qualquer
      * execução, então aqui não filtra (null) e a negativa continua sendo a do RBAC. O vendedor edita a venda (2.5).
@@ -1557,11 +1561,17 @@ trait CatalogoDaClinica
     public function setoresDeEdicao(): ?array
     {
         return match ($this->contexto->papel()) {
-            'recepcao' => ['clinica'],
+            'recepcao', 'veterinario' => ['clinica'],
             'atendente' => ['petshop'],
             'dono' => ['clinica', 'petshop'],
             default => null,
         };
+    }
+
+    /** 08/12: restrição de setor ao COBRAR atendimento: só o veterinário é preso à clínica; os outros seguem como antes. */
+    private function setoresDeCobranca(): ?array
+    {
+        return $this->contexto->papel() === 'veterinario' ? ['clinica'] : null;
     }
 
     /**

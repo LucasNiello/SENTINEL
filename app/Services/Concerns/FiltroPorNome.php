@@ -19,4 +19,24 @@ trait FiltroPorNome
 
         return $query->whereRaw("{$coluna} like ? escape '!'", ["%{$termo}%"]);
     }
+
+    /**
+     * 08/12: campo "Buscar" das listas na tela: número (com ou sem #) é o nº do registro; texto é um dos nomes. Tudo num grupo,
+     * para o "ou" não escapar do filtro de tenant. As colunas são nomes fixos do código.
+     *
+     * @param  string[]  $nomes
+     */
+    protected function buscarNaTela(Builder $query, string $busca, string $colunaId, array $nomes): Builder
+    {
+        $busca = trim($busca);
+        if (preg_match('/^#?(\d{1,18})$/', $busca, $m) === 1) {
+            return $query->where($colunaId, (int) $m[1]);
+        }
+
+        return $query->where(function (Builder $grupo) use ($busca, $nomes) {
+            foreach ($nomes as $coluna) {
+                $grupo->orWhere(fn (Builder $q) => $this->nomeContem($q, $busca, $coluna));
+            }
+        });
+    }
 }

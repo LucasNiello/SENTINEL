@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Exceptions\RegraDeNegocioException;
 use App\Models\Agendamento;
 use App\Models\CatalogoItem;
+use App\Models\Cobranca;
 use App\Models\Pet;
 use App\Models\Prontuario;
 use App\Services\AuditoriaService;
+use App\Services\CobrancaService;
 use App\Services\ContextoUsuario;
 use App\Services\DetalhesAuditoria;
 use App\Services\ProntuarioService;
@@ -51,6 +53,7 @@ class ProntuarioController extends Controller
         private AuditoriaService $auditoria,
         private DetalhesAuditoria $detalhes,
         private ReautenticacaoAdmin $reautenticacao,
+        private CobrancaService $cobrancas,
     ) {
     }
 
@@ -191,7 +194,9 @@ class ProntuarioController extends Controller
         $baixas = $prontuario->baixadosNaAssinatura;
         $this->auditar(self::TOOL_ASSINAR, 'assinar', $prontuario->id, $baixas === [] ? [] : ['estoque_baixado' => $baixas], 'sucesso', 'Prontuário assinado.');
 
-        return response()->json(['tipo' => 'ok', 'id' => $prontuario->id, 'mensagem' => 'Prontuário assinado. Para corrigir, registre um adendo.']);
+        $cobranca = $this->gerarCobranca($prontuario->id);
+
+        return response()->json(['tipo' => 'ok', 'id' => $prontuario->id, 'mensagem' => 'Prontuário assinado.'.$cobranca.' Para corrigir, registre um adendo.']);
     }
 
     /** Adendo: correção de prontuário assinado. Nasce assinado e não muda. Mesma conferência (CRMV e senha). */
@@ -251,7 +256,57 @@ class ProntuarioController extends Controller
 
         $this->auditar(self::TOOL_VINCULAR, 'atualizar', $id, $dados, 'sucesso', 'Prontuário vinculado ao encaixe.');
 
-        return response()->json(['tipo' => 'ok', 'id' => $id, 'mensagem' => 'Vinculado ao encaixe de emergência.']);
+        // Emergência assinada antes do vínculo: é agora que a cobrança nasce.
+        return response()->json(['tipo' => 'ok', 'id' => $id, 'mensagem' => 'Vinculado ao encaixe de emergência.'.$this->gerarCobranca($id)]);
+    }
+
+    /**
+     * 08/12 (Lucas): assinou, gerou a cobrança "a receber". Roda DEPOIS de a assinatura estar gravada: se a cobrança
+     * falhar, o prontuário continua assinado e a frase diz o motivo. Devolve o complemento da mensagem da tela.
+     */
+    private function gerarCobranca(int $prontuarioId): string
+    {
+        $tenant = $this->contexto->tenantId();
+        $prontuario = Prontuario::query()->where('tenant_id', $tenant)->find($prontuarioId);
+        if ($prontuario === null || ! $prontuario->estaAssinado()) {
+            return '';
+        }
+        if ($prontuario->agendamento_id === null) {
+            return ' Sem agendamento: a cobrança nasce quando for vinculado ao encaixe.';
+        }
+        $agendamento = Agendamento::query()->where('tenant_id', $tenant)->find($prontuario->agendamento_id);
+        if ($agendamento?->status !== 'realizado') {
+            return '';
+        }
+        if ($prontuario->eCortesia()) {
+            return ' Nada a cobrar neste atendimento.';
+        }
+        $existente = Cobranca::query()->where('tenant_id', $tenant)->where('agendamento_id', $agendamento->id)->where('status', '!=', 'cancelada')->value('id');
+        if ($existente !== null) {
+            return " Este atendimento já tem a cobrança nº {$existente}.";
+        }
+
+        $auditar = fn (?int $id, string $resultado, string $mensagem) => $this->detalhes->com(['origem' => 'manual'], fn () => $this->auditoria->registrar(
+            tool: 'cobrar_atendimento', acao: 'cobrar', entidadeTipo: 'Cobranca', entidadeId: $id,
+            parametros: ['id' => $agendamento->id, 'gerada_por' => 'prontuario'],
+            resultado: $resultado, mensagem: $mensagem, papel: $this->contexto->papel(), permitido: true,
+        ));
+
+        try {
+            $cobranca = $this->cobrancas->cobrarAtendimento($agendamento->id, $tenant);
+        } catch (RegraDeNegocioException $e) {
+            $auditar(null, 'recusado', $e->getMessage());
+
+            return ' A cobrança NÃO foi gerada: '.$e->getMessage().' Gere pela tela de Cobranças.';
+        } catch (\Throwable $e) {
+            report($e);
+            $auditar(null, 'erro', 'Não consegui gerar a cobrança.');
+
+            return ' A cobrança NÃO foi gerada. Gere pela tela de Cobranças.';
+        }
+        $auditar($cobranca->id, 'sucesso', 'Cobrança gerada pela assinatura do prontuário.');
+
+        return " Cobrança nº {$cobranca->id} a receber.";
     }
 
     // ------------------------------------------------------------------ regras de acesso
