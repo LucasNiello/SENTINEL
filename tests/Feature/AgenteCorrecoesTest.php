@@ -140,10 +140,15 @@ class AgenteCorrecoesTest extends TestCase
     public function test_historico_limitado_e_logout_limpa_contexto(): void
     {
         $conversa = app(\App\Services\ConversaAgente::class);
-        for ($i = 0; $i < 20; $i++) $conversa->guardar(session()->driver(), 'Pedido '.$i, ['tipo' => 'texto', 'mensagem' => 'Qual o nome?']);
-        $this->assertCount(16, $conversa->ler(session()->driver()));
-        for ($i = 0; $i < 8; $i++) $conversa->guardar(session()->driver(), str_repeat('a', 1000), ['tipo' => 'texto', 'mensagem' => str_repeat('b', 1000)]);
-        $this->assertLessThanOrEqual(8000, array_sum(array_map(fn ($m) => mb_strlen($m['content']), $conversa->ler(session()->driver()))));
+        // 07/12: a tela guarda 200 falas; a IA recebe as 60 mais recentes, até 30 mil caracteres, começando pelo usuário.
+        for ($i = 0; $i < 110; $i++) $conversa->guardar(session()->driver(), 'Pedido '.$i, ['tipo' => 'texto', 'mensagem' => 'Qual o nome?']);
+        $this->assertCount(200, $conversa->lerParaTela(session()->driver()));
+        $this->assertCount(60, $conversa->ler(session()->driver()));
+        for ($i = 0; $i < 20; $i++) $conversa->guardar(session()->driver(), str_repeat('a', 1000), ['tipo' => 'texto', 'mensagem' => str_repeat('b', 1000)]);
+        $paraIa = $conversa->ler(session()->driver());
+        $this->assertLessThanOrEqual(30000, array_sum(array_map(fn ($m) => mb_strlen($m['content']), $paraIa)));
+        $this->assertSame('user', $paraIa[0]['role']);
+        $this->assertLessThanOrEqual(100000, array_sum(array_map(fn ($m) => mb_strlen($m['content']), $conversa->lerParaTela(session()->driver()))));
         $this->post('/logout');
         $this->assertNull(session('agente_conversa'));
     }

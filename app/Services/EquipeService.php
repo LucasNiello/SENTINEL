@@ -83,7 +83,12 @@ class EquipeService
             $campos = $this->conferirCampos($dados, $alvo, $gestor, $tenantId);
 
             // Trocar o papel zera o setor de supervisor e o PIN (User::booted); a conta não fica autorizando com o que tinha.
-            $alvo->fill($campos)->save();
+            // 07/12: o telefone não é preenchível em massa (User::Fillable); só entra aqui, quando a ficha o manda.
+            $alvo->fill(array_diff_key($campos, ['telefone' => true]));
+            if (array_key_exists('telefone', $campos)) {
+                $alvo->forceFill(['telefone' => $campos['telefone']]);
+            }
+            $alvo->save();
 
             return $alvo;
         });
@@ -289,7 +294,18 @@ class EquipeService
             throw new RegraDeNegocioException('Já existe uma conta com este CRMV.');
         }
 
-        return ['name' => $nome, 'email' => $email, 'papel' => $papel, 'crmv' => $crmv];
+        $campos = ['name' => $nome, 'email' => $email, 'papel' => $papel, 'crmv' => $crmv];
+
+        // 07/12: telefone opcional (mesma regra do "Meu perfil"); sem a chave, o telefone atual não muda (cadastro novo não o pede).
+        if (array_key_exists('telefone', $dados)) {
+            $telefone = is_string($dados['telefone']) ? trim($dados['telefone']) : '';
+            if ($telefone !== '' && preg_match('/^[0-9()+\- ]{8,20}$/', $telefone) !== 1) {
+                throw new RegraDeNegocioException('Informe um telefone válido (só números, espaços, parênteses, + e -).');
+            }
+            $campos['telefone'] = $telefone === '' ? null : $telefone;
+        }
+
+        return $campos;
     }
 
     private function senhaProvisoria(): string

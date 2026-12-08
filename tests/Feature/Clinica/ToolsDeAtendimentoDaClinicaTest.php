@@ -63,6 +63,8 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
                 $prontuarios->adicionarItem($prontuario->id, $item->id, $quantidade, $vet->id, self::T);
             }
             $prontuarios->assinar($prontuario->id, $vet->id, self::T);
+        } else {
+            $this->liberado($agendamento); // assinado e sem itens: só o serviço é cobrado
         }
 
         return $agendamento;
@@ -147,9 +149,9 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
         app(ProntuarioService::class)->abrir(['pet_id' => $pet->id, 'tipo' => 'consulta', 'agendamento_id' => $agendamento->id], $vet->id, self::T);
 
         $resposta = $this->comando('cobrar_atendimento', ['id' => $agendamento->id])->assertOk();
-        $this->assertStringContainsString('ainda não foi assinado', (string) $resposta->json('formulario.erro'));
+        $this->assertStringContainsString('O atendimento ainda não acabou. Espere a liberação.', (string) $resposta->json('formulario.erro'));
 
-        $this->recusadaNoRevisar('cobrar_atendimento', ['id' => $agendamento->id], 'ainda não foi assinado');
+        $this->recusadaNoRevisar('cobrar_atendimento', ['id' => $agendamento->id], 'O atendimento ainda não acabou. Espere a liberação.');
         $this->assertSame(0, Cobranca::count());
     }
 
@@ -313,12 +315,11 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
 
     public function test_venda_recusada_pela_regra_aparece_antes_de_segurar(): void
     {
-        $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico', 'exige_receita' => true]);
+        $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico']);
         $racao = $this->produto();
 
         $resposta = $this->comando('registrar_venda', ['itens' => [['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]]])->assertOk();
-        $this->assertStringContainsString('exige receita', (string) $resposta->json('formulario.erro'));
-        $this->recusadaNoRevisar('registrar_venda', ['itens' => [['catalogo_item_id' => $antibiotico->id, 'quantidade' => 1]]], 'exige receita');
+        $this->assertEmpty($resposta->json('formulario.erro'), 'não há controle de receita: a venda segue');
 
         // A recepção vende a clínica, não a loja.
         $this->recusadaNoRevisar('registrar_venda', ['itens' => [['catalogo_item_id' => $racao->id, 'quantidade' => 1]]], 'Itens do petshop são vendidos pela loja');
@@ -420,4 +421,20 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
             $this->comando($tool)->assertStatus(422)->assertJsonPath('codigo', 'AI_UNSUPPORTED_OPERATION');
         }
     }
+
+    public function test_agendar_para_pet_que_ja_tem_consulta_no_dia_avisa_e_nao_grava(): void
+    {
+        $vet = $this->usuarioClinica('veterinario');
+        $pet = $this->pet();
+        $consulta = $this->item();
+        $dia = now()->addDay()->format('Y-m-d');
+        $this->agendamentoDireto($pet, $vet, $consulta, ['inicio' => $dia.' 10:00', 'fim' => $dia.' 11:00', 'status' => 'agendado']);
+
+        $resposta = $this->comando('agendar_atendimento', ['pet_id' => $pet->id, 'profissional_id' => $vet->id,
+            'catalogo_item_id' => $consulta->id, 'inicio' => $dia.' 15:00'])->assertOk();
+
+        $this->assertStringContainsString('já tem consulta neste dia, às 10:00', implode(' ', (array) $resposta->json('formulario.avisos')));
+        $this->assertSame(1, Agendamento::count());
+    }
+
 }

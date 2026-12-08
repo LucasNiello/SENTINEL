@@ -839,10 +839,10 @@
                 </form>
                 <p class="card-etapa" role="status"></p>
                 <div class="acoes">
-                    <button type="button" class="btn-revisar">Revisar</button>
+                    <button type="button" class="btn-revisar" hidden>Revisar</button>
                     <button type="button" class="btn-confirmar" hidden>
                         <span class="btn-confirmar__fill"></span>
-                        <span class="btn-confirmar__label">Confirmar</span>
+                        <span class="btn-confirmar__label">Salvar</span>
                     </button>
                     <button type="button" class="btn-editar" hidden>Editar</button>
                     <button type="button" class="btn-cancelar">Cancelar</button>
@@ -879,8 +879,8 @@
                 info: 'Cirurgia: só quem tem CRMV no perfil grava, com o CRMV e a senha de login. A senha só vai junto com a confirmação e não fica guardada.',
                 email: 'Seu CRMV (como está no perfil)',
                 segredo: 'Sua senha',
-                etapa: dados.passo_unico === true ? 'Digite o seu CRMV e a sua senha, escolha o horário e clique em Confirmar.' : 'Digite o seu CRMV e a sua senha, escolha o horário (clicar já revisa) e depois clique em Confirmar.',
-                apagado: dados.passo_unico === true ? 'A senha foi apagada. Digite o CRMV e a senha de novo antes de Confirmar.' : 'A senha foi apagada. Digite o CRMV e a senha de novo antes de Revisar.',
+                etapa: dados.passo_unico !== false ? 'Digite o seu CRMV e a sua senha, escolha o horário e clique em Salvar.' : 'Digite o seu CRMV e a sua senha, escolha o horário (clicar já revisa) e depois clique em Confirmar.',
+                apagado: dados.passo_unico !== false ? 'A senha foi apagada. Digite o CRMV e a senha de novo antes de Salvar.' : 'A senha foi apagada. Digite o CRMV e a senha de novo antes de Revisar.',
                 falta: 'Informe o seu CRMV e a sua senha.',
             } : formulario.tipo_autorizacao === 'estorno' ? {
                 titulo: 'Autorização do supervisor do setor ou do dono',
@@ -1015,7 +1015,8 @@
             // Função (não const): o formulario é trocado em preencherFormulario() e o Editar a chama depois.
             // 25/11: card da agenda em UM passo (dados.passo_unico): não há Revisar na tela; o Confirmar manda {proposta, valores}
             // para /agente/confirmar, que revisa e grava na mesma requisição. Conflito volta como 422 com o formulário.
-            const passoUnico = dados.passo_unico === true;
+            let planoRef = dados.plano_ref;
+            const passoUnico = dados.passo_unico !== false; // 06/12: todo card é de um passo (Salvar)
             // O segurar (2 s) só vale nas destrutivas (decisão B): cancelar agendamento. Depende do valor atual do campo.
             function segurarAgora() {
                 const q = dados.segurar_quando;
@@ -1027,9 +1028,9 @@
             }
             function textoPrimeiraEtapa() {
                 if (passoUnico) {
-                    if (segurarAgora()) return 'Confira os dados. Segure Confirmar por 2 segundos para gravar. Se soltar antes, nada é gravado.';
+                    if (segurarAgora()) return 'Confira os dados. Segure Salvar por 2 segundos para gravar. Se soltar antes, nada é gravado.';
                     if (formulario.reautenticar) return textosAutorizacao.etapa;
-                    return formulario.ficha ? 'Escolha o horário no calendário e clique em Confirmar.' : 'Confira os dados e clique em Confirmar.';
+                    return formulario.ficha ? 'Escolha o horário no calendário e clique em Salvar.' : 'Confira os dados e clique em Salvar.';
                 }
                 if (formulario.ficha && !formulario.reautenticar) return 'Escolha o horário no calendário (clicar já revisa) ou, mantendo o horário, clique em Revisar.';
                 return formulario.reautenticar
@@ -1053,7 +1054,7 @@
             const primeiroCampo = Array.from(form.querySelectorAll('input:not([type="hidden"]), select')).find((c) => !c.closest('[hidden]'));
             // No /agente (conversa com rolagem própria) quem leva o card à vista é a rolagem do histórico; nas outras telas
             // não há essa rolagem, então o foco continua rolando a página até o card.
-            (primeiroCampo || btnRevisar).focus({ preventScroll: !!document.querySelector('.agent-workspace') });
+            (primeiroCampo || btnConfirmar).focus({ preventScroll: !!document.querySelector('.agent-workspace') });
 
             const pequeno = document.createElement('span');
             pequeno.className = 'pequeno';
@@ -1077,7 +1078,7 @@
             let entrouNaEtapa2Em = 0;
             // O botão diz o que fazer: onde é preciso segurar, "Segure para confirmar" (preenche enquanto segura); senão, "Confirmar".
             function rotuloParado() {
-                if (!segurando) label.textContent = precisaSegurar ? 'Segure para confirmar' : 'Confirmar';
+                if (!segurando) label.textContent = precisaSegurar ? 'Segure para salvar' : 'Salvar';
             }
 
             // 25/11: card da agenda em um passo: sem Revisar nem Editar na tela; o Confirmar já vale desde a abertura. O segurar
@@ -1093,6 +1094,7 @@
                 btnConfirmar.disabled = false;
                 etapa.textContent = textoPrimeiraEtapa();
             }
+            btnRevisar.hidden = passoUnico;
             aplicarPassoUnico();
             form.addEventListener('change', () => { if (passoUnico) { precisaSegurar = segurarAgora(); rotuloParado(); etapa.textContent = textoPrimeiraEtapa(); } });
 
@@ -1122,7 +1124,7 @@
                 segurando = false;
                 if (rafId) cancelAnimationFrame(rafId);
                 fill.style.width = '0%';
-                label.textContent = 'Confirmar';
+                label.textContent = 'Salvar';
                 btnConfirmar.classList.remove('segurando');
                 campos.disabled = true;
                 autorizacao.disabled = true;
@@ -1339,7 +1341,7 @@
                     // requisição (vaga, horário, versão e CRMV conferidos na hora, dentro da transação).
                     const credenciais = formulario.reautenticar ? { email_admin: soPin ? '' : adminEmail.value, senha_admin: adminSenha.value } : {};
                     const corpo = passoUnico
-                        ? JSON.stringify({ proposta, valores: coletarValores(form, formulario.campos), revisao_financeira: formulario.revisao_financeira, ...credenciais })
+                        ? JSON.stringify({ proposta, valores: coletarValores(form, formulario.campos), revisao_financeira: formulario.revisao_financeira, plano_ref: planoRef, ...credenciais })
                         : formulario.reautenticar
                             ? JSON.stringify({ token, ...credenciais })
                             : JSON.stringify({ token });
@@ -1374,6 +1376,7 @@
                     // 25/11: conflito (vaga, horário, versão, campo inválido) ANTES de gravar: nada foi gravado, o card continua
                     // aberto e editável, com o motivo no campo e o calendário recarregado. Quem digitou nada perde.
                     if (passoUnico && resp.status === 422 && dados.formulario && card.isConnected) {
+                        planoRef = dados.plano_ref;
                         preencherFormulario(dados.formulario);
                         btnConfirmar.disabled = false;
                         btnCancelar.disabled = false;

@@ -466,9 +466,9 @@ class FormularioAgenteTest extends TestCase
         $this->travel(600)->seconds();
         $this->post('/logout')->assertRedirect('/login');
 
-        // 29/11: cancelar encerra; sair NÃO encerra a proposta (fica no banco, aberta).
-        $this->assertSame(['cancelado'], AuditLog::query()->orderBy('id')->pluck('resultado')->all());
-        $this->assertSame(1, \App\Models\PropostaAberta::count());
+        // 07/12: cancelar e sair encerram, cada um com o seu "cancelado".
+        $this->assertSame(['cancelado', 'cancelado'], AuditLog::query()->orderBy('id')->pluck('resultado')->all());
+        $this->assertSame(0, \App\Models\PropostaAberta::count());
     }
 
     public function test_editar_ou_revisar_muito_depois_continua_funcionando(): void
@@ -555,11 +555,12 @@ class FormularioAgenteTest extends TestCase
         $this->travel(\App\Services\ConfirmacoesPendentes::PRAZO_RASCUNHO_S + 1)->seconds();
         $this->post('/logout')->assertRedirect('/login');
 
-        // 29/11: sair não encerra a proposta; só o cancelamento do usuário tem desfecho.
+        // 07/12: o cancelamento e o sair têm desfecho, os dois com o que a IA propôs (nunca a edição).
         $desfechos = AuditLog::query()->whereIn('resultado', ['cancelado', 'expirado'])->orderBy('id')->get();
-        $this->assertSame(['cancelado'], $desfechos->pluck('resultado')->all());
+        $this->assertSame(['cancelado', 'cancelado'], $desfechos->pluck('resultado')->all());
         $this->assertSame(['nome' => 'Loja'], $desfechos[0]->parametros_propostos);
-        $this->assertSame(1, \App\Models\PropostaAberta::count());
+        $this->assertSame(['nome' => 'Outra'], $desfechos[1]->parametros_propostos);
+        $this->assertSame(0, \App\Models\PropostaAberta::count());
     }
 
     public function test_vinculo_proposto_entra_na_lista_mesmo_fora_dos_50_mais_recentes(): void

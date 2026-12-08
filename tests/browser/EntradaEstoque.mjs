@@ -80,8 +80,8 @@ try {
         await card().locator('[name="motivo"]').fill('Compra');
         await noOverflow();
         assert.equal(calls.filter(c => c.action === 'confirmar').length, before, 'no automatic entry');
-        await card().getByRole('button', { name: 'Confirmar', exact: true }).evaluate(b => { b.click(); b.click(); });
-        await card().getByText(/· Confirmado$/).waitFor();
+        await card().getByRole('button', { name: 'Salvar', exact: true }).evaluate(b => { b.click(); b.click(); });
+        await card().getByText(/· Salvo$/).waitFor();
         assert.equal(calls.filter(c => c.action === 'confirmar').length, before + 1);
         const sent = calls.filter(c => c.action === 'confirmar').at(-1).body;
         assert.deepEqual(sent, { proposta: proposal.proposta, valores: { quantidade: '20', motivo: 'Compra' } });

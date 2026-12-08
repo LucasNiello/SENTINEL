@@ -162,7 +162,10 @@ class ClinicaSeederTest extends TestCase
         $this->assertSame(5, Pet::where('tenant_id', self::T)->count());
         $this->assertSame(3, Tutor::where('tenant_id', self::T)->doesntHave('pets')->whereHas('vendas')->count(), 'clientes só da loja');
         $this->assertTrue(CatalogoItem::where('tenant_id', self::T)->where('setor', 'petshop')->exists());
-        $this->assertTrue(CatalogoItem::where('tenant_id', self::T)->where('categoria', 'farmacia')->where('exige_receita', true)->exists());
+        // Vacina é produto aplicado na consulta, nunca serviço da agenda.
+        $this->assertSame(2, CatalogoItem::where('tenant_id', self::T)->whereIn('nome_comercial', ['Vacina V10', 'Vacina antirrábica'])
+            ->where('tipo', 'produto')->where('categoria', 'farmacia')->where('controla_estoque', true)->where('estoque', '>', 0)->count());
+        $this->assertSame(0, CatalogoItem::where('tenant_id', self::T)->where('categoria', 'vacina')->where('tipo', 'servico')->whereNull('inativado_em')->count());
         $this->assertTrue(CatalogoItem::where('tenant_id', self::T)->where('cobranca_por', 'diaria')->exists());
     }
 

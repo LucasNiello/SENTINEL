@@ -76,7 +76,8 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
     // Segurar 2 s só nas ações destrutivas (decisão B): o servidor diz em `segurar`, calculado com os valores revisados.
     // Sem a resposta, o padrão seguro é segurar (igual ao Blade).
     // 26/11: ações da agenda confirmam em UM passo (dados.passo_unico): sem Revisar nem token; o Confirmar manda {proposta, valores}.
-    const passoUnico = dados.passo_unico === true;
+    // 06/12: todo card é de um passo (um botão, Salvar); só uma proposta antiga, sem o campo, dizia o contrário e agora também salva direto.
+    const passoUnico = dados.passo_unico !== false;
     const pedeAutorizacao = !!(dados.formulario?.reautenticar || pinExigido);
     const ehPin = pedeAutorizacao && (dados.formulario?.tipo_autorizacao || (pinExigido ? 'estorno' : 'admin')) === 'estorno';
     useEffect(() => { if (!ehPin) setPedindoPin(false); }, [ehPin]);
@@ -85,9 +86,9 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         ? (condicao?.campo ? String(valores[condicao.campo] ?? '') === String(condicao.valor) : dados.segurar === true)
         : dados.segurar !== false;
     const textoEtapa = etapa ?? (passoUnico
-        ? (precisaSegurar ? 'Confira os dados. Segure Confirmar por 2 segundos para gravar. Se soltar antes, nada é gravado.'
-            : dados.formulario?.ficha ? 'Escolha o horário no calendário e clique em Confirmar.' : 'Confira os dados e clique em Confirmar.')
-        : 'Confira a proposta e clique em Revisar. Nada foi gravado.');
+        ? (precisaSegurar ? 'Confira os dados. Segure Salvar por 2 segundos para gravar. Se soltar antes, nada é gravado.'
+            : dados.formulario?.ficha ? 'Escolha o horário no calendário e clique em Salvar.' : 'Confira os dados e clique em Salvar.')
+        : 'Confira os dados e clique em Salvar.');
 
     async function executar(acao, alteracoes = null, { silencioso = false } = {}) {
         if (trava.current || encerrado || (acao === 'confirmar' && !token && !passoUnico)
@@ -100,7 +101,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         if (alteracoes) setValores(atuais);
         if ((acao === 'revisar' || (acao === 'confirmar' && passoUnico)) && !form.current?.reportValidity()) return false;
         if (acao === 'confirmar' && passoUnico && dados.formulario?.ficha && !atuais.inicio) {
-            setErro('Escolha o dia e o horário no calendário antes de confirmar.');
+            setErro('Escolha o dia e o horário no calendário antes de salvar.');
             setErroSeq((n) => n + 1);
             return false;
         }
@@ -115,11 +116,12 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         setErro('');
         const corpo = acao === 'revisar' ? { proposta: proposta.proposta, valores: coletarValores(dados.formulario?.campos ?? [], atuais) }
             : acao === 'confirmar' ? (passoUnico ? { proposta: proposta.proposta, valores: coletarValores(dados.formulario?.campos ?? [], atuais) } : { token }) : acao === 'editar' ? { token: token || tokenEdicao.current } : { proposta: proposta.proposta };
+        if (acao === 'confirmar' && dados.plano_ref) corpo.plano_ref = dados.plano_ref;
         if (acao === 'confirmar' && dados.formulario?.revisao_financeira) corpo.revisao_financeira = dados.formulario.revisao_financeira;
         if (['revisar', 'confirmar'].includes(acao) && corpo.valores && dados.formulario?.lista) corpo.valores.pets = coletarPets(pets);
         if (['revisar', 'confirmar'].includes(acao) && corpo.valores && edicaoCobranca) Object.assign(corpo.valores, edicaoCobranca);
         if (['revisar', 'confirmar'].includes(acao) && corpo.valores && ajustesVenda) Object.assign(corpo.valores, ajustesVenda);
-        if (acao === 'revisar' && dados.formulario?.itens_estorno) {
+        if ((acao === 'revisar' || (acao === 'confirmar' && passoUnico)) && dados.formulario?.itens_estorno) {
             corpo.valores.linhas = coletarLinhas(dados.formulario.itens_estorno, quantidades);
         }
         if (acao === 'confirmar' && pedeAutorizacao) Object.assign(corpo, autorizacao.current.consumir());
@@ -152,14 +154,14 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             if (!montado.current) return false;
             if (!resposta.ok || !resultado || ['erro', 'negado'].includes(resultado.tipo)) {
                 if ((acao === 'revisar' || (acao === 'confirmar' && (passoUnico || resultado?.codigo === 'AI_STATE_CHANGED'))) && resultado?.formulario) {
-                    setDados((anterior) => ({ ...anterior, formulario: resultado.formulario }));
+                    setDados((anterior) => ({ ...anterior, plano_ref: resultado.plano_ref, formulario: resultado.formulario }));
                     setValores((anteriores) => ({ ...valoresIniciais(resultado.formulario.campos ?? []), ...anteriores }));
                     if (resultado.formulario.lista) setPets(coletarPets(pets)); // os erros vêm por posição: sem linhas em branco no meio
                     if (resultado.formulario.itens_estorno) {
                         setValores(valoresIniciais(resultado.formulario.campos ?? []));
                         setQuantidades(quantidadesIniciais(resultado.formulario.itens_estorno));
                     }
-                    if (passoUnico) setEtapa('Nada foi gravado. Ajuste o que está em destaque e confirme de novo.');
+                    if (passoUnico) setEtapa('Nada foi gravado. Ajuste o que está em destaque e salve de novo.');
                     if ((resultado.formulario.itens ?? []).some((item) => item.erro)) {
                         setToken(null);
                         setEtapa('Peça de novo para montar outro plano, ou clique em Cancelar.');
@@ -178,7 +180,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                         setErroPin(resultado.erros.senha_admin);
                         setErroPinSeq((n) => n + 1);
                         if (resultado.segundos) { setAgora(Date.now()); setEsperaAte(Date.now() + resultado.segundos * 1000); }
-                        setEtapa(resultado.segundos ? 'Muitas tentativas. Aguarde para tentar de novo. Nada foi gravado.' : 'Corrija o PIN e confirme de novo. Nada foi gravado.');
+                        setEtapa(resultado.segundos ? 'Muitas tentativas. Aguarde para tentar de novo. Nada foi gravado.' : 'Corrija o PIN e salve de novo. Nada foi gravado.');
                         return false;
                     }
                     if (resultado.formulario) {
@@ -231,7 +233,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                     throw new Error('Resposta inesperada. Confira a situação da proposta antes de tentar novamente.');
                 }
                 setEncerrado(true);
-                setFechamento(acao === 'confirmar' ? { tipo: 'sucesso', texto: 'Confirmado', hora: horaAgora() }
+                setFechamento(acao === 'confirmar' ? { tipo: 'sucesso', texto: passoUnico ? 'Salvo' : 'Confirmado', hora: horaAgora() }
                     : { tipo: 'neutro', texto: resultado.tipo === 'expirado' ? 'Encerrado' : 'Cancelado', hora: horaAgora() });
                 setToken(null);
                 setEtapa(resultado.mensagem);
@@ -249,7 +251,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             setErroSeq((n) => n + 1);
             if (acao === 'confirmar' && !(passoUnico && !propostaEncerrada)) setEtapa(propostaEncerrada
                 ? 'Proposta encerrada. Faça um novo pedido para tentar novamente.'
-                : 'Confirmação não concluída nesta tela. É necessário revisar novamente antes de confirmar.');
+                : 'Não foi possível salvar. Confira os dados e tente de novo.');
             return false;
         } finally {
             delete corpo.email_admin;
@@ -295,7 +297,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         avisoErro.current?.focus({ preventScroll: true });
     }, [erroSeq, formulario.erro]);
     // 27/11: o card terminou (confirmado, cancelado ou recusado): avisa a tela de origem para voltar à linha de onde saiu (usarCartao escuta).
-    useEffect(() => { if (encerrado) window.dispatchEvent(new CustomEvent('sentinel:cartao-encerrado', { detail: { tool: proposta.tool ?? null, id: proposta.argumentos?.id ?? null, tutor_id: proposta.argumentos?.tutor_id ?? null } })); }, [encerrado]);
+    useEffect(() => { if (encerrado) window.dispatchEvent(new CustomEvent('sentinel:cartao-encerrado', { detail: { proposta: proposta.proposta, tool: proposta.tool ?? null, id: proposta.argumentos?.id ?? null, tutor_id: proposta.argumentos?.tutor_id ?? null } })); }, [encerrado]);
     // Card finalizado: vira uma tira pequena (1 linha, no máximo meia largura), para o chat não ficar com um buraco.
     if (encerrado && fechamento) {
         const marca = { sucesso: '✓', erro: '!', neutro: '–' }[fechamento.tipo];
@@ -329,7 +331,7 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
             <span>Prefere outra ação com este agendamento?</span>
             {formulario.ficha.atalhos.map((atalho) => <Botao key={atalho.tool} variante="fantasma" disabled={ocupado} onClick={() => abrirOutra(atalho.tool)}>{atalho.rotulo}</Botao>)}
         </div>}
-        <form ref={form} className="card-form" onSubmit={(evento) => { evento.preventDefault(); executar('revisar'); }}>
+        <form ref={form} className="card-form" onSubmit={(evento) => { evento.preventDefault(); if (!passoUnico && !token) executar('revisar'); else if (!precisaSegurar) executar('confirmar'); }}>
             <CamposProposta campos={formulario.ficha ? campos.filter((c) => !['profissional_id', 'inicio'].includes(c.nome)) : campos} valores={valores} bloqueado={ocupado || !!token || edicaoPendente || encerrado}
                 alterar={alterarCampo} />
             {formulario.edicao_cobranca && edicaoCobranca && <ItensCobranca proposta={proposta.proposta} editor={formulario.edicao_cobranca} valor={edicaoCobranca} alterar={setEdicaoCobranca} bloqueado={bloqueado}
@@ -354,10 +356,10 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!passoUnico && !token && !edicaoPendente && !loteComErro && <Botao variante="primario" className="btn-revisar" disabled={ocupado} onClick={() => executar('revisar')}>Revisar</Botao>}
-            {!passoUnico && (token || edicaoPendente) && !loteComErro && (!(formulario.itens?.length) || campos.length > 0 || formulario.reautenticar) && <Botao variante="secundario" className="btn-editar" disabled={ocupado} onClick={() => executar('editar')}>Editar</Botao>}
-            {!loteComErro && <Botao variante={(token || passoUnico) && precisaSegurar ? 'perigo' : (token || passoUnico) ? 'primario' : 'secundario'} className="btn-confirmar" disabled={ocupado || restantePin > 0 || (!token && !passoUnico)}
-                segurar={(!!token || passoUnico) && precisaSegurar} aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}
-                onClick={() => executar('confirmar')}>Confirmar</Botao>}
+            {!passoUnico && (token || edicaoPendente) && !loteComErro && (!(formulario.itens?.length) || campos.length > 0 || formulario.reautenticar) && <Botao variante="secundario" disabled={ocupado} onClick={() => executar('editar')}>Editar</Botao>}
+            {!loteComErro && <Botao variante={precisaSegurar ? 'perigo' : 'primario'} className="btn-confirmar" disabled={ocupado || restantePin > 0 || (!passoUnico && !token)}
+                segurar={precisaSegurar} aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}
+                onClick={() => executar('confirmar')}>{passoUnico ? 'Salvar' : 'Confirmar'}</Botao>}
             <Botao variante="fantasma" className="btn-cancelar" disabled={ocupado} onClick={() => executar('cancelar')}>Cancelar</Botao>
         </div>}
         {toast && <Toast tipo={toast.tipo} aoFechar={() => setToast(null)}>{toast.texto}</Toast>}

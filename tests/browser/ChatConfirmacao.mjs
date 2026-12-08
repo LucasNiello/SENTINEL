@@ -1,3 +1,4 @@
+// Exercita cards legados de dois passos e a confirmação por token.
 // Run with node tests/browser/ChatConfirmacao.mjs. PLAYWRIGHT_MODULE may point
 // to an already installed Playwright module; no installation is required.
 import assert from 'node:assert/strict';
@@ -32,7 +33,7 @@ const calls = [];
 let failure = null;
 let release = null;
 let delayNext = false;
-const proposal = { tipo: 'confirmacao_pendente', proposta: '11111111-1111-4111-8111-111111111111', risco: 'escrita',
+const proposal = { tipo: 'confirmacao_pendente', passo_unico: false, proposta: '11111111-1111-4111-8111-111111111111', risco: 'escrita',
     argumentos: { nome: 'Cliente QA' }, formulario: { titulo: 'Cadastrar cliente', campos: [{ nome: 'nome', rotulo: 'Nome', valor: 'Cliente QA' }] } };
 const token = '22222222-2222-4222-8222-222222222222';
 let nextToken = token;
@@ -139,7 +140,7 @@ try {
     await open.evaluate((button) => { button.click(); button.click(); });
     await until(() => release !== null);
     assert.equal(calls.length, beforeOpen + 1);
-    assert.deepEqual(calls.at(-1), { action: 'formulario', body: { tool: 'atualizar_cliente', id: 7 } });
+    assert.deepEqual(calls.at(-1), { action: 'formulario', body: { tool: 'atualizar_cliente', id: 7, chat: true } });
     release(); await until(async () => await card().getByLabel('Documento').count() > 0 && !await open.isDisabled());
     const beforeInvalid = calls.length;
     await card().getByRole('button', { name: 'Revisar', exact: true }).click();

@@ -13,9 +13,9 @@ use Tests\Concerns\SimulaAgente;
 use Tests\TestCase;
 
 /**
- * 29/11 (decisão do Lucas): a proposta fica no banco (tenant + usuário), não expira por tempo e não é perdida por PIN errado.
- * Sai só por Confirmar, Cancelar ou apagar. No Confirmar, o estado de que ela depende (preço, estoque, cobrança) é conferido e,
- * se mudou, a proposta segue aberta com o card refeito.
+ * 29/11: a proposta fica no banco (tenant + usuário), não expira por tempo e não é perdida por PIN errado. No Confirmar, o estado
+ * de que ela depende (preço, estoque, cobrança) é conferido e, se mudou, a proposta segue aberta com o card refeito.
+ * 07/12 (decisão do Lucas): ela sobrevive ao F5 e termina junto com a conversa ("Nova conversa") ou a sessão (sair e entrar).
  */
 class PropostaPersistenteTest extends TestCase
 {
@@ -63,18 +63,146 @@ class PropostaPersistenteTest extends TestCase
         $this->assertStringNotContainsString('editar_cobranca', $cru, 'o conteúdo grava criptografado');
     }
 
-    public function test_a_proposta_sobrevive_a_nova_conversa_e_nao_tem_prazo(): void
+    public function test_a_proposta_nao_tem_prazo(): void
     {
         $c = $this->cobranca();
         [$proposta, $valores] = $this->cardDePreco($c);
 
-        $this->postJson('/agente/nova')->assertOk();
         $this->travel(3)->hours(); // muito além dos antigos 5 min
-        $this->assertSame(1, PropostaAberta::count());
 
         $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'senha_admin' => self::PIN])->assertOk();
         $this->assertSame(0, PropostaAberta::count(), 'confirmada: a linha sai');
         $this->assertSame(13000, $c->itens()->where('catalogo_item_id', $this->produto->id)->sole()->preco_unitario_centavos);
+    }
+
+    /** Card aberto por um botão dentro do chat: devolve o id da proposta. */
+    private function cardNoChat(Cobranca $c): string
+    {
+        return $this->postJson('/agente/formulario', ['tool' => 'editar_cobranca', 'id' => $c->id, 'chat' => true])->assertOk()->json('proposta');
+    }
+
+    private function telaDoAgente(): \Illuminate\Testing\TestResponse
+    {
+        config(['sentinel.front' => 'react']);
+
+        return $this->get('/agente')->assertOk();
+    }
+
+    public function test_card_aberto_pelo_chat_volta_no_f5_no_lugar_dele_e_sem_repetir(): void
+    {
+        $proposta = $this->cardNoChat($this->cobranca());
+
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->where('historico.0.proposta.proposta', $proposta)->count('historico', 1)->count('propostas', 0));
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->where('historico.0.proposta.proposta', $proposta));
+        $this->assertSame(1, PropostaAberta::count());
+    }
+
+    public function test_card_do_chat_que_saiu_do_historico_volta_em_propostas(): void
+    {
+        $proposta = $this->cardNoChat($this->cobranca());
+        $dados = session('agente_conversa');
+        $dados['mensagens'] = [];
+        session(['agente_conversa' => $dados]);
+
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->count('propostas', 1)->where('propostas.0.proposta', $proposta));
+    }
+
+    public function test_card_de_outra_tela_e_de_conversa_antiga_nao_aparecem_no_chat(): void
+    {
+        $c = $this->cobranca();
+        $this->cardDePreco($c); // aberto por tela (sem "chat")
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->count('historico', 0)->count('propostas', 0));
+
+        $this->cardNoChat($c);
+        $this->travel(121)->minutes(); // a conversa vence
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->count('historico', 0)->count('propostas', 0));
+        $this->assertSame(1, PropostaAberta::count(), 'a do chat vencido é cancelada; a da outra tela fica');
+        $this->assertSame(1, AuditLog::where('resultado', 'cancelado')->count());
+    }
+
+    public function test_confirmar_depois_de_a_conversa_vencer_nao_grava(): void
+    {
+        $c = $this->cobranca();
+        $proposta = $this->cardNoChat($c);
+        $this->travel(121)->minutes();
+
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => [], 'senha_admin' => self::PIN])->assertStatus(422);
+
+        $this->assertSame(0, PropostaAberta::count());
+        $this->assertSame(1, AuditLog::where('resultado', 'cancelado')->count());
+        $this->assertSame(10000, $c->itens()->where('catalogo_item_id', $this->produto->id)->sole()->preco_unitario_centavos);
+    }
+
+    public function test_nova_conversa_nao_cancela_o_card_do_chat_de_outro_aparelho(): void
+    {
+        $proposta = $this->cardNoChat($this->cobranca());
+        session()->forget('agente_conversa'); // outro aparelho: mesma conta, outra conversa
+
+        $this->postJson('/agente/nova')->assertOk();
+
+        $this->assertSame([$proposta], PropostaAberta::pluck('proposta')->all());
+    }
+
+    public function test_nova_conversa_cancela_e_audita_as_do_chat_e_nao_mexe_no_card_de_outra_tela(): void
+    {
+        $c = $this->cobranca();
+        [$daTela] = $this->cardDePreco($c);
+        $this->cardNoChat($c);
+        $this->comando('registrar_venda', ['itens' => [['catalogo_item_id' => $this->produto->id, 'quantidade' => 1]], 'forma_pagamento' => 'pix'])->assertOk();
+        $this->assertSame(3, PropostaAberta::count());
+
+        $this->postJson('/agente/nova')->assertOk();
+
+        $this->assertSame([$daTela], PropostaAberta::pluck('proposta')->all());
+        $this->assertSame(2, AuditLog::where('resultado', 'cancelado')->count());
+        $this->telaDoAgente()->assertInertia(fn ($p) => $p->count('historico', 0)->count('propostas', 0));
+    }
+
+    public function test_salvar_e_nova_conversa_tem_um_unico_desfecho_em_ambas_as_ordens(): void
+    {
+        $this->cobranca();
+        $abrir = fn () => $this->comando('registrar_venda', [
+            'itens' => [['catalogo_item_id' => $this->produto->id, 'quantidade' => 1]],
+            'forma_pagamento' => 'pix',
+        ])->assertOk()->json('proposta');
+        $cancelada = $abrir();
+        $this->postJson('/agente/nova')->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $cancelada])->assertUnprocessable();
+
+        $concluida = $abrir();
+        $this->postJson('/agente/confirmar', ['proposta' => $concluida, 'valores' => ['forma_pagamento' => 'pix']])->assertOk();
+        $this->postJson('/agente/nova')->assertOk();
+
+        $desfechos = AuditLog::where('tool', 'registrar_venda')->whereIn('resultado', ['cancelado', 'sucesso'])
+            ->orderBy('id')->pluck('resultado')->all();
+        $this->assertSame(['cancelado', 'sucesso'], $desfechos);
+    }
+
+    public function test_sair_cancela_e_audita_todas(): void
+    {
+        $c = $this->cobranca();
+        $this->cardDePreco($c);
+        $this->cardNoChat($c);
+
+        $this->post('/logout')->assertRedirect('/login');
+
+        $this->assertSame(0, PropostaAberta::count());
+        $this->assertSame(2, AuditLog::where('tool', 'editar_cobranca')->where('resultado', 'cancelado')->count());
+    }
+
+    public function test_entrar_numa_sessao_nova_cancela_o_que_sobrou_e_so_do_proprio_usuario(): void
+    {
+        $c = $this->cobranca();
+        $this->cardDePreco($c);
+        $outro = $this->logarComo('recepcao', self::T);
+        $this->postJson('/agente/formulario', ['tool' => 'criar_tutor'])->assertOk();
+        $this->assertSame(2, PropostaAberta::count());
+        $outro->forceFill(['password' => 'Senha-de-teste-123'])->save();
+        \Illuminate\Support\Facades\Auth::logout();
+
+        $this->post('/login', ['email' => $outro->email, 'password' => 'Senha-de-teste-123'])->assertRedirect();
+
+        $this->assertSame(['editar_cobranca'], PropostaAberta::pluck('tool')->all(), 'a do outro usuário fica');
     }
 
     public function test_outro_usuario_nao_ve_confirma_nem_cancela_a_proposta(): void
@@ -149,6 +277,7 @@ class PropostaPersistenteTest extends TestCase
     public function test_estado_que_mudou_recusa_o_confirmar_mantem_a_proposta_e_o_segundo_confirmar_vale_o_estado_novo(): void
     {
         $agenda = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());
+        $this->liberado($agenda);
         $c = app(CobrancaService::class)->cobrarAtendimento($agenda->id, self::T);
         $servico = $c->itens()->orderBy('id')->firstOrFail();
         $proposta = $this->comando('receber_cobranca', ['id' => $c->id])->assertOk()->json('proposta');

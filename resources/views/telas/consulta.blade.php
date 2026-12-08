@@ -19,7 +19,7 @@
                     & tr {display:block;min-width:0;padding:12px 16px;background:var(--sentinel-paper);border:1px solid var(--sentinel-border);border-radius:var(--radius)}
                     & td {display:block;padding:4px 0;border:0;background:transparent;overflow-wrap:anywhere;white-space:normal;font-size:1rem}
                     & td::before {color:var(--sentinel-ink-muted)}
-                    @foreach (['ID', 'Nome', 'Setor', 'Categoria', 'Tipo', 'Preço (centavos)', 'Estoque', 'Controla estoque', 'Exige receita', 'Alerta'] as $coluna)
+                    @foreach (['ID', 'Nome', 'Setor', 'Categoria', 'Tipo', 'Preço (centavos)', 'Estoque', 'Controla estoque', 'Alerta'] as $coluna)
                         & td:nth-child({{ $loop->iteration }})::before {content:"{{ $coluna }}: "}
                     @endforeach
                     & td:empty:not(:nth-child(7)) {display:none}

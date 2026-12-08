@@ -241,8 +241,8 @@ class FormularioTool
         $comLixeira = Schema::hasColumn($tabela, 'deleted_at');
         $escopo = function () use ($tabela, $tenantId, $comLixeira, $restricoes) {
             $consulta = DB::table($tabela)->where('tenant_id', $tenantId)->when($comLixeira, fn ($query) => $query->whereNull('deleted_at'));
-            // Pet arquivado no cadastro some dos seletores (agendar, vender); o histórico segue mostrando o nome.
-            if ($tabela === 'pets' && Schema::hasColumn('pets', 'inativado_em')) {
+            // Pet e item do catálogo arquivados somem dos seletores (agendar, vender); o histórico segue mostrando o nome.
+            if (in_array($tabela, ['pets', 'catalogo_itens'], true) && Schema::hasColumn($tabela, 'inativado_em')) {
                 $consulta->whereNull('inativado_em');
             }
             foreach (array_chunk($restricoes, 2) as $par) {

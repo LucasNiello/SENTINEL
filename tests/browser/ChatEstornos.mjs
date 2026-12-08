@@ -1,3 +1,4 @@
+// Exercita cards legados de dois passos e a confirmação por token.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -32,7 +33,7 @@ await page.route('**/login', (route) => route.fulfill({ contentType: 'text/html'
 await page.route('**/agente/*', async (route) => {
     const action = route.request().url().split('/').at(-1);
     const body = route.request().postDataJSON();
-    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', proposta, tool: 'estornar_cobranca', risco: 'exclusao', formulario } });
+    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', passo_unico: false, proposta, tool: 'estornar_cobranca', risco: 'exclusao', formulario } });
     if (action === 'revisar') {
         reviews++; ultimoPedido = body;
         assert.ok(!JSON.stringify(body).includes('fixture-pin'));

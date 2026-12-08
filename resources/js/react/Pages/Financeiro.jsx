@@ -14,20 +14,21 @@ const PAGAMENTOS = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão' };
 const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'liquido'];
 const vazio = (v) => v === '' || v === null || v === undefined;
 
-function AcoesFinanceiras({ opcoes, id, ocupado, abrir }) {
-    if (!opcoes.length) return null;
+// `recibo`: link do comprovante (sem valor fiscal) das cobranças e vendas pagas; fica ao lado das ações, ou sozinho.
+function AcoesFinanceiras({ opcoes, id, ocupado, abrir, recibo }) {
     const nome = 'registro ' + id;
+    const verRecibo = recibo && <a className="botao" href={recibo} target="_blank" rel="noopener" aria-label={`Ver o recibo do ${nome}`}>Ver recibo</a>;
+    if (!opcoes.length) return verRecibo || '—';
     const editar = opcoes.find(a => a.tool === 'editar_cobranca');
-    if (!editar && opcoes.length === 1) {
-        const [acao] = opcoes;
-        return <Botao aria-label={acao.rotulo + ' o ' + nome} disabled={ocupado} onClick={() => abrir(acao.tool, { id })}>{acao.rotulo}</Botao>;
-    }
-    return <AcoesCadastro nome={nome} tool={editar?.tool} rotulo={editar && `${editar.rotulo} o`}
-        extras={opcoes.filter(a => a !== editar)} ocupado={ocupado} abrir={tool => abrir(tool, { id })} />;
+    const acoes = (!editar && opcoes.length === 1)
+        ? <Botao aria-label={opcoes[0].rotulo + ' o ' + nome} disabled={ocupado} onClick={() => abrir(opcoes[0].tool, { id })}>{opcoes[0].rotulo}</Botao>
+        : <AcoesCadastro nome={nome} tool={editar?.tool} rotulo={editar && `${editar.rotulo} o`}
+            extras={opcoes.filter(a => a !== editar)} ocupado={ocupado} abrir={tool => abrir(tool, { id })} />;
+    return <>{acoes}{verRecibo}</>;
 }
 
 export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, status, setor, opcoesStatus, acoes, podeNovaVenda = false }) {
-    const { cartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
+    const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     const [filtrando, setFiltrando] = useState(false);
     useEffect(() => {
@@ -102,15 +103,14 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                                 {chaves.map((k) => <th key={k} scope="col" className={NUMERICAS.includes(k) ? 'num' : undefined}>{colunas[k]}</th>)}
                                 {temAcao && <th scope="col" className="cad-col-acoes">Ações</th>}
                             </tr></thead>
-                            <tbody>{linhas.map((l) => <tr key={l.id} className={destaque === l.id ? 'linha-destaque' : undefined}>
+                            <tbody>{linhas.map((l) => <tr key={l.id} className={destaque !== null && destaque === l.id ? 'linha-destaque' : undefined}>
                                 {chaves.map((k) => <td key={k} data-rotulo={colunas[k]} className={NUMERICAS.includes(k) ? 'num' : undefined}>
                                     <div>{k === 'status'
                                         ? <span className={`cad-selo ${SELOS[l.status]?.[1] ?? ''}`}>{SELOS[l.status]?.[0] ?? (l.status || '—')}</span>
                                         : k === 'forma_pagamento' ? (PAGAMENTOS[l[k]] ?? (l[k] || '—'))
                                             : vazio(l[k]) ? '—' : l[k]}</div>
                                 </td>)}
-                                {temAcao && <td data-rotulo="Ação" className="cad-col-acoes">{!temRecibo(l) && !acoesDe(l.status, l).length && '—'}<AcoesFinanceiras opcoes={acoesDe(l.status, l)} id={l.id} ocupado={ocupado} abrir={abrirComId} />
-                                    {temRecibo(l) && <a className="botao" href={`${rota}/${l.id}/recibo`} target="_blank" rel="noopener" aria-label={`Ver o recibo do registro ${l.id}`}>Ver recibo</a>}</td>}
+                                {temAcao && <td data-rotulo="Ação" className="cad-col-acoes"><AcoesFinanceiras opcoes={acoesDe(l.status, l)} id={l.id} ocupado={ocupado} abrir={abrirComId} recibo={temRecibo(l) ? `${rota}/${l.id}/recibo` : null} /></td>}
                             </tr>)}</tbody>
                         </table>
                     </div>}

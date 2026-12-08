@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * O que foi realizado no atendimento (SEM preço). É a ponte para a cobrança. Segue a imutabilidade
  * do prontuário: depois da assinatura, nenhum item entra, muda ou sai.
  */
-#[Fillable(['prontuario_id', 'catalogo_item_id', 'nome_item', 'quantidade', 'tenant_id'])]
+#[Fillable(['prontuario_id', 'catalogo_item_id', 'nome_item', 'quantidade', 'cobrar', 'tenant_id'])]
 class ProntuarioItem extends Model
 {
     protected $table = 'prontuario_itens';
@@ -43,6 +43,7 @@ class ProntuarioItem extends Model
             'prontuario_id' => 'integer',
             'catalogo_item_id' => 'integer',
             'quantidade' => 'integer',
+            'cobrar' => 'boolean',
         ];
     }
 

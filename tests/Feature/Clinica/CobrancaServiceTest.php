@@ -128,15 +128,15 @@ class CobrancaServiceTest extends TestCase
         $this->recusa(fn () => $this->cobrancas->adicionarItem($cobranca->id, $hemograma->id, 0, self::T), 'inteiro maior que zero');
     }
 
-    public function test_item_que_exige_receita_nao_entra_avulso_e_item_de_outro_setor_e_recusado(): void
+    public function test_farmacia_entra_avulsa_sem_receita_e_item_de_outro_setor_e_recusado(): void
     {
         [$agendamento] = $this->atendimento();
         $cobranca = $this->cobrancas->abrir($agendamento->id, self::T);
         $antibiotico = $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'nome_comercial' => 'Antibiótico', 'exige_receita' => true]);
 
-        $this->recusa(fn () => $this->cobrancas->adicionarItem($cobranca->id, $antibiotico->id, 1, self::T), 'exige receita');
+        $this->cobrancas->adicionarItem($cobranca->id, $antibiotico->id, 1, self::T);
         $this->recusa(fn () => $this->cobrancas->adicionarItem($cobranca->id, $this->produto()->id, 1, self::T), 'não é do setor desta cobrança');
-        $this->assertSame(1, $cobranca->itens()->count());
+        $this->assertSame(2, $cobranca->itens()->count());
     }
 
     public function test_ciclo_aberta_fechada_paga_e_cancelamento(): void

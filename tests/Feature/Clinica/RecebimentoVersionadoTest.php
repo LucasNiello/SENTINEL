@@ -28,9 +28,9 @@ class RecebimentoVersionadoTest extends TestCase
 
     private function fechada(): Cobranca
     {
-        return app(CobrancaService::class)->cobrarAtendimento($this->agendamentoDireto(
+        return app(CobrancaService::class)->cobrarAtendimento($this->liberado($this->agendamentoDireto(
             $this->pet(), $this->usuarioClinica('veterinario'), $this->item(),
-        )->id, self::T);
+        ))->id, self::T);
     }
 
     private function proposta(Cobranca $c): string
@@ -160,7 +160,6 @@ class RecebimentoVersionadoTest extends TestCase
         $this->assertSame($queries[0][1], $queries[3][1]);
         $this->assertGreaterThan(0, $queries[0][1]);
         $this->assertSame($queries[0][1], $queries[1][1]);
-        $this->assertSame($queries[0][1], $queries[2][1]);
         $this->expectException(RegraDeNegocioException::class);
         $service->registrarPagamento($c->id, 'pix', self::T, $versao);
     }

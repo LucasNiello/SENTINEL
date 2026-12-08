@@ -17,6 +17,7 @@ class SupervisaoReactTest extends TestCase
         $this->comPin($dono, '482915');
         config(['sentinel.front' => 'react']);
 
+        // 03/12: no React a tela se chama Colaboradores; /supervisao leva até ela.
         $this->get('/supervisao')->assertRedirect('/colaboradores');
         $r = $this->get('/colaboradores')->assertOk()->assertInertia(fn ($p) => $p->component('Colaboradores', false)->where('ehDono', true)->where('ehAdmin', false)->has('rotulosPapeis'));
         $this->assertStringNotContainsString('482915', $r->getContent());

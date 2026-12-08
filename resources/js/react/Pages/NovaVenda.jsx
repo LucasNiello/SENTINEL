@@ -4,7 +4,7 @@ import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import Reautenticacao from '../Components/Reautenticacao';
 import ModalPin from '../Components/ModalPin';
-import { csrf, pedir } from '../Components/usarCartao';
+import { cancelarProposta, csrf, pedir } from '../Components/usarCartao';
 
 // Tela cheia de venda (01/12), no jeito de um caixa.
 //   Produto: digitar o código (ou parte do nome) e Enter ("3*0042" lança 3), ou "Buscar produto" (F3) quando não há etiqueta.
@@ -71,6 +71,12 @@ export default function NovaVenda({ categorias = [] }) {
     const proposta = useRef(null); // { id, chave }
     const token = useRef(null);
     const enviando = useRef(false);
+    // 07/12: sair da tela (ou recarregar) cancela a venda proposta e não concluída; com o fechamento em andamento, não.
+    useEffect(() => {
+        const cancelar = () => { if (proposta.current && !enviando.current) { cancelarProposta(proposta.current.id); proposta.current = null; } };
+        window.addEventListener('pagehide', cancelar);
+        return () => { window.removeEventListener('pagehide', cancelar); cancelar(); };
+    }, []);
     const autorizacao = useRef(null);
     const restantePin = Math.max(0, Math.ceil((esperaAte - agora) / 1000));
     useEffect(() => {
@@ -164,9 +170,14 @@ export default function NovaVenda({ categorias = [] }) {
     const unidades = carrinho.reduce((s, l) => s + l.quantidade, 0);
     const saldo = cotada?.dados?.saldo_centavos;
 
+    function descartarProposta() {
+        if (proposta.current) cancelarProposta(proposta.current.id);
+        proposta.current = null;
+    }
+
     function zerar() {
         setCarrinho([]); setTexto(''); setSugestoes([]); setAviso(''); setCliente(null); setPetId(null); setPagamento(null); setRecebido('');
-        setGeral({ tipo: 'percentual', valor: '', motivo: '' }); setDocumento(''); setErros({}); setProblemas([]); setPedindoPin(false); proposta.current = null; token.current = null;
+        setGeral({ tipo: 'percentual', valor: '', motivo: '' }); setDocumento(''); setErros({}); setProblemas([]); setPedindoPin(false); descartarProposta(); token.current = null;
     }
 
     // ---- fechamento: formulário → revisar → (PIN) → confirmar ----
@@ -260,7 +271,7 @@ export default function NovaVenda({ categorias = [] }) {
             }
         }
         // Estado mudou (preço, estoque) ou proposta encerrada: a próxima tentativa abre outra.
-        if (!c.dados?.proposta_aberta) proposta.current = null;
+        if (!c.dados?.proposta_aberta) descartarProposta();
         setPedindoPin(false);
         falhar(frases(c.dados).length ? frases(c.dados) : ['Não foi possível confirmar. Nada foi gravado.']);
     }

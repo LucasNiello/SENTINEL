@@ -10,7 +10,7 @@
 
 - **Stack**: 100% PHP/Laravel (Blade, Tailwind, JS vanilla). Nunca introduzir outra linguagem de programação neste projeto.
 - **Provedor de IA**: API da Anthropic (Messages API, `POST https://api.anthropic.com/v1/messages`, com `tools`/`tool_choice`), modelo `claude-haiku-5-5` (escolhido na bateria de 13/11; `claude-sonnet-5-5` como alternativa), em chamada HTTP REST única, stateless, sem SDK e sem pacote novo, pelo `Http` do Laravel. É o único provedor (decisão do Lucas, 13/11): o Azure foi removido, e `SENTINEL_IA_PROVEDOR` com qualquer valor diferente de `anthropic` falha fechado. Nunca usar Agent Service, Assistants API ou Managed Agents (threads, runs, polling). O provedor fica isolado em `app/Services/AiAgentService.php`, nunca chamado de outro lugar. A resposta da Anthropic é traduzida para o mesmo formato interno, e o motor (RBAC, tenant, Revisar → Confirmar, auditoria) não muda. Configuração: `ANTHROPIC_API_KEY` (só no .env), `ANTHROPIC_MODEL`, opcionais `ANTHROPIC_EFFORT` (padrão `low`), `ANTHROPIC_MAX_TOKENS` (8000) e `ANTHROPIC_VERSION` (`2026-10-21`). O `claude-sonnet-5-5` recusa `tool_choice` forçado: a tool solicitada vai com `tool_choice: auto`, só ela oferecida e uma instrução no system, e o servidor continua conferindo a divergência (AI_INTENT_MISMATCH).
-- **Git**: Claude Code nunca executa `git add`, `git commit`, `git push` ou qualquer comando que altere o histórico. Apenas sugere mensagem de commit como texto.
+- **Git**: Claude Code não executa `git add`, `git commit`, `git push`, `merge`, `checkout`, `reset` ou qualquer comando que altere o histórico ou a árvore **sem a aprovação do Lucas**. Em `.claude/settings.json` esses comandos estão em `ask` (decisão do Lucas, 07/12): a palavra dele, na hora, é o que libera, e cada comando pede o clique de aprovação. Sem essa aprovação, só sugere a mensagem de commit como texto. Sem `Co-Authored-By` nas mensagens.
 - **Arquitetura**: já está fechada e documentada no Notion (workspace "SENTINEL", página "Arquitetura") e em `documentacao/Documentacao-Sentinel1.4.docx` (Documentação 1.4, de 29/11/2026, vigente — a 1.2 e a 1.3 e os arquivos em `documentacao/versoes-antigas/` estão desatualizados; a 1.4 ainda diz que PIN errado encerra a proposta e que CPF é mascarado em todo lugar, o que o CLAUDE.md corrige: ver "Fluxo de escrita do agente"). Não decidir ou alterar decisão de arquitetura autonomamente — se um conflito aparecer entre uma instrução e o que está documentado, sinalizar e perguntar, nunca escolher sozinho.
 - **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. Calibragem do Lucas (30/11): não há dado sensível no protótipo; o único segredo que não pode vazar é a chave da Anthropic (que tem limite de gasto). Segurança proporcional, sem travar o trabalho. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2; ver "Dados de contato e documento" abaixo para o que a equipe vê em claro). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
 - **Branches**: a `main` é a clínica (fast-forward em 15/11, commit `44f4a1f`). A contabilidade (fora de escopo, ver "Escopo do produto") ficou na tag `contabilidade-plano-b` (aponta para `03b8505`); não é mais "plano B na main" e a clínica não está mais pendente de merge.
@@ -33,14 +33,29 @@
 
 ## Fluxo de escrita do agente
 
-- Toda tool de escrita vira um **rascunho** (proposta). Decisão do Lucas
-  (29/11): a proposta **não expira por tempo** e erro de PIN não a encerra. Ela
-  mora na tabela `propostas_abertas` (`PropostaAberta`; conteúdo criptografado),
-  presa ao tenant e ao usuário que a criou, e reaparece como card ao recarregar.
-  Só sai por confirmar, cancelar ou apagar (apagar = cancelar na auditoria).
+- Toda tool de escrita vira um **rascunho** (proposta). Ela **não expira por
+  tempo** e erro de PIN não a encerra (29/11). Mora na tabela
+  `propostas_abertas` (`PropostaAberta`; conteúdo criptografado), presa ao tenant
+  e ao usuário. **Decisão do Lucas (07/12): a proposta pertence à conversa; quando
+  a conversa termina, tudo nela termina.** O F5 mantém tudo. "Nova conversa"
+  cancela as propostas do chat; sair e entrar no sistema cancelam todas; sempre
+  com `cancelado` na auditoria. Conversa vencida (2 h sem fala) também cancela as
+  propostas dela, na primeira requisição ao agente, antes de qualquer ação. Card aberto por uma tela (Financeiro, Clientes, Agenda, Nova
+  venda) não aparece no chat e é cancelado ao sair da tela. O card aberto por um
+  botão dentro do chat (`chat: true` no `/agente/formulario`) é da conversa. A
+  tela guarda até 200 falas; a IA recebe as 60 mais recentes (até 30 mil
+  caracteres). A Documentação 1.4 ainda não traz a regra de 07/12.
   Antes de gravar, o Confirmar confere se o estado de que a proposta depende
   (preço, estoque, versão da cobrança, o que resta estornar) ainda é o mesmo; se
   mudou, recusa (`AI_STATE_CHANGED`) e a proposta segue aberta.
+- **Um botão, Salvar (decisão do Lucas, 06/12):** nenhum card tem botão Revisar
+  nem Editar. Toda escrita confirma em UM passo (`AiAgentService::confirmaEmUmPasso`
+  vale para toda tool): o Salvar manda `{proposta, valores}` a `/agente/confirmar`,
+  que valida, confere PIN/senha/CRMV e grava na mesma requisição; com erro, o
+  card volta apontando o campo. Os três parágrafos seguintes que citam
+  `/agente/revisar` e o token descrevem o contrato antigo, mantido só até a
+  limpeza (testes primeiro). `POST /agente/revisar?previa=1` (recalcula, não grava)
+  continua.
 - `POST /agente/revisar` valida sem gravar e emite o token de confirmação; com
   erro, o formulário volta apontando o campo. A resposta traz `segurar`
   (`AiAgentService::exigeSegurar`, calculado com os valores revisados).
@@ -90,6 +105,11 @@
     redefinem senha, arquivam (conta desligada e escondida, sem prazo),
     excluem (lixeira de 90 dias, na própria tela: filtro Excluídos), restauram
     e apagam de vez (só sem vínculo; o comando diário também apaga o vencido).
+    **Desde 07/12 (decisão do Lucas: dono e Administração têm PC de uso
+    exclusivo):** editar o cadastro, excluir, restaurar e apagar de vez NÃO
+    pedem senha (excluir e apagar de vez só exigem segurar 2 s); continuam
+    pedindo a senha de login: cadastrar funcionário novo, gerar PIN e gerar
+    senha temporária.
     Travas: ninguém mexe na própria conta nem na do dono; a conta de um
     Administrador, e a criação de um, é só do dono. `EquipeService`,
     `SupervisaoController`; `users.arquivado_em` e `SoftDeletes` em `User`
@@ -110,6 +130,15 @@
     `/agente/formulario` abre o card de `registrar_venda` já com os itens
     (`catalogo_item_id` e `quantidade`, nunca preço); o servidor decide preço,
     setor, estoque e PIN no Revisar/Confirmar.
+- **Fichas em cartão e padrão visual (decisões do Lucas, 07/12; detalhe em
+  `.claude/decisoes/2026-12-07.md` e na skill `sentinel-visual` §6b)**: o padrão
+  `cad-*` do Matheus é o padrão das telas de cadastro. Colaboradores (um SALVAR
+  só; Arquivar/Excluir na mesma linha; Excluir pede "Segure para excluir ou
+  Cancelar") e Clientes/pets (fichas afiliadas: um SALVAR grava tutor e depois
+  cada pet alterado; a proposta do agente só nasce ao salvar, por
+  `gravarCadastro`) seguem o mesmo cartão. O merge de `malaman-react` (Matheus)
+  trouxe o recebimento versionado e o plano de estorno sob trava; sem versão o
+  recebimento é recusado, mesmo em chamada direta do service.
 - **[LEGADO da contabilidade, fora de escopo, sai na limpeza] RF03 — `conciliar_lancamentos_em_lote`** (marcar vários lançamentos pendentes como conciliados de uma vez, tudo ou nada; papel mínimo operador): período
   obrigatório e categoria opcional; status fixo pendente → conciliado.
   - O servidor resolve o filtro uma vez, no tenant; 0 itens responde em texto,

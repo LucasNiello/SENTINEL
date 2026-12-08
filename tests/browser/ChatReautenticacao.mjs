@@ -1,3 +1,4 @@
+// Exercita cards legados de dois passos e a confirmação por token.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -20,7 +21,7 @@ const proposta = '11111111-1111-4111-8111-111111111111';
 const token = '22222222-2222-4222-8222-222222222222';
 const secret = 'somente-fixture-qa';
 let formulario, modo, release, confirms = 0, reviews = 0, validBody = false;
-const fixture = () => ({ tipo: 'confirmacao_pendente', proposta, risco: 'escrita', formulario });
+const fixture = () => ({ tipo: 'confirmacao_pendente', passo_unico: false, proposta, risco: 'escrita', formulario });
 await page.route('**/login', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Login</h1>' }));
 await page.route('**/agente/*', async (route) => {
     const acao = route.request().url().split('/').at(-1);

@@ -29,6 +29,7 @@ class ReceberVersaoTest extends TestCase
     private function fechada(int $tenant = self::T): Cobranca
     {
         $agenda = $this->agendamentoDireto($this->pet(tenant: $tenant), $this->usuarioClinica('veterinario', $tenant), $this->item(tenant: $tenant));
+        $this->liberado($agenda);
 
         return app(CobrancaService::class)->cobrarAtendimento($agenda->id, $tenant);
     }
@@ -99,7 +100,7 @@ class ReceberVersaoTest extends TestCase
                 $servico->registrarPagamento($cobranca->id, 'pix', self::T, $errada);
                 $this->fail('Versão errada não pode pagar.');
             } catch (RegraDeNegocioException $e) {
-                $this->assertStringContainsString('mudou depois que o card foi aberto', $e->getMessage());
+                $this->assertStringContainsString('A cobrança foi alterada', $e->getMessage());
             }
             $this->assertSame('fechada', $cobranca->fresh()->status);
         }

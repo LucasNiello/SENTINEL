@@ -12,7 +12,7 @@
       "Bash(git --no-pager log:*)",
       "Bash(git --no-pager show:*)"
     ],
-    "deny": [
+    "ask": [
       "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git push:*)",
@@ -24,7 +24,9 @@
       "Bash(git merge:*)",
       "Bash(git cherry-pick:*)",
       "Bash(git revert:*)",
-      "Bash(git clean:*)",
+      "Bash(git clean:*)"
+    ],
+    "deny": [
       "Bash(php artisan migrate:fresh:*)",
       "Bash(php artisan migrate:reset:*)",
       "Bash(php artisan migrate:rollback:*)",

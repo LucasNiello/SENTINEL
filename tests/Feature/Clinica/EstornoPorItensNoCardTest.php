@@ -165,6 +165,12 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->assertSame('paga', $cobranca->fresh()->status);
     }
 
+    /** O rascunho da proposta mora em propostas_abertas (29/11); lê os argumentos como o servidor os guardou. */
+    private function argumentosDoRascunho(string $proposta): array
+    {
+        return app(\App\Services\ConfirmacoesPendentes::class)->rascunho(app('session.store'), $proposta)['argumentos'] ?? [];
+    }
+
     /** 1ª passada do reviewer (imp. 2): chave a mais nas linhas vindas do navegador não vai para a sessão nem para a auditoria. */
     public function test_linhas_do_navegador_vao_so_com_item_e_quantidade(): void
     {
@@ -175,14 +181,14 @@ class EstornoPorItensNoCardTest extends TestCase
         // Revisar recusado (3 > 2): o rascunho guardado e a auditoria da revisão também não levam a chave a mais.
         $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '3', 'preco_unitario_centavos' => 1]]]])->assertStatus(422);
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(data_get($this->rascunhoGuardado($proposta), 'argumentos.linhas')));
-        $this->assertSame(3500, data_get($this->rascunhoGuardado($proposta), 'argumentos.plano_estorno.linhas.1.preco_unitario_centavos'));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode($this->argumentosDoRascunho($proposta)['linhas'] ?? []));
+        $this->assertSame(3500, data_get($this->argumentosDoRascunho($proposta), 'plano_estorno.linhas.1.preco_unitario_centavos'));
         $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(AuditLog::all()->map(fn ($log) => $log->parametros['linhas'] ?? [])->all()));
 
         $token = $this->postJson('/agente/revisar', ['proposta' => $proposta, 'valores' => ['modo' => 'itens', 'motivo' => 'Erro.',
             'linhas' => [['item_id' => $vermifugo, 'quantidade' => '1', 'valor_centavos' => 1, 'preco_unitario_centavos' => 1]]]])->assertOk()->json('token');
-        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode(data_get($this->rascunhoGuardado($proposta), 'argumentos.linhas')));
-        $this->assertSame(3500, data_get($this->rascunhoGuardado($proposta), 'argumentos.plano_estorno.linhas.1.preco_unitario_centavos'));
+        $this->assertStringNotContainsString('preco_unitario_centavos', (string) json_encode($this->argumentosDoRascunho($proposta)['linhas'] ?? []));
+        $this->assertSame(3500, data_get($this->argumentosDoRascunho($proposta), 'plano_estorno.linhas.1.preco_unitario_centavos'));
         $this->travel(2)->seconds();
         $this->postJson('/agente/confirmar', ['token' => $token, 'email_admin' => $this->supervisor->email, 'senha_admin' => self::PIN_SUP])->assertOk();
 

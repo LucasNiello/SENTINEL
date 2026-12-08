@@ -89,7 +89,7 @@ class CatalogoPorSetorTest extends TestCase
     {
         $this->logarComo('vendedor', self::T);
         $campos = ['tipo' => 'produto', 'categoria' => 'racao', 'nome_comercial' => 'Petisco', 'preco_centavos' => 1500, 'cobranca_por' => 'unidade',
-            'controla_estoque' => 'sim', 'exige_receita' => 'nao', 'estoque' => 5];
+            'controla_estoque' => 'sim', 'estoque' => 5];
 
         $this->confirmar($this->propor([...$campos, 'setor' => 'petshop'], 'criar_item_catalogo'))->assertOk();
         $this->assertSame(1, CatalogoItem::where('nome_comercial', 'Petisco')->count());
