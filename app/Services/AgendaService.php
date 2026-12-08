@@ -256,8 +256,13 @@ class AgendaService
         if ($quando === null && $semPeriodoPedido && $ordem === null && $limite !== null && ! $fechado && $tipo === 'marcado' && ! isset($f['id']) && $sentido === 'asc') {
             $quando = 'futuro';
         }
+        // 08/12: busca da TELA (pet, tutor ou ID), fora dos parâmetros da tool: a IA não a vê. Olha o histórico todo, do mais recente.
+        $busca = app(RecorteDaTela::class)->ler()['busca'] ?? null;
+        if ($busca !== null) {
+            $sentido = 'desc';
+        }
         // O pedido já se limita sozinho: sem período, a consulta olha o histórico todo (o teto e o "quantos" seguram o tamanho).
-        $limitaSozinho = $tipo !== 'marcado' || $ordem !== null || $limite !== null || $quando !== null || isset($f['id'])
+        $limitaSozinho = $busca !== null || $tipo !== 'marcado' || $ordem !== null || $limite !== null || $quando !== null || isset($f['id'])
             || in_array($status, ['realizado', 'faltou', 'cancelado'], true);
         if ($ini === null && $fim === null && ! $limitaSozinho) {
             $inicioDia = CarbonImmutable::now($fuso)->startOfDay();
@@ -297,6 +302,7 @@ class AgendaService
             ->tap(fn (Builder $q) => $this->comPalavrasDoNome($q, $texto('profissional'), 'users.name'))
             ->when($status !== null, fn ($q) => $q->where('agendamentos.status', $status))
             ->when(in_array($f['origem'] ?? null, Agendamento::ORIGENS, true), fn ($q) => $q->where('agendamentos.origem', $f['origem']))
+            ->when($busca !== null, fn ($q) => $this->buscarNaTela($q, $busca, 'agendamentos.id', ['pets.nome', 'tutores.nome']))
             ->when(in_array($f['cobrado'] ?? null, ['sim', 'nao'], true), function ($q) use ($f, $tenantId) {
                 $existe = fn ($sub) => $sub->select(DB::raw(1))->from('cobrancas')->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')
                     ->where('cobrancas.tenant_id', $tenantId)->where('cobrancas.status', '!=', 'cancelada');

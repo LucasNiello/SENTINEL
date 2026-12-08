@@ -82,7 +82,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         {semCobranca?.total > 0 && <section className="painel fin-pendentes" aria-labelledby="fin-pendentes">
             <h2 id="fin-pendentes">Atendimentos realizados sem cobrança ({semCobranca.total})</h2>
             <ul>{semCobranca.linhas.map((a) => <li key={a.id}>
-                <span>{a.horario} · {a.pet} · {a.servico}</span>
+                <span>ID {a.id} · {a.horario} · {a.pet} · {a.servico}</span>
                 <Botao disabled={ocupado} aria-label={`Gerar a cobrança do atendimento de ${a.pet}, ${a.horario}`}
                     onClick={() => abrirComId('cobrar_atendimento', { id: a.id })}>Gerar cobrança</Botao>
             </li>)}</ul>

@@ -83,7 +83,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             <p className="eyebrow">Atendimento</p>
             <h1>{novo ? 'Novo prontuário' : 'Prontuário'} · {pet.nome}</h1>
             <p className="intro">
-                {pet.tutor ? `Tutor: ${pet.tutor}. ` : ''}{agendamento ? `Atendimento de ${agendamento.horario}${agendamento.servico ? ` (${agendamento.servico})` : ''}. ` : 'Sem agendamento vinculado. '}
+                {pet.tutor ? `Tutor: ${pet.tutor}. ` : ''}{agendamento ? `Atendimento ID ${agendamento.id}, de ${agendamento.horario}${agendamento.servico ? ` (${agendamento.servico})` : ''}. ` : 'Sem agendamento vinculado. '}
                 {pet.arquivado ? 'Este pet está arquivado. ' : ''}
                 {!novo && <span className={`cad-selo ${prontuario.assinado ? 'cad-sucesso' : 'cad-atencao'}`}>{prontuario.assinado ? 'Assinado' : 'Rascunho'}</span>}
             </p>
@@ -144,7 +144,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
 
         {assinando && permissoes.assinar && <ModalAssinatura titulo="Assinar prontuário" textoSegurar="Assinar o prontuário"
             resumo={[['Pet', pet.nome], ['Tutor', pet.tutor], ['Tipo', TIPOS[form.tipo] ?? form.tipo],
-                ['Atendimento', agendamento && `${agendamento.horario}${agendamento.servico ? ` · ${agendamento.servico}` : ''}`]]}
+                ['Atendimento', agendamento && `ID ${agendamento.id} · ${agendamento.horario}${agendamento.servico ? ` · ${agendamento.servico}` : ''}`]]}
             aviso={{ titulo: 'Assinar é definitivo.', texto: 'Depois de assinado, o prontuário não pode mais ser alterado: só dá para registrar um adendo.' }}
             {...{ assinante, ocupado }} erro={erroNoBloco} aoConfirmar={assinar} aoCancelar={fecharJanela} aoDigitar={limparRecusa} />}
 
@@ -154,7 +154,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             <div className="campo"><label htmlFor="p-encaixe">Encaixe</label>
                 <select id="p-encaixe" value={encaixe} onChange={(e) => setEncaixe(e.target.value)}>
                     <option value="">Escolha…</option>
-                    {encaixes.map((a) => <option key={a.id} value={a.id}>{a.horario}{a.servico ? ` · ${a.servico}` : ''}</option>)}
+                    {encaixes.map((a) => <option key={a.id} value={a.id}>ID {a.id} · {a.horario}{a.servico ? ` · ${a.servico}` : ''}</option>)}
                 </select></div>
             <p><Botao variante="secundario" disabled={ocupado || !encaixe || sujo} onClick={vincular}>Vincular</Botao></p>
         </section>}

@@ -64,6 +64,7 @@ class ClinicaTelasController extends Controller
             'setor' => 'nullable|in:clinica,petshop',
             'escopo' => 'in:minha,geral',
             'profissional' => 'regex:/^\d{1,18}$/',
+            'busca' => 'string|max:100',
         ]);
         $visao = $filtros['visao'] ?? 'dia';
         // Quem só vê um setor fica preso nele, qualquer que seja o filtro pedido.
@@ -73,6 +74,17 @@ class ClinicaTelasController extends Controller
         $podeMinha = Front::react() && (in_array($papel, ['veterinario', 'atendente'], true) || ($papel === 'dono' && $this->podeAtender()));
         $escopo = $podeMinha ? ($filtros['escopo'] ?? ($papel === 'dono' ? 'geral' : 'minha')) : 'geral';
         $profissionais = Front::react() ? app(AgendaService::class)->profissionaisDosSetores($setores, $this->contexto->tenantId()) : [];
+        // 08/12: busca por pet, tutor ou ID (só React): olha toda a agenda que o papel vê, em qualquer data.
+        $busca = Front::react() ? trim($filtros['busca'] ?? '') : '';
+        $porId = preg_match('/^#?\d{1,18}$/', $busca) === 1;
+        if ($busca !== '') {
+            $escopo = 'geral';
+        }
+        // Pelo ID, setor e profissional não contam: o número é um só (o setor do papel continua valendo).
+        if ($porId) {
+            $setor = count($setores) === 1 ? $setores[0] : null;
+            unset($filtros['profissional']);
+        }
         $profissional = null;
         if ($escopo === 'minha') {
             // O profissional vem do login, nunca da URL.
@@ -86,17 +98,24 @@ class ClinicaTelasController extends Controller
         $dia = $this->data($filtros['dia'] ?? null);
         [$inicio, $fim] = $visao === 'semana' ? [$dia->startOfWeek(CarbonImmutable::MONDAY), $dia->endOfWeek(CarbonImmutable::SUNDAY)] : [$dia, $dia];
 
-        $resposta = $this->consultar('consultar_agenda', array_filter([
-            'data_inicio' => $inicio->toDateString(), 'data_fim' => $fim->toDateString(), 'setor' => $setor,
-            'profissional_id' => $profissionalId,
-        ]));
+        $parametros = array_filter([
+            ...($busca === '' ? ['data_inicio' => $inicio->toDateString(), 'data_fim' => $fim->toDateString()] : []),
+            'setor' => $setor, 'profissional_id' => $profissionalId,
+        ]);
+        $resposta = app(\App\Services\RecorteDaTela::class)->com($busca === '' ? null : ['busca' => $busca],
+            fn () => $this->consultar('consultar_agenda', $parametros));
 
         // Um bloco por dia, na ordem; o horário vem pronto da tool ("15/11/2026 09:00–09:30").
         $dias = [];
-        for ($d = $inicio; $d->lte($fim); $d = $d->addDay()) {
+        for ($d = $inicio; $busca === '' && $d->lte($fim); $d = $d->addDay()) {
             $dias[$d->format('d/m/Y')] = ['data' => $d, 'linhas' => []];
         }
-        foreach ($resposta['linhas'] as $linha) {
+        // Na busca os dias saem do que foi achado: o mais recente primeiro, com os horários de cada dia em ordem.
+        foreach ($busca === '' ? [] : $resposta['linhas'] as $linha) {
+            $chave = substr((string) $linha['horario'], 0, 10);
+            $dias[$chave] ??= ['data' => CarbonImmutable::createFromFormat('!d/m/Y', $chave), 'linhas' => []];
+        }
+        foreach ($busca === '' ? $resposta['linhas'] : array_reverse($resposta['linhas']) as $linha) {
             $chave = substr((string) $linha['horario'], 0, 10);
             if (isset($dias[$chave])) {
                 $dias[$chave]['linhas'][] = [...$linha, 'hora' => trim(substr((string) $linha['horario'], 10))];
@@ -149,6 +168,7 @@ class ClinicaTelasController extends Controller
             'podeMinha' => $podeMinha,
             'profissionais' => $profissionais,
             'profissional' => $profissional,
+            'busca' => $busca,
             'dia' => $dia->toDateString(),
             'dias' => collect($dados['dias'])->map(fn (array $b, string $rotulo) => [
                 'rotulo' => $rotulo,

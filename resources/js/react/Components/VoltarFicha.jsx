@@ -1,7 +1,7 @@
 const destinos = [
     [/^\/cadastros$/, 'Cadastros', ['cadastro']],
     [/^\/clientes$/, 'Clientes', ['cliente', 'pet']],
-    [/^\/agenda$/, 'Agenda', ['visao', 'dia', 'setor', 'escopo', 'profissional']],
+    [/^\/agenda$/, 'Agenda', ['visao', 'dia', 'setor', 'escopo', 'profissional', 'busca']],
     [/^\/painel$/, 'Painel do dono', ['aba']],
     [/^\/tutores\/\d{1,18}$/, 'Ficha do tutor', []],
     [/^\/pets\/\d{1,18}$/, 'Ficha do pet', []],

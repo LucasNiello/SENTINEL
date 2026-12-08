@@ -873,13 +873,13 @@ html[data-tema] .agenda-abas a[aria-current] {background: var(--cor-marca-forte)
 .agenda-periodo nav, .agenda-acoes {display: flex; gap: 6px; align-items: center}
 html[data-tema] .agenda-periodo nav a.botao {min-width: 44px; min-height: 44px; justify-content: center}
 .agenda-confirmado {color: var(--cor-info); background: var(--cor-info-faixa)}
-.agenda-mobile tbody td:first-child {font-family: var(--fonte-mono); font-weight: 600}
+.agenda-mobile tbody td:nth-child(2) {font-family: var(--fonte-mono); font-weight: 600}
 .dia-agenda h3 {margin: 0 0 12px}
 .dia-agenda h3 .cad-conta {margin-inline-start: 6px}
 .agenda-dado {display: contents}
 .agenda-petshop h4 {margin: 0 0 8px}
 @media (max-width: 599px) {
-    .agenda-filtros .campo {flex-basis: 40%}
+    .agenda-filtros .campo {flex-basis: 100%}
     .agenda-periodo {gap: 8px}
     .agenda-acoes {flex-wrap: wrap; justify-content: flex-end}
     .agenda-filtros input[type="date"] {min-width: 0; width: 100%}
