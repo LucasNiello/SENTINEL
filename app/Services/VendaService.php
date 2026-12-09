@@ -419,10 +419,35 @@ class VendaService
         return ['tutor_id' => $tutorId, 'pet_id' => $petId, 'agendamento_id' => $agendamento?->id];
     }
 
-    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId): Venda
+    /**
+     * 09/12 (Lucas): banho e tosa realizado é serviço do petshop, pago no balcão ou no cartão na entrega do animal: vira
+     * Venda "a receber" (não Cobrança) e aparece em Vendas. O vendedor é o profissional do atendimento.
+     */
+    public function registrarDoAtendimento(int $agendamentoId, int $tenantId): Venda
     {
-        return DB::transaction(function () use ($id, $formaPagamento, $tenantId) {
+        return DB::transaction(function () use ($agendamentoId, $tenantId) {
+            $agendamento = Agendamento::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($agendamentoId);
+            if ($agendamento->setor !== 'petshop') {
+                throw new RegraDeNegocioException('Só o atendimento do petshop vira venda.');
+            }
+            if ($agendamento->status !== 'realizado') {
+                throw new RegraDeNegocioException("O agendamento está {$agendamento->status}: só o realizado é cobrado.");
+            }
+            if (Venda::where('tenant_id', $tenantId)->where('agendamento_id', $agendamento->id)->where('status', '!=', 'cancelada')->exists()) {
+                throw new RegraDeNegocioException('Este agendamento já tem uma venda.');
+            }
+
+            return $this->registrar([['catalogo_item_id' => $agendamento->catalogo_item_id, 'quantidade' => 1]],
+                (int) $agendamento->profissional_id, null, null, $tenantId, null, $agendamento->id);
+        });
+    }
+
+    /** @param  string[]|null  $setores  quando dado, só vendas desses setores (null = sem restrição) */
+    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, ?array $setores = null): Venda
+    {
+        return DB::transaction(function () use ($id, $formaPagamento, $tenantId, $setores) {
             $venda = Venda::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            $this->exigirSetor($venda, $setores);
 
             if ($venda->status !== 'aberta') {
                 throw new RegraDeNegocioException('Só uma venda aberta pode ser paga (esta está '.$venda->status.').');
@@ -437,11 +462,20 @@ class VendaService
         });
     }
 
-    /** Só venda aberta; o estoque de cada item volta na mesma transação. */
-    public function cancelar(int $id, int $tenantId): Venda
+    /** Venda de outro setor é "inexistente" para quem só vê um setor. */
+    private function exigirSetor(Venda $venda, ?array $setores): void
     {
-        return DB::transaction(function () use ($id, $tenantId) {
+        if ($setores !== null && ! in_array((string) $venda->setor, $setores, true)) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(Venda::class, [$venda->id]);
+        }
+    }
+
+    /** Só venda aberta; o estoque de cada item volta na mesma transação. */
+    public function cancelar(int $id, int $tenantId, ?array $setores = null): Venda
+    {
+        return DB::transaction(function () use ($id, $tenantId, $setores) {
             $venda = Venda::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
+            $this->exigirSetor($venda, $setores);
 
             if ($venda->status !== 'aberta') {
                 throw new RegraDeNegocioException('Só uma venda aberta pode ser cancelada (esta está '.$venda->status.').');
@@ -569,12 +603,13 @@ class VendaService
      *
      * @param  string[]  $status
      */
-    public function localizar(?int $id, ?string $busca, int $tenantId, array $status): Collection
+    public function localizar(?int $id, ?string $busca, int $tenantId, array $status, ?array $setores = null): Collection
     {
         $busca = trim((string) $busca);
 
         return $this->consultaDeVendas($tenantId)
             ->whereIn('vendas.status', $status)
+            ->when($setores !== null, fn ($query) => $query->whereIn('vendas.setor', $setores))
             ->when($id, fn ($query) => $query->where('vendas.id', $id), fn ($query) => $query->where(fn ($q) => $q
                 ->where('tutores.nome', 'like', '%'.addcslashes($busca, '%_\\').'%')
                 ->orWhere('pets.nome', 'like', '%'.addcslashes($busca, '%_\\').'%')))

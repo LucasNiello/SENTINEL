@@ -20,9 +20,9 @@ const NUMERICAS = ['bruto', 'desconto', 'desconto_pct', 'total', 'estornado', 'l
 const vazio = (v) => v === '' || v === null || v === undefined;
 
 // 08/12: a linha mostra só o ícone da ação principal; todas as ações, com texto, ficam no painel ao lado.
-const ICONES = { editar_cobranca: 'editar', receber_cobranca: 'receber', cancelar_cobranca: 'cancelar_cobranca' };
+const ICONES = { editar_cobranca: 'editar', receber_cobranca: 'receber', cancelar_cobranca: 'cancelar_cobranca', receber_venda: 'receber', cancelar_venda: 'cancelar_cobranca' };
 // Ordem de importância: a primeira que existir para a situação é a principal.
-const PRINCIPAIS = ['receber_cobranca', 'editar_cobranca'];
+const PRINCIPAIS = ['receber_cobranca', 'editar_cobranca', 'receber_venda'];
 
 export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas, resumo, paginacao, status, setor, busca = '', de = '', ate = '', opcoesStatus, acoes, podeNovaVenda = false, semCobranca = null }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
@@ -45,7 +45,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         setOcupado(true);
         setRecusa('');
         ultimoId.current = id;
-        const feito = await gravarCadastro('cancelar_cobranca', id);
+        const feito = await gravarCadastro(rota === '/vendas' ? 'cancelar_venda' : 'cancelar_cobranca', id);
         setOcupado(false);
         if (feito.ok) aoMensagem(feito.mensagem); else setRecusa(feito.mensagem);
     }
@@ -80,7 +80,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         <Filtros key={JSON.stringify(aplicados)} valores={aplicados} ocupado={filtrando} aoAplicar={(v) => consultar(v)} campos={[
             { nome: 'busca', rotulo: 'Buscar', tipo: 'busca', dica: rota === '/vendas' ? 'Cliente, pet ou nº da venda' : 'Pet, tutor ou nº da cobrança' },
             { nome: 'status', rotulo: 'Situação', tipo: 'lista', todos: 'Todas', opcoes: opcoesStatus },
-            { nome: 'setor', rotulo: 'Setor', tipo: 'lista', opcoes: { clinica: 'Clínica', petshop: 'Petshop' } },
+            ...(rota === '/vendas' ? [{ nome: 'setor', rotulo: 'Setor', tipo: 'lista', opcoes: { clinica: 'Clínica', petshop: 'Petshop' } }] : []),
             { nome: 'de', rotulo: 'De', tipo: 'data' },
             { nome: 'ate', rotulo: 'Até', tipo: 'data' },
         ]} />
@@ -96,11 +96,11 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
             abrirFormulario={(tool, id) => abrirComId(tool, { id })} />}
 
         {semCobranca?.total > 0 && <section className="painel fin-pendentes" aria-labelledby="fin-pendentes">
-            <h2 id="fin-pendentes">Atendimentos realizados sem cobrança ({semCobranca.total})</h2>
+            <h2 id="fin-pendentes">Atendimentos realizados sem {rota === '/vendas' ? 'venda' : 'cobrança'} ({semCobranca.total})</h2>
             <ul>{semCobranca.linhas.map((a) => <li key={a.id}>
                 <span>ID {a.id} · {a.horario} · {a.pet} · {a.servico}</span>
-                <Botao disabled={ocupado} aria-label={`Gerar a cobrança do atendimento de ${a.pet}, ${a.horario}`}
-                    onClick={() => abrirComId('cobrar_atendimento', { id: a.id })}>Gerar cobrança</Botao>
+                <Botao disabled={ocupado} aria-label={`Gerar a ${rota === '/vendas' ? 'venda' : 'cobrança'} do atendimento de ${a.pet}, ${a.horario}`}
+                    onClick={() => abrirComId('cobrar_atendimento', { id: a.id })}>{rota === '/vendas' ? 'Gerar venda' : 'Gerar cobrança'}</Botao>
             </li>)}</ul>
         </section>}
 
@@ -143,10 +143,10 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                             dados={Object.keys(colunas).filter(k => !['id', 'status', 'pet', 'tutor'].includes(k)).map(k => [colunas[k], valor(aberto, k)])}>
                             {(temRecibo(aberto) || acoesDe(aberto.status, aberto).length > 0) && <>
                                 {temRecibo(aberto) && <a className="botao botao-principal" href={recibo(aberto)} target="_blank" rel="noopener">Ver recibo</a>}
-                                {acoesDe(aberto.status, aberto).map(a => a.tool === 'cancelar_cobranca'
+                                {acoesDe(aberto.status, aberto).map(a => ['cancelar_cobranca', 'cancelar_venda'].includes(a.tool)
                                     ? <Botao key={`${a.tool}-${aberto.id}`} variante="perigo" segurar disabled={ocupado} aria-label={`Segure para cancelar o registro ${aberto.id}`}
                                         aoSoltarCedo={() => setAviso('Nada foi gravado. Segure até o fim para cancelar.')} onClick={() => cancelar(aberto.id)}>Segure para cancelar</Botao>
-                                    : <Botao key={a.tool} variante={a.tool === 'receber_cobranca' ? 'primario' : undefined}
+                                    : <Botao key={a.tool} variante={['receber_cobranca', 'receber_venda'].includes(a.tool) ? 'primario' : undefined}
                                         aria-label={`${a.rotulo} o registro ${aberto.id}`} disabled={ocupado} onClick={() => abrirComId(a.tool, { id: aberto.id })}>{a.rotulo}</Botao>)}
                             </>}
                         </PainelDetalhe>}

@@ -41,7 +41,7 @@ class ProntuarioCobrancaTest extends TestCase
         return $assinar ? $service->assinar($p->id, $vet->id, self::T) : $p;
     }
 
-    private function cobrar($agendamento): Cobranca
+    private function cobrar($agendamento): Cobranca|\App\Models\Venda
     {
         return app(CobrancaService::class)->cobrarAtendimento($agendamento->id, self::T);
     }
@@ -75,7 +75,13 @@ class ProntuarioCobrancaTest extends TestCase
         $banho = $this->item(['setor' => 'petshop', 'categoria' => 'banho', 'nome_comercial' => 'Banho', 'preco_centavos' => 5000]);
         $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('atendente'), $banho);
 
-        $this->assertSame(5000, $this->cobrar($agendamento)->total_centavos);
+        // 09/12 (Lucas): o banho e tosa realizado vira venda do petshop, não cobrança.
+        $venda = $this->cobrar($agendamento);
+        $this->assertInstanceOf(\App\Models\Venda::class, $venda);
+        $this->assertSame(5000, $venda->total_centavos);
+        $this->assertSame('aberta', $venda->status);
+        $this->assertSame($agendamento->id, $venda->agendamento_id);
+        $this->assertSame(0, Cobranca::where('agendamento_id', $agendamento->id)->count());
     }
 
     public function test_veterinario_dispensa_a_consulta_ou_a_dose_e_o_estoque_baixa_do_mesmo_jeito(): void

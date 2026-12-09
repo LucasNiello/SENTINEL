@@ -307,13 +307,16 @@ class MovimentoDemoSeeder extends Seeder
     {
         $this->em($inicio->copy()->addHour(), function () use ($ag, $inicio) {
             app(AgendaService::class)->alterarStatus($ag->id, 'realizado', self::T);
-            $cobrancas = app(CobrancaService::class);
-            $c = $cobrancas->abrir($ag->id, self::T);
+            // 09/12 (Lucas): banho e tosa é venda do petshop, a receber ou paga; não aparece em Cobranças.
+            $itens = [['catalogo_item_id' => $ag->catalogo_item_id, 'quantidade' => 1]];
             if ($this->r(100) < 40) {
                 $extra = $this->itens[['Tosa higiênica', 'Tosa na tesoura', 'Condicionador', 'Petisco dental'][$this->r(4)]];
-                $cobrancas->adicionarItem($c->id, $extra->id, 1, self::T);
+                $itens[] = ['catalogo_item_id' => $extra->id, 'quantidade' => 1];
             }
-            $this->fecharEPagar($c->id, $inicio);
+            $recente = $inicio->gt($this->hoje->copy()->subDays(2));
+            $sorteio = $this->r(100);
+            $aberta = ($recente && $sorteio < 25) || (! $recente && $sorteio < ($inicio->gt($this->hoje->copy()->subDays(20)) ? 8 : 1));
+            app(VendaService::class)->registrar($itens, (int) $ag->profissional_id, null, $aberta ? null : ['pix', 'cartao', 'dinheiro'][$this->r(3)], self::T, null, $ag->id);
         });
     }
 

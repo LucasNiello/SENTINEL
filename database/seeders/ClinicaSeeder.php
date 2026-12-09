@@ -328,17 +328,14 @@ class ClinicaSeeder extends Seeder
                 'catalogo_item_id' => $this->itens[$banho]->id, 'inicio' => $inicio, 'fim' => $inicio->copy()->addHour(),
             ], self::TENANT));
 
-            $this->em($inicio->copy()->addHour(), function () use ($agendamento, $tosa, $pagamento) {
+            $this->em($inicio->copy()->addHour(), function () use ($agendamento, $banho, $tosa, $pagamento) {
                 app(AgendaService::class)->alterarStatus($agendamento->id, 'realizado', self::TENANT);
-                $cobrancas = app(CobrancaService::class);
-                $cobranca = $cobrancas->abrir($agendamento->id, self::TENANT);
+                // 09/12 (Lucas): banho e tosa é venda do petshop (não cobrança), paga no balcão ou no cartão da entrega.
+                $itens = [['catalogo_item_id' => $this->itens[$banho]->id, 'quantidade' => 1]];
                 if ($tosa !== null) {
-                    $cobrancas->adicionarItem($cobranca->id, $this->itens[$tosa]->id, 1, self::TENANT);
+                    $itens[] = ['catalogo_item_id' => $this->itens[$tosa]->id, 'quantidade' => 1];
                 }
-                $cobrancas->fechar($cobranca->id, self::TENANT);
-                if ($pagamento !== 'a_receber') {
-                    $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT, $cobrancas->versaoParaRecebimento($cobranca->id, self::TENANT));
-                }
+                app(VendaService::class)->registrar($itens, $this->usuarios['atendente']->id, null, $pagamento === 'a_receber' ? null : $pagamento, self::TENANT, null, $agendamento->id);
             });
         }
     }
