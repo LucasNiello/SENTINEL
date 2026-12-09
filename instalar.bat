@@ -724,8 +724,22 @@ try {
     Write-Host ''
     if (![Environment]::Is64BitOperatingSystem) { throw 'Os runtimes oficiais deste instalador exigem Windows de 64 bits.' }
     foreach ($dir in @($local,(Split-Path $log),'storage\framework\cache\data','storage\framework\sessions','storage\framework\views','bootstrap\cache')) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    try { $lockHandle=[IO.File]::Open((Join-Path $local 'bootstrap.lock'),'OpenOrCreate','ReadWrite','None') }
-    catch { Log $_.Exception.Message; throw 'Outro instalar.bat ja esta rodando nesta maquina (pode estar parado numa pergunta, em outra janela). Feche as outras janelas do instalador ou, no Gerenciador de Tarefas, finalize os processos "Windows PowerShell" (ou reinicie o PC) e rode de novo, uma vez so.' }
+    # Trava contra dois instaladores ao mesmo tempo. Antivirus/sincronizacao pode segurar o arquivo por um instante: tenta por 10 s.
+    # Se continuar presa, procura outro instalar.bat de verdade (PowerShell com SENTINEL_BOOTSTRAP_FILE na linha de comando).
+    # Achou: para e diz o PID. Nao achou: quem segura e outro programa, entao segue sem a trava (com aviso).
+    $lockPath=Join-Path $local 'bootstrap.lock'; $lockErro=$null
+    for ($i=0; !$lockHandle -and $i -lt 20; $i++) {
+        try { $lockHandle=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None') } catch { $lockErro=$_.Exception.Message; Start-Sleep -Milliseconds 500 }
+    }
+    if (!$lockHandle) {
+        Log $lockErro
+        $outros=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*SENTINEL_BOOTSTRAP_FILE*' })
+        if ($outros.Count) {
+            $pids=($outros | ForEach-Object { $_.ProcessId }) -join ', '
+            throw "Outro instalar.bat ja esta rodando nesta maquina (PID $pids), talvez parado numa pergunta em outra janela. Feche essa janela ou rode: taskkill /PID $($outros[0].ProcessId) /T /F . Depois rode de novo, uma vez so."
+        }
+        Aviso "Outro programa (antivirus ou sincronizacao de pastas?) segura $lockPath, mas nenhum outro instalar.bat esta rodando; seguindo sem a trava."
+    }
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ('sentinel-bootstrap-'+[guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null; Protect-Directory $tmp
     if (Test-Path -LiteralPath (Join-Path $local 'state.json')) {
