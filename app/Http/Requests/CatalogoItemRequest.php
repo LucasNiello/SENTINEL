@@ -36,6 +36,8 @@ class CatalogoItemRequest extends FormRequest
             'estoque' => 'nullable|integer|min:0|max:100000',
             // 29/11: padrão sim (aceita desconto); "nao" impede desconto individual e geral nesse item (o preço segue editável com PIN).
             'permite_desconto' => 'nullable|in:sim,nao',
+            // 08/12: abaixo ou igual a este saldo o produto aparece como estoque baixo (vazio: fica como está, 10 no cadastro).
+            'estoque_minimo' => 'nullable|integer|min:0|max:100000',
             'tenant_id' => 'required|integer',
         ];
     }

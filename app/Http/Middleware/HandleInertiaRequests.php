@@ -66,7 +66,9 @@ class HandleInertiaRequests extends Middleware
             return [];
         }
         $adminDaClinica = rescue(fn () => $ctx->ehAdminDaClinica(), false, false);
-        $itens = $adminDaClinica ? [] : [
+        $itens = $adminDaClinica ? [
+            ['agente', 'Painel', 'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z'],
+        ] : [
             ['agente', 'Agente', 'M4 5h16v11H8l-4 4V5m4 4h8m-8 3h5'],
             ['cadastros', 'Cadastros', 'M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z'],
         ];
@@ -84,7 +86,12 @@ class HandleInertiaRequests extends Middleware
             array_push($itens, ...array_slice($daClinica, 1));
         }
         $pode = fn (callable $regra) => rescue($regra, false, false);
+        // 08/12: o Painel do dono existia só pelo endereço. O Administrador já tem o dele no item "Painel" acima.
+        if (\App\Support\Front::react() && $pode(fn () => $ctx->dominio() === 'clinica' && $ctx->ehDono())) {
+            array_unshift($itens, ['painel', 'Painel', 'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z']);
+        }
         if ($pode(fn () => app(AiAgentService::class)->podeExecutar('consultar_lixeira'))) $itens[] = ['lixeira', 'Lixeira', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5'];
+        if (\App\Support\Front::react() && $pode(fn () => $ctx->dominio() === 'clinica' && ($ctx->ehDono() || $ctx->ehAdminDaClinica()))) $itens[] = ['despesas', 'Despesas', 'M12 3v18M7 8h7a3 3 0 0 1 0 6H8M5 20h14'];
         if ($pode(fn () => $ctx->ehAdministrativo())) $itens[] = ['auditoria', 'Auditoria', 'M6 3h9l3 3v15H6V3m4 5h4m-4 4h4m-4 4h4'];
         if ($pode(fn () => $ctx->dominio() === 'clinica' && ($ctx->ehDono() || $ctx->ehAdminDaClinica()))) $itens[] = [\App\Support\Front::react() ? 'colaboradores' : 'supervisao', \App\Support\Front::react() ? 'Colaboradores' : 'Supervisão', 'M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3m-3 9 2 2 4-4'];
 

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\CatalogoItem;
+use App\Models\Lancamento;
 use App\Models\Pet;
 use App\Models\Tutor;
 use App\Models\User;
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\Log;
  * RF11 (decisão do Lucas, 01/12/2026): o registro que passou o prazo na lixeira sem ser restaurado é
  * APAGADO DE VEZ. Não existe mais o estado "arquivado" no meio do caminho.
  *
- * Só o HarasVet (tutor, pet, item do catálogo e funcionário). Nada em cascata: as chaves estrangeiras são
+ * Só o HarasVet (tutor, pet, item do catálogo, funcionário e, desde 08/12, despesa). Nada em cascata: as chaves estrangeiras são
  * restrictOnDelete, então um registro que ainda tem dependente (um tutor com pets, um pet com prontuário)
  * é PULADO e fica na lixeira; nunca se apaga prontuário por tabela.
  * Ordem: pets antes dos tutores, para o tutor poder cair quando os pets dele já caíram.
@@ -33,7 +34,7 @@ class ApagarLixeiraExpirada extends Command
     protected $description = 'Apaga de vez os registros que passaram o prazo da lixeira (RF11); pula os que ainda têm vínculo';
 
     // 01/12: o funcionário excluído (tela Supervisão) também vence em 90 dias; quem tem histórico é pulado pelas FKs restrictOnDelete.
-    private const MODELOS = [Pet::class, Tutor::class, CatalogoItem::class, User::class];
+    private const MODELOS = [Pet::class, Tutor::class, CatalogoItem::class, User::class, Lancamento::class];
 
     public function handle(): int
     {

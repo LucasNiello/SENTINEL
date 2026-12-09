@@ -29,14 +29,14 @@ const INCERTO = 'Não consegui confirmar o resultado. A ação pode ter sido pro
 const SOLTOU_CEDO ='Você soltou antes da hora, então não fiz nada. Se quiser, é só segurar de novo.';
 
 // linkDaLinha(linha) → { href, rotulo } e acoesExtras(linha) → [{ tool, rotulo, perigo }] são opcionais (telas Cadastros/Lixeira); o chat não usa.
-export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras, cadastro }) {
+export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras, cadastro, acoesProprias }) {
     const linhas = consulta.resultado;
     const selecao = consulta.selecao && typeof consulta.selecao.url === 'string' ? consulta.selecao : null;
     const acao = selecao ? (ACOES_EM_LOTE[selecao.url] ?? { verbo: 'aplicar a ação em', singular: 'registro', plural: 'registros', botao: selecao.rotulo || 'Confirmar', feito: 'feito' }) : null;
     // Sem cabeçalhos explícitos, usar apenas chaves realmente recebidas.
     const colunas = consulta.colunas?.length ? consulta.colunas
         : [...new Set(linhas.flatMap((linha) => Object.keys(linha)))].filter((nome) => !['acao', 'destaque', 'bloqueado', 'sem_acao'].includes(nome));
-    const temAcoes = linhas.some(linha => !linha.sem_acao && (consulta.editar || linha.acao?.tool || (prepararPedido && typeof linha.pedido === 'string') || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length));
+    const temAcoes = linhas.some((linha) => !linha.sem_acao && (consulta.editar || acoesProprias?.(linha) || linha.acao?.tool || (prepararPedido && typeof linha.pedido === 'string') || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length));
 
     // Seleção em lote (25/11): nada é gravado ao marcar. O envio leva só os ids marcados; o servidor só aceita os da lista.
     const [marcados, setMarcados] = useState(() => new Set());
@@ -135,7 +135,7 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
     const quantos = (q) => `${q} ${q === 1 ? acao.singular : acao.plural}`;
 
     if (cadastro && !selecao) return <ResultadoCadastros cadastro={cadastro} consulta={consulta} colunas={colunas} temAcoes={temAcoes}
-        ocupado={ocupado} abrirFormulario={abrirFormulario} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} prepararPedido={prepararPedido} />;
+        ocupado={ocupado} abrirFormulario={abrirFormulario} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} prepararPedido={prepararPedido} acoesProprias={acoesProprias} />;
 
     return <>
         {consulta.mensagem && <div className="msg msg--agente"><span className="msg__speaker">Sentinel</span><span>{consulta.mensagem}</span></div>}
@@ -174,7 +174,14 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
             {selecao && concluido && final && <Aviso tipo="sucesso" role="status">{final}</Aviso>}
             {selecao && invalida && <Aviso tipo="atencao">Essa lista não vale mais. Peça de novo no chat e marque os agendamentos.</Aviso>}
             {selecao && !concluido && !invalida && n > 0 && <div ref={barra} tabIndex={-1} className="selecao-barra" role="region" aria-label="Ação com os marcados">
-                {perguntando
+                {!acao.semRisco
+                    // 08/12: o que é destrutivo é direto (segurar já confirma); o remarcar, que não é, segue perguntando.
+                    ? <>
+                        <span className="selecao-barra__conta" role="status">{n} {n === 1 ? 'selecionado' : 'selecionados'}</span>
+                        <Botao variante="perigo" segurar disabled={ocupado || enviando} onClick={enviar}
+                            aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}>{`Segure para ${acao.verbo} ${quantos(n)}`}</Botao>
+                    </>
+                    : perguntando
                     ? <AvisoConfirmacao pergunta={`Tem certeza que quer ${acao.verbo} ${quantos(n)}?`} rotulo={`${acao.botao} ${quantos(n)}`}
                         ocupado={ocupado || enviando} aoConfirmar={enviar} aoVoltar={() => mostrarPergunta(false)}
                         aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })} />

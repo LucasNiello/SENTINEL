@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Aviso from './ui/Aviso';
 import Botao from './ui/Botao';
 import { pedir } from './usarCartao';
+import { gravarCadastro } from './cadastroApi';
 
 // 29/11: consulta de UM pet (ou UM tutor) no chat: em vez da tabela, o cadastro de verdade (datas, alertas, observações, agenda, contas)
 // com os botões do CRUD. Os dados vêm do servidor a cada abertura (nunca de uma cópia velha da conversa); toda gravação abre o card de sempre.
@@ -38,10 +39,24 @@ export default function FichaDoCadastro({ tipo, id, ocupado, abrirFormulario }) 
     const [rodada, setRodada] = useState(0);
 
     const [sumiu, setSumiu] = useState(false);
+    const [recusa, setRecusa] = useState('');
+    const [excluindo, setExcluindo] = useState(false);
+    // 08/12: excluir é direto (segurar já confirma), pelo mesmo caminho do card.
+    async function excluir(tool, alvo) {
+        setExcluindo(true);
+        setRecusa('');
+        const feito = await gravarCadastro(tool, alvo);
+        setExcluindo(false);
+        if (!feito.ok) { setRecusa(feito.mensagem); return; }
+        setSumiu(true);
+        // As outras fichas abertas no chat (a do tutor, por exemplo) se leem de novo.
+        window.dispatchEvent(new CustomEvent('sentinel:cartao-encerrado', { detail: { tool, id: alvo } }));
+    }
     const tutorDoPet = useRef(null);
     useEffect(() => {
         let vivo = true;
         setErro('');
+        setRecusa('');
         pedir(tipo === 'pet' ? `/pets/${id}/ficha` : `/clientes/dados?cliente=${id}`)
             .then((d) => { if (vivo) { tutorDoPet.current = d.tutor?.id ?? null; setDados(d); setSumiu(false); } })
             // 404 depois de já ter aberto: o cadastro foi excluído (ou saiu da lixeira), não é falha da tela.
@@ -86,13 +101,14 @@ export default function FichaDoCadastro({ tipo, id, ocupado, abrirFormulario }) 
                     {tutor && pode.criar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirFormulario('criar_pet', null, tutor.id)}>Adicionar pet</Botao>}
                     {!pet.arquivado && pode.arquivar_pet && <Botao variante="fantasma" disabled={ocupado} onClick={() => abrirFormulario('arquivar_pet', pet.id)}>Arquivar</Botao>}
                     {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirFormulario('reativar_pet', pet.id)}>Reativar</Botao>}
-                    {pode.excluir_pet && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirFormulario('excluir_pet', pet.id)}>Excluir pet</Botao>}
+                    {pode.excluir_pet && <Botao variante="perigo" segurar disabled={ocupado || excluindo} bloqueado={dados.impedimento_excluir} onClick={() => excluir('excluir_pet', pet.id)}>Segure para excluir o pet</Botao>}
                 </div>
             </header>
             <section className="ficha-chat__pet" aria-label="Dados do pet">
                 <h3>Dados do pet</h3>
                 <Dados itens={[['Sexo', SEXOS[pet.sexo]], ['Nascimento', pet.nascimento], ['Peso', pet.peso], ['Microchip', pet.microchip], ['Observações', pet.observacoes]]} />
             </section>
+            {recusa && <Aviso tipo="erro" role="alert">{recusa}</Aviso>}
             {pet.alertas && <Aviso tipo="atencao" titulo="Atenção:">{pet.alertas}</Aviso>}
             {tutor && <section className="ficha-chat__tutor" aria-label="Tutor">
                 <h3>Tutor</h3>
@@ -122,9 +138,10 @@ export default function FichaDoCadastro({ tipo, id, ocupado, abrirFormulario }) 
             <div className="ficha-chat__acoes">
                 {pode.atualizar_tutor && <Botao variante="primario" disabled={ocupado} onClick={() => abrirFormulario('atualizar_tutor', cliente.id)}>Editar cliente</Botao>}
                 {pode.criar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => abrirFormulario('criar_pet', null, cliente.id)}>Adicionar pet</Botao>}
-                {pode.excluir_tutor && <Botao variante="perigo" disabled={ocupado} onClick={() => abrirFormulario('excluir_tutor', cliente.id)}>Excluir cliente</Botao>}
+                {pode.excluir_tutor && <Botao variante="perigo" segurar disabled={ocupado || excluindo} bloqueado={cliente.impedimento_excluir} onClick={() => excluir('excluir_tutor', cliente.id)}>Segure para excluir o cliente</Botao>}
             </div>
         </header>
+        {recusa && <Aviso tipo="erro" role="alert">{recusa}</Aviso>}
         <Dados itens={[['Documento', cliente.documento], ['Telefone', cliente.telefone], ['E-mail', cliente.email], ['Endereço', cliente.endereco]]} />
         <section className="ficha-chat__tutor" aria-label="Pets do cliente">
             <h3>Pets ({ativos.length})</h3>

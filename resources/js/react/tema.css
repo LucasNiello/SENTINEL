@@ -487,6 +487,8 @@ html[data-tema] .painel-detalhe dt {color: var(--cor-texto-suave)}
 html[data-tema] .painel-detalhe dd {text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums}
 html[data-tema] .painel-detalhe__acoes {display: grid; gap: 8px}
 html[data-tema] .painel-detalhe__acoes .botao {text-align: center}
+html[data-tema] .painel-detalhe__acoes--topo {margin: 4px 0 12px}
+html[data-tema] .modal-pin__resumo {margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--cor-marca-forte); background: var(--cor-superficie-suave); border-radius: 4px}
 html[data-tema] .fin-linha {cursor: pointer}
 html[data-tema] .fin-pendentes h2 {margin: 0 0 8px; font-size: 1rem}
 html[data-tema] .fin-pendentes ul {list-style: none; margin: 0; padding: 0; display: grid; gap: 8px}
@@ -651,7 +653,8 @@ html[data-tema] main > .card-tira, html[data-tema] main > .aviso + .card-tira {m
 html[data-tema] .crmv-tag {color: var(--cor-texto-suave); letter-spacing: .06em; text-transform: none; font-size: 12px}
 /* Atendimento: formulário do prontuário */
 html[data-tema] .prontuario-form {display: grid; gap: 16px; max-width: 880px; margin: 0 0 24px}
-html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px}
+html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end}
+html[data-tema] .prontuario-form__linha > .botao {justify-self: start}
 @media (max-width: 599px) {html[data-tema] .prontuario-form__linha {grid-template-columns: minmax(0, 1fr)}}
 html[data-tema] .prontuario-form textarea, html[data-tema] .modal-assinatura textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
 html[data-tema] .prontuario-form textarea:disabled, html[data-tema] .prontuario-form select:disabled, html[data-tema] .prontuario-form input:disabled {background: var(--cor-superficie-suave); color: var(--cor-texto); opacity: 1; cursor: default}
@@ -846,6 +849,83 @@ html[data-tema] .aud-valores :is(th,td) {white-space: normal; overflow-wrap: any
     .aud-filtros,html[data-tema] .aud-detalhe dl {grid-template-columns: minmax(0,1fr)}
 }
 
+/* 08/12: painel do dono e da Administração. Cores dos dois setores conferidas no tema escuro (validador de paleta). */
+html[data-tema] .pg {display: grid; gap: 12px}
+html[data-tema] .pg-mes {display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px}
+html[data-tema] .pg-mes strong {min-width: 11rem; text-align: center; text-transform: capitalize}
+html[data-tema] .pg-grade {display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0 0 12px}
+html[data-tema] .pg > .pg-grade {margin: 0}
+@media (min-width: 900px) {
+    html[data-tema] .pg-4 {grid-template-columns: repeat(4, minmax(0, 1fr))}
+    html[data-tema] .pg-2 {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    html[data-tema] .pg-21 {grid-template-columns: minmax(0, 2fr) minmax(0, 1fr)}
+}
+html[data-tema] .pg-bloco {min-width: 0; padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .pg-bloco :is(h3, p, dd) {margin: 0}
+html[data-tema] .pg-bloco h3 {font-size: 1rem; margin-bottom: 8px}
+html[data-tema] .pg-4 dt {color: var(--cor-texto-suave); font-size: .8rem; text-transform: uppercase}
+html[data-tema] .pg-4 dd {font-size: 1.5rem; font-weight: 600; overflow-wrap: anywhere}
+html[data-tema] .pg-4 p {color: var(--cor-texto-suave)}
+html[data-tema] .pg-4 p.pg-bom, html[data-tema] .pg-bom {color: var(--cor-sucesso, #2f9e6e)}
+html[data-tema] .pg-4 p.pg-mau, html[data-tema] .pg-mau {color: var(--cor-erro, #d4543f)}
+html[data-tema] .pg-linhas {display: grid; gap: 4px; margin: 0}
+html[data-tema] .pg-linhas > div {display: flex; justify-content: space-between; gap: 12px}
+html[data-tema] .pg-linhas dt {color: var(--cor-texto-suave)}
+html[data-tema] .pg-cor {display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px}
+html[data-tema] i.pg-clinica {background: #3987e5}
+html[data-tema] i.pg-petshop {background: #d95926}
+html[data-tema] .pg-legenda {display: flex; gap: 16px; color: var(--cor-texto-suave)}
+html[data-tema] .pg-grafico {display: flex; gap: 4%; margin: 12px 0}
+html[data-tema] .pg-grafico > div {flex: 1; min-width: 0; text-align: center; font-size: .75rem; color: var(--cor-texto-suave)}
+html[data-tema] .pg-barras {display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 180px; border-bottom: 1px solid var(--cor-borda)}
+html[data-tema] .pg-barras i {width: min(22px, 45%); border-radius: 4px 4px 0 0}
+html[data-tema] .pg-lista {list-style: none; margin: 0; padding: 0}
+html[data-tema] .pg-lista li {display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cor-borda)}
+html[data-tema] .pg-lista li:first-child {border-top: 0}
+html[data-tema] .pg-lista a {white-space: nowrap}
+html[data-tema] .pg-tabela {width: 100%; border-collapse: collapse}
+html[data-tema] .pg-tabela :is(th, td) {padding: 6px 4px; border-top: 1px solid var(--cor-borda); text-align: left}
+html[data-tema] .pg-tabela .num {text-align: right; font-variant-numeric: tabular-nums}
+
+/* 08/12: atendimento de emergência. */
+html[data-tema] .emergencia {display: grid; gap: 16px; max-width: 560px}
+html[data-tema] .emergencia fieldset {display: grid; gap: 12px; min-width: 0}
+html[data-tema] .emergencia__opcao {display: flex; align-items: center; gap: 8px}
+html[data-tema] .agenda-emergencia {justify-self: start}
+
+/* 08/12: ações da linha de despesa */
+.despesa-acoes {display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end}
+
+/* 08/12 (Lucas): botão com impedimento fica apagado; a tentativa treme e pisca a borda uma vez (no máximo duas piscadas). */
+.botao-com-motivo {position: relative; display: inline-flex}
+html[data-tema] .botao.botao--bloqueado {background: transparent; border: 1px solid var(--cor-borda); color: var(--cor-texto); opacity: .5; cursor: default; box-shadow: none}
+html[data-tema] .botao.botao--bloqueado:focus-visible {opacity: .8}
+html[data-tema] .botao.botao--recusa {animation: botao-treme .42s linear; opacity: 1}
+@keyframes botao-treme {
+    0%, 100% {transform: translateX(0)}
+    12%, 44%, 76% {transform: translateX(-7px)}
+    28%, 60%, 90% {transform: translateX(7px)}
+    20%, 70% {border-color: var(--cor-erro); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cor-erro) 55%, transparent)}
+    48% {border-color: var(--cor-borda); box-shadow: none}
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-tema] .botao.botao--recusa {animation: none; border-color: var(--cor-erro); opacity: 1}
+}
+/* 08/12: o motivo do botão bloqueado aparece embaixo dele onde um balão para cima seria cortado (menu e tabela). */
+html[data-tema] .cad-menu .botao-com-motivo, html[data-tema] .cad-tabela .botao-com-motivo {flex-direction: column; align-items: stretch}
+html[data-tema] .cad-menu .toast-ancorado, html[data-tema] .cad-tabela .toast-ancorado {position: static; max-width: 260px; margin-top: 4px; white-space: normal; text-align: left}
+html[data-tema] .cad-menu button.botao .botao__rotulo:not(.botao__progresso) {display: inline-flex; flex-direction: row; align-items: center; gap: 8px; white-space: nowrap}
+html[data-tema] .cad-menu button.botao .botao__rotulo svg {flex: none; display: inline-block}
+/* 09/12: na Agenda, no computador, as ações ficam em pilha e sem quebrar o texto; com o "Segure para cancelar" lado a lado a célula saía da tela. */
+@media (min-width: 900px) {
+    html[data-tema] .agenda-mobile :is(th, td) {padding-inline: 8px}
+    html[data-tema] .agenda-mobile .agenda-acoes {flex-wrap: wrap; width: 178px}
+    html[data-tema] .agenda-mobile .agenda-acoes > :is(button.botao, .botao-com-motivo) {flex: 1 1 100%}
+    html[data-tema] .agenda-mobile .agenda-acoes > a.botao {flex: 1 1 0; text-align: center}
+    html[data-tema] .agenda-mobile .agenda-acoes .botao {white-space: nowrap; padding-inline: 10px; font-size: 14px}
+}
+/* 09/12: "Colaboradores" quebrava no meio dentro do cartão do Painel da Administração. */
+html[data-tema] .pg-bloco dd .botao {font-size: 15px; white-space: nowrap; overflow-wrap: normal}
 /* Colaboradores (03/12): lista em linhas; a ficha abre dentro da própria linha. */
 html[data-tema] .colaboradores-filtros {display: grid; grid-template-columns: minmax(220px, 2fr) 1fr 1fr; gap: 12px; margin: 0 0 16px}
 html[data-tema] .colaboradores {container-type: inline-size; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
@@ -946,3 +1026,14 @@ html[data-tema] .perfil__bloco h2 {margin: 0; font-size: 18px}
 html[data-tema] .perfil__fixos {display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0}
 html[data-tema] .perfil__fixos dt {color: var(--cor-texto-suave)}
 html[data-tema] .perfil__fixos dd {margin: 0; overflow-wrap: anywhere}
+/* 09/12: equivalência do desconto (7 % = R$ 10,50 / R$ 3,00 = 2,00 %), só para conferir na tela. */
+html[data-tema] .valor-tipo__duplo {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}
+html[data-tema] .valor-tipo__campo {display: flex; align-items: center; gap: 6px; font-size: 1rem}
+html[data-tema] .valor-tipo__campo input {flex: 1; min-width: 0; width: 100%; font-variant-numeric: tabular-nums}
+html[data-tema] .valor-tipo__campo--calculado input {color: var(--cor-texto-suave)}
+/* 09/12: rótulo em cima e campo embaixo nos editores de preço e desconto (antes ficavam lado a lado e apertados). */
+html[data-tema] .valor-tipo > label {display: grid; gap: 4px}
+html[data-tema] .valor-tipo > label input, html[data-tema] .valor-tipo > label select {width: 100%; box-sizing: border-box}
+html[data-tema] .valor-tipo__duplo--curto {grid-template-columns: 64px 84px; gap: 6px}
+html[data-tema] .valor-tipo__duplo--curto .valor-tipo__campo {font-size: .85rem; gap: 3px}
+html[data-tema] .valor-tipo__duplo--curto input {padding-inline: 6px}

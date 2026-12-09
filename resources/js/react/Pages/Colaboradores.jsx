@@ -268,13 +268,12 @@ function Ficha({ u, situacao, ehAdmin, eu, papeis, rotulosPapeis, recarregar, ao
     const gere = u.pode_gerir === true;
     const marcavel = noAr && ativo && u.papel !== 'dono' && u.papel !== 'admin';
     // O PIN é só de quem pode ter; o do dono é dele ou do Administrador. Conta inativa não recebe PIN.
-    // Durante a confirmação de excluir/apagar de vez (ou enquanto arquivar corre), o SALVAR se apaga: uma ação grave por vez.
-    const saindo = pedindo === 'excluir' || pedindo === 'definitivo' || ocupado;
+    // Enquanto excluir, apagar de vez ou arquivar corre, o SALVAR se apaga: uma ação grave por vez.
+    const saindo = ocupado;
     const temEdicao = noAr && (gere || marcavel || !!u.pode_ativar);
     const podePin = noAr && ativo && u.pode_pin && (ehAdmin || u.papel !== 'dono' || u.id === eu);
 
     function concluir(mensagem, codigo) {
-        if (['excluir', 'restaurar', 'definitivo'].includes(pedindo)) { aoSair(mensagem); return; }
         setPedindo(null);
         setOferecerSenha(false);
         setSegredo(codigo ? { ...codigo, alvo: pedindo } : null);
@@ -339,22 +338,15 @@ function Ficha({ u, situacao, ehAdmin, eu, papeis, rotulosPapeis, recarregar, ao
         {(temEdicao || gere) && <div className="ficha-acoes-fim ficha-acoes-fim--pontas">
             {temEdicao ? <Botao type="submit" form={`form-ficha-${u.id}`} variante="primario" className={edicao.total > 0 && !edicao.ocupado && !saindo ? 'botao--pendente' : ''}
                 disabled={edicao.ocupado || edicao.total === 0 || saindo}>{edicao.confirmando ? 'CONFIRMAR E SALVAR' : 'SALVAR'}</Botao> : <span />}
-            {gere && (pedindo === 'excluir' || pedindo === 'definitivo'
-                // Excluir e Apagar de vez: o primeiro clique só abre a confirmação; é nela que se segura 2 s.
-                ? <div className="ficha-acoes-fim ficha-acoes-fim--ou">
-                    <Botao variante="perigo" segurar disabled={ocupado} onClick={() => sair(`/supervisao/usuarios/${u.id}/${pedindo === 'excluir' ? 'excluir' : 'excluir-definitivo'}`)}>
-                        {pedindo === 'excluir' ? 'Segure para excluir' : 'Segure para apagar de vez'}</Botao>
-                    <span aria-hidden="true">ou</span>
-                    <Botao variante="secundario" disabled={ocupado} onClick={() => setPedindo(null)}>Cancelar</Botao>
-                </div>
-                : <div className="ficha-acoes-fim">
+            {/* 08/12: excluir e apagar de vez são diretos (segurar já confirma). */}
+            {gere && <div className="ficha-acoes-fim">
                     {noAr && <Botao variante="secundario" disabled={ocupado} onClick={() => simples(`/supervisao/usuarios/${u.id}/arquivar`, {})}>Arquivar</Botao>}
                     {situacao === 'arquivados' && <Botao variante="secundario" disabled={ocupado} onClick={() => simples(`/supervisao/usuarios/${u.id}/desarquivar`, {})}>Desarquivar</Botao>}
                     {situacao === 'excluidos' && <Botao variante="secundario" disabled={ocupado} onClick={() => sair(`/supervisao/usuarios/${u.id}/restaurar`)}>Restaurar</Botao>}
                     {situacao !== 'excluidos'
-                        ? <Botao variante="perigo" disabled={ocupado} onClick={() => abrir('excluir')}>Excluir</Botao>
-                        : <Botao variante="perigo" disabled={ocupado} onClick={() => abrir('definitivo')}>Apagar de vez</Botao>}
-                </div>)}
+                        ? <Botao variante="perigo" segurar disabled={ocupado} onClick={() => sair(`/supervisao/usuarios/${u.id}/excluir`)}>Segure para excluir</Botao>
+                        : <Botao variante="perigo" segurar disabled={ocupado} bloqueado={u.impedimento_apagar} onClick={() => sair(`/supervisao/usuarios/${u.id}/excluir-definitivo`)}>Segure para apagar de vez</Botao>}
+                </div>}
         </div>}
     </div>;
 }

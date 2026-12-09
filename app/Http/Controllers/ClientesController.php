@@ -97,6 +97,20 @@ class ClientesController extends Controller
         ])->values()->all()]);
     }
 
+    /** O motivo que impede excluir um pet ou cliente (ou null). Só para quem pode excluir; não devolve dado do cadastro. */
+    public function impedimento(string $tipo, int $id): JsonResponse
+    {
+        $contexto = app(\App\Services\ContextoUsuario::class);
+        abort_unless($contexto->dominio() === 'clinica', 404);
+        abort_unless(app(\App\Services\AiAgentService::class)->podeExecutar("excluir_{$tipo}"), 403);
+        $modelo = $tipo === 'pet' ? \App\Models\Pet::class : \App\Models\Tutor::class;
+        $registro = $modelo::query()->where('tenant_id', $contexto->tenantId())->find($id);
+        abort_if($registro === null, 404, 'Cadastro não encontrado.');
+        $service = $tipo === 'pet' ? \App\Services\PetService::class : \App\Services\TutorService::class;
+
+        return response()->json(['impedimento' => app($service)->motivoParaNaoExcluir($registro)]);
+    }
+
     private function detalhe(int $id, int $tenantId): JsonResponse
     {
         // Outro tenant, lixeira ou inexistente: 404, sem dizer qual dos três.
@@ -106,6 +120,9 @@ class ClientesController extends Controller
         }
         $pets = Pet::query()->where('tenant_id', $tenantId)->where('tutor_id', $tutor->id)->orderBy('nome')->orderBy('id')->get();
         $this->auditarLeitura($tutor->id, [], 'Cadastro do cliente aberto.');
+        // 08/12: o botão de excluir já nasce apagado, com o motivo; é a mesma regra que o servidor confere de novo ao gravar.
+        $podeExcluirTutor = $this->agente->podeExecutar('excluir_tutor');
+        $podeExcluirPet = $this->agente->podeExecutar('excluir_pet');
 
         return response()->json(['tipo' => 'cliente',
             // 29/11: o card do cadastro no chat mostra só os botões que o papel pode usar (o servidor confere de novo ao abrir o card).
@@ -118,11 +135,13 @@ class ClientesController extends Controller
             'email' => $tutor->email,
             'telefone' => $tutor->telefone,
             'endereco' => $tutor->endereco,
+            'impedimento_excluir' => $podeExcluirTutor ? app(\App\Services\TutorService::class)->motivoParaNaoExcluir($tutor) : null,
             'pets' => $pets->map(fn (Pet $p) => [
                 'id' => $p->id, 'nome' => $p->nome, 'especie' => $p->especie, 'raca' => $p->raca, 'sexo' => $p->sexo,
                 'data_nascimento' => $p->data_nascimento?->format('Y-m-d'), 'peso_gramas' => $p->peso_gramas, 'microchip' => $p->microchip,
                 'alertas' => $p->alertas, 'observacoes' => $p->observacoes, 'arquivado' => $p->inativado_em !== null,
                 'arquivado_em' => $p->inativado_em?->format('Y-m-d'),
+                'impedimento_excluir' => $podeExcluirPet ? app(\App\Services\PetService::class)->motivoParaNaoExcluir($p) : null,
             ])->values()->all(),
         ]]);
     }

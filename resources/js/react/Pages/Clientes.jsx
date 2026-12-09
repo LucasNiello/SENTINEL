@@ -23,7 +23,7 @@ async function pedir(url, opcoes = {}) {
 }
 
 // Um pet, recolhido em uma linha; ao abrir, os campos já ficam editáveis (afiliados à ficha do cliente: um SALVAR só, no fim dela).
-// Arquivar (com o motivo), Reativar e Excluir ficam na linha de baixo; Arquivar e Excluir pedem o segurar de 2 s numa confirmação.
+// Arquivar (com o motivo), Reativar e Excluir ficam na linha de baixo. 08/12: Excluir é segurar direto no botão; só Arquivar abre o campo do motivo.
 function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, edicao, erros, aoMudar, pedindo, aoPedir, motivo, aoMotivo, aoExecutar }) {
     const id = `pet-${pet.id}`;
     const editavel = pode.atualizar_pet && !pet.arquivado;
@@ -31,8 +31,8 @@ function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, edicao, erros,
         ['Peso', peso(pet.peso_gramas)], ['Microchip', pet.microchip], ['Alertas', pet.alertas], ['Observações', pet.observacoes],
         ['Arquivado em', dataBr(pet.arquivado_em)]].filter(([, v]) => v);
     const confirmando = pedindo?.chave === id ? pedindo.tipo : null;
-    const textoSegurar = { arquivar: 'Segure para arquivar', excluir: 'Segure para excluir' }[confirmando];
-    const executar = () => (confirmando === 'arquivar' ? aoExecutar('arquivar_pet', pet.id, { observacoes: motivo }) : aoExecutar('excluir_pet', pet.id));
+    const textoSegurar = 'Segure para arquivar';
+    const executar = () => aoExecutar('arquivar_pet', pet.id, { observacoes: motivo });
     return <li id={id} className={`pet-item${pet.arquivado ? ' pet-item--arquivado' : ''}${foco ? ' pet-item--foco' : ''}`}>
         <button type="button" className="pet-linha" aria-expanded={aberto} aria-controls={`${id}-corpo`} onClick={alternar}>
             <span className="pet-seta" aria-hidden="true">▸</span>
@@ -59,7 +59,7 @@ function LinhaDoPet({ pet, aberto, alternar, foco, pode, ocupado, edicao, erros,
                     : <div className="ficha-acoes-fim">
                         {!pet.arquivado && pode.arquivar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => aoPedir({ chave: id, tipo: 'arquivar' })}>Arquivar</Botao>}
                         {pet.arquivado && pode.reativar_pet && <Botao variante="secundario" disabled={ocupado} onClick={() => aoExecutar('reativar_pet', pet.id)}>Reativar</Botao>}
-                        {pode.excluir_pet && <Botao variante="perigo" disabled={ocupado} onClick={() => aoPedir({ chave: id, tipo: 'excluir' })}>Excluir</Botao>}
+                        {pode.excluir_pet && <Botao variante="perigo" segurar bloqueado={pet.impedimento_excluir} disabled={ocupado} onClick={() => aoExecutar('excluir_pet', pet.id)}>Segure para excluir</Botao>}
                     </div>}
             </div>
         </div>}
@@ -301,23 +301,17 @@ export default function Clientes({ clienteInicial = null, petInicial = null, pod
                         <summary>Arquivados ({arquivados.length})</summary>
                         {pets(arquivados)}
                     </details>}
-                    {pedindo?.chave === 'tutor' && pedindo.tipo === 'excluir' && <p className="campo-info">O cliente e o cadastro dele vão para a lixeira (90 dias). Quem tem histórico não é excluído.</p>}
                     <div className="ficha-acoes-fim ficha-acoes-fim--pontas">
                         {(pode.atualizar_tutor || pode.atualizar_pet)
                             ? <Botao type="button" variante="primario" className={pendentes && !ocupadoFicha && !pedindo ? 'botao--pendente' : ''}
                                 disabled={ocupadoFicha || !pendentes || !!pedindo} onClick={salvarTudo}>SALVAR</Botao>
                             : <span />}
-                        {pedindo?.chave === 'tutor' && pedindo.tipo === 'excluir'
-                            ? <div className="ficha-acoes-fim ficha-acoes-fim--ou">
-                                <Botao variante="perigo" segurar disabled={ocupadoFicha} onClick={() => acao('excluir_tutor', cliente.id, {}, true)}>Segure para excluir</Botao>
-                                <span aria-hidden="true">ou</span>
-                                <Botao variante="secundario" disabled={ocupadoFicha} onClick={() => setPedindo(null)}>Cancelar</Botao>
-                            </div>
-                            : <div className="ficha-acoes-fim">
-                                <a className="botao" href={`/tutores/${cliente.id}`}>Ficha do tutor</a>
-                                {pode.criar_pet && <Botao variante="secundario" disabled={ocupadoFicha} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
-                                {pode.excluir_tutor && <Botao variante="perigo" disabled={ocupadoFicha} onClick={() => { setPedindo({ chave: 'tutor', tipo: 'excluir' }); setMotivo(''); }}>Excluir</Botao>}
-                            </div>}
+                        <div className="ficha-acoes-fim">
+                            <a className="botao" href={`/tutores/${cliente.id}`}>Ficha do tutor</a>
+                            {pode.criar_pet && <Botao variante="secundario" disabled={ocupadoFicha} onClick={() => abrirCartao('criar_pet', { tutor_id: cliente.id })}>Adicionar pet</Botao>}
+                            {pode.excluir_tutor && <Botao variante="perigo" segurar bloqueado={cliente.impedimento_excluir} disabled={ocupadoFicha}
+                                title="Vai para a lixeira por 90 dias" onClick={() => acao('excluir_tutor', cliente.id, {}, true)}>Segure para excluir</Botao>}
+                        </div>
                     </div>
                 </article>}
             </section>

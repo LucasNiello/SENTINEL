@@ -441,11 +441,13 @@ class LixeiraTest extends TestCase
         // Em todo o app, só três lugares apagam de vez: a exclusão manual (ExclusaoSegura::excluirDeVez, com senha de
         // administrador), o comando diário da lixeira vencida (RF11, 01/12/2026) e a lixeira dos funcionários
         // (EquipeService::excluirDeVez, tela Supervisão, com a senha de login de quem age). Nenhum outro comando.
+        // 08/12 (Lucas): mais a despesa da clínica, que o dono apaga de vez pela Lixeira, sem senha (DespesaController).
         $comForceDelete = collect(File::allFiles(app_path()))
             ->filter(fn ($arquivo) => str_contains($arquivo->getContents(), 'forceDelete('))
             ->map(fn ($arquivo) => $arquivo->getRelativePathname())->sort()->values()->all();
         $this->assertSame([
             'Console'.DIRECTORY_SEPARATOR.'Commands'.DIRECTORY_SEPARATOR.'ApagarLixeiraExpirada.php',
+            'Http'.DIRECTORY_SEPARATOR.'Controllers'.DIRECTORY_SEPARATOR.'DespesaController.php',
             'Services'.DIRECTORY_SEPARATOR.'Concerns'.DIRECTORY_SEPARATOR.'ExclusaoSegura.php',
             'Services'.DIRECTORY_SEPARATOR.'EquipeService.php',
         ], $comForceDelete);

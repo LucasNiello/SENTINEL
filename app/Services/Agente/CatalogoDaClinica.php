@@ -245,6 +245,7 @@ trait CatalogoDaClinica
                     'cobranca_por' => ['type' => 'string', 'enum' => CatalogoItem::COBRANCA_POR],
                     'controla_estoque' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Só preencha se o usuário disser se o item controla estoque; se ele não disse, deixe de fora, mesmo para serviço: quem cadastra escolhe no card. Nunca presuma.'],
                     'estoque' => ['type' => 'integer', 'description' => 'Estoque inicial, só produto que controla estoque.'],
+                    'estoque_minimo' => ['type' => 'integer', 'description' => 'Estoque mínimo do produto (padrão 10). Só preencha se o usuário disser.'],
                     'permite_desconto' => ['type' => 'string', 'enum' => ['sim', 'nao'], 'description' => 'Se o item aceita desconto (padrão sim). Só preencha se o usuário disser que o item NÃO aceita desconto.'],
                 ],
                 obrigatorios: ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque'],
@@ -253,6 +254,7 @@ trait CatalogoDaClinica
                     'nome_comercial' => ['type' => 'string', 'description' => 'Nome novo, só se for mudar.'],
                     'preco_centavos' => ['type' => 'integer', 'description' => 'Preço novo em CENTAVOS inteiros; vale só daqui para frente.'],
                     'permite_desconto' => ['type' => 'boolean', 'description' => 'Se o item aceita desconto; só se for mudar.'],
+                    'estoque_minimo' => ['type' => 'integer', 'description' => 'Estoque mínimo novo; só se for mudar.'],
                 ],
                 filtros: [
                     'setor' => ['type' => 'string', 'enum' => CatalogoItem::SETORES],
@@ -267,10 +269,12 @@ trait CatalogoDaClinica
                     ->map(function (CatalogoItem $i) {
                         $negativo = $i->controla_estoque && $i->estoque < 0;
 
+                        $baixo = ! $negativo && $i->controla_estoque && $i->estoque <= $i->estoque_minimo;
+
                         return [
-                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em']),
-                            'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : null,
-                            ...($negativo ? ['destaque' => 'aviso'] : []),
+                            ...$i->only(['id', 'codigo', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'estoque_minimo', 'controla_estoque', 'permite_desconto', 'inativado_em']),
+                            'alerta' => $negativo ? 'Estoque negativo: confira a prateleira' : ($baixo ? 'Estoque baixo' : null),
+                            ...($negativo || $baixo ? ['destaque' => 'aviso'] : []),
                         ];
                     })->all(),
                 gravar: fn (array $dados, int $tenantId) => $catalogo->criar([
@@ -282,7 +286,7 @@ trait CatalogoDaClinica
                     'controla_estoque' => $dados['controla_estoque'] === 'sim',
                     'estoque' => $dados['estoque'] ?? 0,
                 ], $tenantId),
-                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
+                colunas: ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'estoque_minimo', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
                 colunaRotulo: 'nome_comercial',
                 // 01/12: cadastrar, alterar (inclusive preço) e dar entrada é da equipe, no seu setor; excluir, arquivar e recontar pedem PIN.
                 papeisLeitura: self::PAPEIS_EQUIPE,

@@ -29,7 +29,10 @@ class TelasDaClinicaTest extends TestCase
         $this->logarComo('recepcao', 3);
         $entidades = $this->get('/cadastros')->assertOk()->viewData('entidades');
         $this->assertSame(['criar_tutor', 'criar_pet', 'criar_item_catalogo'], [$entidades['tutores']['criar'], $entidades['pets']['criar'], $entidades['catalogo']['criar']],
-            'a recepção cadastra tutores, pets e itens do próprio setor');
+            '01/12: a recepção cadastra tutor, pet e item do catálogo da clínica');
+
+        $this->logarComo('admin', 3);
+        $this->assertNotSame(200, $this->get('/cadastros')->status(), 'o Administrador não tem catálogo');
 
         $this->logarComo('dono', 3);
         $this->assertSame('criar_item_catalogo', $this->get('/cadastros')->viewData('entidades')['catalogo']['criar']);

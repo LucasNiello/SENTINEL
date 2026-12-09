@@ -56,11 +56,13 @@ class IsolamentoDeTenantTest extends TestCase
             'CatalogoService::baixarEstoque', 'CatalogoService::devolverEstoque', 'CatalogoService::avisosDeSaldoNegativo', 'CatalogoService::excluir',
             'CatalogoService::ajustarEstoque', 'CatalogoService::arquivarCadastro', 'CatalogoService::reativarCadastro', 'CatalogoService::localizarPorCadastro',
             'CatalogoService::restaurarDaLixeira', 'CatalogoService::excluirDefinitivo',
+            'CatalogoService::ajustarEstoque', 'CatalogoService::arquivarCadastro', 'CatalogoService::reativarCadastro', 'CatalogoService::localizarPorCadastro',
+            'CobrancaService::semCobranca',
             'AgendaService::agendar', 'AgendaService::motivoParaNaoAgendar', 'AgendaService::alterarStatus',
             'AgendaService::motivoParaNaoAlterarStatus', 'AgendaService::buscarPorFiltro', 'AgendaService::buscarAvancado', 'AgendaService::sanearFiltros', 'AgendaService::sentidoEfetivo', 'AgendaService::localizarEmAberto',
             'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar', 'AgendaService::buscaSoPeloDia',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
-            'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
+            'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus', 'AgendaService::paraCancelar',
             'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote', 'AgendaService::profissionaisDosSetores',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
@@ -211,6 +213,28 @@ class IsolamentoDeTenantTest extends TestCase
             'CatalogoService::restaurarDaLixeira' => fn () => $this->inexistente(fn () => $catalogo->restaurarDaLixeira($this->naLixeira($this->item())->id, self::B, true)),
             'CatalogoService::excluirDefinitivo' => fn () => $this->inexistente(fn () => $catalogo->excluirDefinitivo($this->arquivado($this->item())->id, self::B, $this->usuarioClinica('dono', self::B)->id)),
 
+            'CatalogoService::ajustarEstoque' => function () use ($catalogo) {
+                $produto = $this->produto();
+                $this->inexistente(fn () => $catalogo->ajustarEstoque($produto->id, 3, 'contagem', self::B), CatalogoItem::class, 'estoque');
+            },
+            'CatalogoService::arquivarCadastro' => function () use ($catalogo) {
+                $item = $this->item();
+                $this->inexistente(fn () => $catalogo->arquivarCadastro($item->id, self::B), CatalogoItem::class, 'inativado_em');
+            },
+            'CatalogoService::reativarCadastro' => function () use ($catalogo) {
+                $item = $this->item();
+                $item->forceFill(['inativado_em' => now()])->save();
+                $this->inexistente(fn () => $catalogo->reativarCadastro($item->id, self::B), CatalogoItem::class, 'inativado_em');
+            },
+            'CatalogoService::localizarPorCadastro' => fn () => $this->vazio($catalogo->localizarPorCadastro($this->item()->id, null, self::B, false)),
+            'CobrancaService::semCobranca' => function () use ($cobrancas) {
+                // petshop: o atendimento realizado já é cobrável, sem prontuário
+                $banho = $this->item(['setor' => 'petshop', 'categoria' => 'banho', 'nome_comercial' => 'Banho']);
+                $this->agendamentoDireto($this->pet(), $this->usuarioClinica('atendente'), $banho, ['status' => 'realizado', 'setor' => 'petshop']);
+                $this->assertSame(1, $cobrancas->semCobranca(self::T, ['petshop'])['total']);
+                $this->assertSame(['total' => 0, 'linhas' => []], $cobrancas->semCobranca(self::B, ['petshop']));
+            },
+
             'AgendaService::planoParaRemarcarEmLote' => function () use ($agenda) {
                 $agendamento = $this->agendado();
                 $antes = $agendamento->fresh()->getAttributes();
@@ -315,6 +339,11 @@ class IsolamentoDeTenantTest extends TestCase
                 $cirurgia = $this->item(['categoria' => 'cirurgia', 'nome_comercial' => 'Castração']);
                 $this->assertTrue($agenda->exigeCrmv(null, $cirurgia->id, self::T));
                 $this->assertFalse($agenda->exigeCrmv(null, $cirurgia->id, self::B), 'o serviço de outro tenant não existe para ele');
+            },
+            'AgendaService::paraCancelar' => function () use ($agenda) {
+                $agendamento = $this->agendado();
+                $this->assertStringStartsWith('Não encontrei', (string) $agenda->paraCancelar([$agendamento->id], self::B)[$agendamento->id]['impedimento']);
+                $this->assertNull($agenda->paraCancelar([$agendamento->id], self::T)[$agendamento->id]['impedimento'], 'no tenant dono, o cancelamento vale');
             },
             'AgendaService::exigeCrmvNoStatus' => function () use ($agenda) {
                 $cirurgia = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(['categoria' => 'cirurgia', 'nome_comercial' => 'Castração']), ['status' => 'agendado']);

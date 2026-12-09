@@ -65,7 +65,7 @@ class SupervisaoController extends Controller
         // 01/12: "pode_gerir" diz se o gestor pode editar, arquivar e excluir a pessoa (nunca a si, nem o dono; admin só o dono).
         $eu = $this->contexto->usuario();
         $usuarios = $this->equipe->listar($situacao, $this->contexto->tenantId())
-            ->map(fn (User $u) => ['id' => $u->id, 'nome' => $u->name, 'email' => $u->email, 'crmv' => $u->crmv, 'telefone' => (string) $u->telefone, 'papel' => $u->papel,
+            ->map(fn (User $u) => [...($situacao === 'excluidos' ? ['impedimento_apagar' => EquipeService::motivoParaNaoApagar($u)] : []), 'id' => $u->id, 'nome' => $u->name, 'email' => $u->email, 'crmv' => $u->crmv, 'telefone' => (string) $u->telefone, 'papel' => $u->papel,
                 'supervisor_setor' => $u->supervisor_setor, 'tem_pin' => $u->pin_autorizacao !== null,
                 'pode_pin' => SupervisaoService::podeTerPin($u), 'ativo' => $u->ativo !== false,
                 'arquivado' => $u->arquivado_em !== null, 'excluido_em' => $u->deleted_at?->format('Y-m-d'),

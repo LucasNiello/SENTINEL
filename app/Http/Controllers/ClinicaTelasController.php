@@ -166,6 +166,12 @@ class ClinicaTelasController extends Controller
         return Front::tela('clinica.agenda', 'Agenda', [
             ...\Illuminate\Support\Arr::except($dados, ['dias', 'dia', 'setores']),
             'temAtender' => $atender !== [],
+            // 08/12: "Segure para cancelar" na linha, só para os horários em aberto de quem pode mudar o status.
+            'cancelamentos' => $dados['podeMudarStatus']
+                ? (object) app(AgendaService::class)->paraCancelar(collect($dados['dias'])->flatMap(fn (array $b) => $b['linhas'])
+                    ->whereIn('status', ['agendado', 'confirmado'])->pluck('id')->map(fn ($id) => (int) $id)->all(), $this->contexto->tenantId())
+                : (object) [],
+            'podeEmergencia' => app(ProntuarioController::class)->podeAtender(),
             'escopo' => $escopo,
             'podeMinha' => $podeMinha,
             'profissionais' => $profissionais,
@@ -242,7 +248,7 @@ class ClinicaTelasController extends Controller
             'rota' => '/cobrancas',
             // 08/12: o que já podia ter sido cobrado e ficou para trás (só React; a ação confere tudo de novo no servidor).
             'semCobranca' => $this->semCobranca(),
-            'intro' => 'Cobranças dos atendimentos, com o total, o que já foi estornado e o líquido. Receber, cancelar e estornar abrem o card de revisão.',
+            'intro' => 'Cobranças dos atendimentos, com o total, o que já foi estornado e o líquido. Receber e estornar abrem um card; para cancelar, segure o botão.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
             'colunas' => ['id' => 'Nº', 'pet' => 'Pet', 'servico' => 'Serviço', 'atendimento' => 'Atendimento', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
@@ -283,7 +289,7 @@ class ClinicaTelasController extends Controller
         return $this->financeiro([
             'titulo' => 'Vendas',
             'rota' => '/vendas',
-            'intro' => 'Vendas avulsas da loja e da farmácia, com o total, o que já foi estornado e o líquido. O estorno abre o card de revisão.',
+            'intro' => 'Vendas avulsas da loja e da farmácia, com o total, o que já foi estornado e o líquido. O estorno abre um card, com o PIN de quem autoriza.',
             'erro' => $resposta['erro'],
             'linhas' => $resposta['linhas'],
             'colunas' => ['id' => 'Nº', 'data' => 'Data', 'setor' => 'Setor', 'tutor' => 'Cliente', 'pet' => 'Pet', 'bruto' => 'Valor bruto', 'desconto' => 'Desconto', 'desconto_pct' => '% desc.', 'total' => 'Total líquido', 'estornado' => 'Estornado',
@@ -468,8 +474,13 @@ class ClinicaTelasController extends Controller
             return response()->json(['tipo' => 'erro', 'mensagem' => 'Pet não encontrado.'], 404); // sem o nome do model na resposta
         }
 
+        $tenantId = $this->contexto->tenantId();
+
         return response()->json([
             ...$props,
+            // 08/12: o "Segure para excluir" do card do chat já abre apagado quando há impedimento (só para quem pode excluir).
+            'impedimento_excluir' => $this->agente->podeExecutar('excluir_pet')
+                ? app(\App\Services\PetService::class)->motivoParaNaoExcluir(Pet::query()->where('tenant_id', $tenantId)->findOrFail($id)) : null,
             'pode' => collect(['atualizar_pet', 'atualizar_tutor', 'criar_pet', 'arquivar_pet', 'reativar_pet', 'excluir_pet', 'excluir_tutor'])
                 ->mapWithKeys(fn (string $tool) => [$tool => $this->agente->podeExecutar($tool)])->all(),
         ]);

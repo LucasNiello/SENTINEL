@@ -83,7 +83,7 @@ class TelasController extends Controller
         $dados = [
             'cadastroInicial' => $inicial,
             'titulo' => 'Cadastros',
-            'intro' => 'Liste, busque, cadastre e edite sem usar o agente. Toda gravação passa pela mesma revisão e confirmação.',
+            'intro' => 'Liste, busque, cadastre e edite sem usar o agente. Toda gravação passa pelas mesmas conferências do agente.',
             'entidades' => $entidades,
         ];
         if (! Front::react()) {
@@ -108,11 +108,15 @@ class TelasController extends Controller
     {
         abort_unless($this->agente->podeExecutar('consultar_lixeira'), 403);
 
+        // 08/12: as despesas excluídas aparecem na mesma lixeira, só para o dono (e só no React).
+        $comDespesas = Front::react() && $this->contexto->dominio() === 'clinica' && $this->contexto->ehDono();
+
         return Front::tela('telas.consulta', 'Consulta', [
+            'comDespesas' => $comDespesas,
             'titulo' => 'Lixeira',
             'intro' => 'Registros excluídos ficam aqui por 90 dias e podem ser restaurados; depois disso são apagados de vez, sem volta. Restaurar e excluir de vez pedem a senha de um administrador.',
             'entidades' => ['lixeira' => ['rotulo' => 'Lixeira', 'consultar' => 'consultar_lixeira', 'criar' => null, 'filtros' => [
-                ['campo' => 'tipo', 'rotulo' => 'Tipo de registro', 'tipo' => 'lista', 'opcoes' => $this->contexto->dominio() === 'clinica' ? self::TIPOS_LIXEIRA_CLINICA : self::TIPOS_LIXEIRA],
+                ['campo' => 'tipo', 'rotulo' => 'Tipo de registro', 'tipo' => 'lista', 'opcoes' => $this->contexto->dominio() === 'clinica' ? [...self::TIPOS_LIXEIRA_CLINICA, ...($comDespesas ? ['despesa' => 'Despesas'] : [])] : self::TIPOS_LIXEIRA],
             ]]],
         ]);
     }

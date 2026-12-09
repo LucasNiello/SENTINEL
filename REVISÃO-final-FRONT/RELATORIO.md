@@ -151,3 +151,51 @@ O script usado está em `captura.mjs`, nesta pasta. Rode `node captura.mjs <past
 3. grava um print e um conjunto de medições de cada uma.
 
 Cada tela aberta gerou uma linha na auditoria local (ação de leitura).
+
+---
+
+# Segunda parte (09/12/2026)
+
+Prints refeitos com as 6 contas, **incluindo a Administração**, já com o painel, as despesas e a emergência. Sem erro de JavaScript e sem rolagem horizontal em 360 px. Lidos desta vez: Agenda, Cobranças, Vendas, Cadastros, Colaboradores, Painel, Despesas, Lixeira, Resultados, Perfil, Agente e Nova venda (parte das contas e larguras).
+
+## Situação dos achados da primeira parte
+
+| Achado | Situação |
+|---|---|
+| B1 Painel fora do menu | Resolvido |
+| B2 Situação escondida na Agenda | Resolvido (veio para depois do horário). A coluna "Setor" continua atrás da rolagem em 1280 |
+| C3 Textos falando em "revisão" | Resolvido nas introduções das telas |
+| C5 Botão "Tema escuro" no escuro | Resolvido |
+| C6 estetica1 "supervisor clínica" | Era dado do banco antigo: hoje é supervisor do petshop |
+| Administração não avaliada | Avaliada (abaixo) |
+| C8 Painel sem caminho nos números | Resolvido pelo painel novo |
+| C1, C2, C4, C7, C9, C10 | Abertos |
+| P1 a P6 | Abertos |
+| P7 Tema da bancada | Resolvido: o front é React e abre no escuro; o creme era do Blade |
+| A1 a A10 | Abertos (A2, "Alterar situação" em duas linhas, resolvido) |
+
+## Achados novos
+
+1. **C — Despesas: "Editar" e "Segure para excluir" em pilha** deixam cada linha alta; 20 linhas viram uma página muito longa.
+2. **P — Mês com inicial maiúscula no meio:** "Dezembro De 2026" (Painel e Administração).
+3. **A — Valores quebrados em duas linhas** ("R$" em cima do número) em Despesas e em "Itens que mais faturaram" do Painel.
+4. **A — Cadastros em 1280:** a coluna Endereço mostra só 4 letras ("Camp").
+5. **A — Nova venda:** campos cinza com contraste baixo no escuro (confirma o P2).
+6. **A — Agenda:** o botão de cancelar em todas as linhas deixa muito vermelho na tela. Se incomodar, a alternativa é um vermelho só de contorno.
+
+## Nota da Administração
+
+**Boa.** Três itens no menu, painel direto ao ponto e despesas e equipe à mão.
+
+## Ordem sugerida para a próxima rodada
+
+1. Valores sem quebra, "Dezembro de 2026" e o CRMV repetido (A1): rápidos.
+2. Um filtro só em todas as telas, como o da Agenda (P1).
+3. Ícones com texto em Cobranças e Cadastros (C1).
+4. Nova venda no padrão visual das outras telas (P2).
+
+## Ainda não coberto
+
+- Cards do chat, janelas de PIN e de assinatura, recibo.
+- Tarefas de ponta a ponta contando cliques.
+- Segurar até o fim com o mouse nas ações novas (o servidor está coberto por testes; o gesto não foi feito no navegador). O botão bloqueado foi clicado e mostra o motivo.

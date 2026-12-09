@@ -21,8 +21,8 @@ const SEM_RESPOSTA = 'Não foi possível concluir. A ação pode ter sido proces
  *
  * @returns {Promise<{ok: boolean, mensagem: string, erros: Record<string, string>}>} `erros` por campo, quando o servidor aponta.
  */
-export async function gravarCadastro(tool, id, valores = {}) {
-    const aberto = await post('/agente/formulario', { tool, ...(id ? { id } : {}) });
+export async function gravarCadastro(tool, id, valores = {}, versaoVista = null) {
+    const aberto = await post('/agente/formulario', { tool, ...(id ? { id } : {}), ...(versaoVista ? { versao_vista: versaoVista } : {}) });
     const proposta = aberto.dados?.proposta;
     if (!aberto.ok || aberto.dados?.tipo !== 'confirmacao_pendente' || typeof proposta !== 'string') {
         return { ok: false, mensagem: aberto.dados?.mensagem || (aberto.status ? 'Não foi possível abrir o cadastro. Nada foi gravado.' : SEM_RESPOSTA), erros: {} };

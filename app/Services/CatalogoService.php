@@ -29,14 +29,14 @@ class CatalogoService
     /** Teto técnico (centavos): preço x quantidade nunca sai do inteiro nem da coluna. */
     private const PRECO_MAXIMO_CENTAVOS = 100_000_000;
 
-    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'permite_desconto'];
+    private const CAMPOS =['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'estoque_minimo', 'permite_desconto'];
 
     public function criar(array $dados, int $tenantId): CatalogoItem
     {
         // Item A (12/11): cobranca_por e controla_estoque são obrigatórios também aqui, sem valor
         // padrão (o conferir() recusa a falta). Só o estoque inicial tem padrão (0, falha segura).
         $dados = ['estoque' => 0, ...Arr::only($dados, self::CAMPOS)];
-        $dados = $this->normalizarPermiteDesconto($dados);
+        $dados = $this->normalizarEstoqueMinimo($this->normalizarPermiteDesconto($dados));
         $this->conferir($dados, criacao: true);
 
         return CatalogoItem::create([...$dados, 'tenant_id' => $tenantId]);
@@ -55,11 +55,28 @@ class CatalogoService
         return $dados;
     }
 
+    /** 08/12: vazio não muda nada (padrão 10 pela coluna); informado, é inteiro de zero ao teto. */
+    private function normalizarEstoqueMinimo(array $dados): array
+    {
+        $valor = $dados['estoque_minimo'] ?? null;
+        if ($valor === null || $valor === '') {
+            unset($dados['estoque_minimo']);
+
+            return $dados;
+        }
+        if (filter_var($valor, FILTER_VALIDATE_INT) === false || (int) $valor < 0 || (int) $valor > self::QUANTIDADE_MAXIMA) {
+            throw new RegraDeNegocioException('O estoque mínimo deve ser um número inteiro, de zero a '.self::QUANTIDADE_MAXIMA.'.');
+        }
+        $dados['estoque_minimo'] = (int) $valor;
+
+        return $dados;
+    }
+
     /** Preço novo vale só daqui para frente: cobranças e vendas guardam a cópia do preço da época. */
     public function atualizar(int $id, array $dados, int $tenantId): CatalogoItem
     {
         $item = CatalogoItem::where('tenant_id', $tenantId)->findOrFail($id);
-        $dados = $this->normalizarPermiteDesconto(Arr::except(Arr::only($dados, self::CAMPOS), ['estoque']));
+        $dados = $this->normalizarEstoqueMinimo($this->normalizarPermiteDesconto(Arr::except(Arr::only($dados, self::CAMPOS), ['estoque'])));
         // O estoque de agora não é conferido aqui: ele pode estar negativo e isso não impede corrigir preço ou nome.
         $this->conferir([...$item->only(self::CAMPOS), ...$dados], criacao: false);
 

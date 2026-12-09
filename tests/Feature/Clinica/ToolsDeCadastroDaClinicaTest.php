@@ -91,7 +91,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             'catalogo' => [
                 'model' => CatalogoItem::class, 'tipo' => 'CatalogoItem', 'campoNome' => 'nome_comercial',
                 'consultar' => 'consultar_catalogo', 'criar' => 'criar_item_catalogo', 'atualizar' => 'atualizar_item_catalogo',
-                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
+                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'estoque_minimo', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
                 'criarDados' => fn () => ['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'Ração premium 10 kg',
                     'preco_centavos' => 21000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'sim', 'estoque' => 15],
                 'semNada' => ['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Consulta simples', 'preco_centavos' => 15000,
@@ -105,9 +105,9 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
                     [['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => -5, ...self::FLAGS], 'preço'],
                     [['tipo' => 'brinde', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'X', 'preco_centavos' => 100, ...self::FLAGS], 'tipo'],
                 ],
-                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'permite_desconto'],
+                'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'estoque_minimo', 'permite_desconto'],
                 'obrigatorios' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque'],
-                'papelSemEscrita' => 'leitura', // papel legado não opera o catálogo
+                'papelSemEscrita' => null, // 01/12: cada um cadastra no próprio setor (o teste abaixo cobre o setor alheio)
             ],
         };
     }
@@ -278,6 +278,18 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             $this->comando($f['consultar'])->assertForbidden();
             $this->assertSame(1, $f['model']::count());
         }
+    }
+
+    /** 01/12: o item de outro setor não é gravado, mesmo que o card chegue a abrir. */
+    public function test_item_de_catalogo_de_outro_setor_e_recusado_ao_salvar(): void
+    {
+        $f = $this->ficha('catalogo');
+        $this->logarComo('vendedor', self::T); // petshop; o item abaixo é da clínica
+
+        $resposta = $this->confirmar($this->propor($this->valor($f['semNada']), $f['criar']));
+
+        $this->assertNotSame(200, $resposta->status());
+        $this->assertSame(0, CatalogoItem::count());
     }
 
     // ---- esquema enviado à IA ----

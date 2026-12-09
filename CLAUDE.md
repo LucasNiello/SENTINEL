@@ -10,9 +10,9 @@ Baseline funcional: `ce226d5` (PR #44). Consulte o [manual de manutenção](docu
 - **Sem mistura de contextos** (exigência do Lucas): texto, vitrine, documentação, exemplos, testes novos, respostas e decisões falam só do HarasVet. Termo contábil que aparecer em código ou teste é legado, nunca "o outro domínio". Se um pedido misturar contextos, sinalizar em vez de seguir.
 - **Lixeira e arquivo (decisão do Lucas, 01/12/2026)**: arquivar esconde o cadastro das listas, sem prazo, e pode desarquivar; excluir manda para a lixeira, que apaga de vez após 90 dias (sem estado "arquivado" no meio). **Feito (01/12):** o comando diário `sentinel:apagar-lixeira-expirada` (RF11: apagar o que venceu na lixeira; o nome antigo `sentinel:arquivar-expirados` é apelido, então o atalho do instalador segue valendo) apaga tutor, pet e item do catálogo vencidos e pula o que ainda tem vínculo (FK `restrictOnDelete`, nunca em cascata, prontuário protegido); restaurar da lixeira e "excluir de vez" (RF12) valem para qualquer item na lixeira, com senha de administrador; A migration `2026_12_01_100000` reaplica a janela de retenção apenas a registros do tenant clínico com `deleted_at` e `arquivado_em` preenchidos. Linhas sem essa combinação conservam as datas. Datas substituídas por uma execução anterior dependem de fonte confiável para recuperação. A coluna `arquivado_em` continua no banco, sem uso. **Pendente:** arquivar/desarquivar existe só para o pet (`arquivar_pet`/`reativar_pet`, coluna `inativado_em`); falta o mesmo para o tutor (o item do catálogo foi feito em 01/12: `arquivar_item_catalogo`/`reativar_item_catalogo`, coluna `inativado_em`), e a tela da lixeira só tem o botão "Restaurar" (excluir de vez à mão só pelo chat).
 
-- **Stack**: PHP/Laravel para o backend. A área operacional usa React e Inertia, com Blade e JavaScript nas entradas legadas. Mantenha os contratos compartilhados entre telas.
+- **Stack**: PHP/Laravel no servidor; interface em React (Inertia) com Tailwind, **tema escuro como padrão**. O front em Blade (fundo creme) foi descartado (Lucas, 09/12): nada novo é feito nele. Mantenha os contratos compartilhados entre telas. Nunca introduzir outra linguagem de programação neste projeto.
 - **Provedor de IA**: API da Anthropic (Messages API, `POST https://api.anthropic.com/v1/messages`, com `tools`/`tool_choice`), modelo `claude-haiku-5-5` (escolhido na bateria de 13/11; `claude-sonnet-5-5` como alternativa), em chamada HTTP REST única, stateless, sem SDK e sem pacote novo, pelo `Http` do Laravel. É o único provedor (decisão do Lucas, 13/11): o Azure foi removido, e `SENTINEL_IA_PROVEDOR` com qualquer valor diferente de `anthropic` falha fechado. Nunca usar Agent Service, Assistants API ou Managed Agents (threads, runs, polling). O provedor fica isolado em `app/Services/AiAgentService.php`, nunca chamado de outro lugar. A resposta da Anthropic é traduzida para o mesmo formato interno, e o motor (RBAC, tenant, Revisar → Confirmar, auditoria) não muda. Configuração: `ANTHROPIC_API_KEY` (só no .env), `ANTHROPIC_MODEL`, opcionais `ANTHROPIC_EFFORT` (padrão `low`), `ANTHROPIC_MAX_TOKENS` (8000) e `ANTHROPIC_VERSION` (`2026-10-21`). O `claude-sonnet-5-5` recusa `tool_choice` forçado: a tool solicitada vai com `tool_choice: auto`, só ela oferecida e uma instrução no system, e o servidor continua conferindo a divergência (AI_INTENT_MISMATCH).
-- **Git**: Claude Code não executa `git add`, `git commit`, `git push`, `merge`, `checkout`, `reset` ou qualquer comando que altere o histórico ou a árvore **sem a aprovação do Lucas**. Em `.claude/settings.json` esses comandos estão em `ask` (decisão do Lucas, 07/12): a palavra dele, na hora, é o que libera, e cada comando pede o clique de aprovação. Sem essa aprovação, só sugere a mensagem de commit como texto. Sem `Co-Authored-By` nas mensagens.
+- **Git**: Claude Code não executa `git add`, `git commit`, `git push`, `merge`, `checkout`, `reset` ou qualquer comando que altere o histórico ou a árvore **sem a aprovação do Lucas**. Desde 09/12 (decisão do Lucas) as regras `ask` saíram de `.claude/settings.json` e os comandos git de escrita (menos `reset`, `rebase` e `clean`) estão em `allow`, sem clique de aprovação: quando o Lucas pede o commit ou o push, o Claude executa sem pedir de novo. Sem pedido dele, só sugere a mensagem de commit como texto. `migrate:fresh`, `reset`, `rollback` e `db:wipe` não têm mais `deny` (09/12): o Claude só os roda quando o Lucas pede; se achar necessário, sugere sem executar. Sem `Co-Authored-By` nas mensagens.
 - **Arquitetura**: já está fechada e documentada no Notion (workspace "SENTINEL", página "Arquitetura") e em `documentacao/Documentacao-Sentinel1.4.docx` (Documentação 1.4, de 29/11/2026, vigente — a 1.2 e a 1.3 e os arquivos em `documentacao/versoes-antigas/` estão desatualizados; a 1.4 ainda diz que PIN errado encerra a proposta e que CPF é mascarado em todo lugar, o que o CLAUDE.md corrige: ver "Fluxo de escrita do agente"). Não decidir ou alterar decisão de arquitetura autonomamente — se um conflito aparecer entre uma instrução e o que está documentado, sinalizar e perguntar, nunca escolher sozinho.
 - **Escopo**: protótipo acadêmico de TCC, não produto em produção. Não adicionar pacotes, dependências ou infraestrutura (filas, cache distribuído, 2FA, observabilidade, etc.) além do estritamente pedido em cada tarefa. Calibragem do Lucas (30/11): não há dado sensível no protótipo; o único segredo que não pode vazar é a chave da Anthropic (que tem limite de gasto). Segurança proporcional, sem travar o trabalho. **Isso é controle de escopo, não desculpa para segurança relapsa** — dado sensível (CPF, salário, financeiro) é tratado com cuidado mesmo em protótipo, como já feito no mascaramento de PII em audit_logs (Fase 2; ver "Dados de contato e documento" abaixo para o que a equipe vê em claro). Ver seção "Agenda: quando deixar de ser protótipo acadêmico" para o que fica pendente por enquanto, não por já ter sido descartado.
 - **Branches**: a `main` é a clínica (fast-forward em 15/11, commit `44f4a1f`). A contabilidade (fora de escopo, ver "Escopo do produto") ficou na tag `contabilidade-plano-b` (aponta para `03b8505`); não é mais "plano B na main" e a clínica não está mais pendente de merge.
@@ -100,6 +100,16 @@ Baseline funcional: `ce226d5` (PR #44). Consulte o [manual de manutenção](docu
   O veterinário **cobra e recebe cobranças da clínica** (e abre o recibo delas);
   não edita, não cancela e não estorna. Substitui, nesse ponto, a regra de 15/11
   ("o veterinário vê, mas não cobra nem recebe").
+- **Painel, despesas, estoque mínimo e emergência (decisões do Lucas, 08/12;
+  detalhe em `.claude/decisoes/2026-12-08.md`)**: o Administrador **vê o
+  financeiro** (painel próprio com a equipe) e, com o dono, lança e exclui
+  despesas por setor em `/despesas` (`lancamentos.setor`; fora do agente,
+  auditado; editar e excluir segurando o botão, sem outra confirmação). A
+  excluída vai para a Lixeira geral (90 dias), onde só o dono restaura ou
+  apaga de vez, sem senha. Cada item tem `estoque_minimo` (padrão 10, editável). O
+  veterinário abre **atendimento de emergência** sem agendamento (`/emergencia`:
+  tutor e pet novos ou existentes) e decide se cobra. Dados de demonstração:
+  01/09/2026 a 30/01/2027.
 - **Equipe, catálogo e estoque (decisões do Lucas, 01/12; detalhe em
   `.claude/decisoes/2026-12-01.md`)**:
   - **/supervisao**: dono e Administrador marcam setor de supervisor, geram e
@@ -136,12 +146,18 @@ Baseline funcional: `ce226d5` (PR #44). Consulte o [manual de manutenção](docu
 - **Fichas em cartão e padrão visual (decisões do Lucas, 07/12; detalhe em
   `.claude/decisoes/2026-12-07.md` e na skill `sentinel-visual` §6b)**: o padrão
   `cad-*` do Matheus é o padrão das telas de cadastro. Colaboradores (um SALVAR
-  só; Arquivar/Excluir na mesma linha; Excluir pede "Segure para excluir ou
-  Cancelar") e Clientes/pets (fichas afiliadas: um SALVAR grava tutor e depois
+  só; Arquivar/Excluir na mesma linha) e Clientes/pets (fichas afiliadas: um SALVAR grava tutor e depois
   cada pet alterado; a proposta do agente só nasce ao salvar, por
   `gravarCadastro`) seguem o mesmo cartão. O merge de `malaman-react` (Matheus)
   trouxe o recebimento versionado e o plano de estorno sob trava; sem versão o
   recebimento é recusado, mesmo em chamada direta do service.
+- **Excluir e cancelar são diretos (decisão do Lucas, 08/12)**: segurar 2 s já é
+  a confirmação, sem abrir outro passo (clientes, pets, despesas, colaboradores,
+  cancelar cobrança, cancelar agendamento e cancelar em lote no chat). Com
+  impedimento, o botão fica apagado e mostra o motivo, que vem do servidor. O
+  card continua onde há o que preencher: estorno e item do catálogo (PIN),
+  arquivar pet (motivo), Lixeira (senha, menos despesas), cancelar cirurgia ou
+  internação (CRMV) e pedidos escritos no chat.
 - **[LEGADO da contabilidade, fora de escopo, sai na limpeza] RF03 — `conciliar_lancamentos_em_lote`** (marcar vários lançamentos pendentes como conciliados de uma vez, tudo ou nada; papel mínimo operador): período
   obrigatório e categoria opcional; status fixo pendente → conciliado.
   - O servidor resolve o filtro uma vez, no tenant; 0 itens responde em texto,

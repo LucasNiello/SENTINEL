@@ -60,8 +60,8 @@ export function createLighthouse(stage, state, onFailure) {
         const multiplier=1+holding*.5+pulse;
         beam+=(pose.beam*multiplier-beam)*factor;
         lamp+=(pose.lamp*multiplier-lamp)*factor;
-        model.beam.materials[0].uniforms.strength.value=.195*beam;
-        model.beam.materials[1].uniforms.strength.value=.10725*beam;
+        model.beam.materials[0].uniforms.strength.value=.2925*beam;
+        model.beam.materials[1].uniforms.strength.value=.160875*beam;
         model.lampLight.intensity=3.38*lamp;
         model.lampMaterial.color.set('#FFF4C2').multiplyScalar(1+(lamp-1)*.2);
         model.glowMaterial.opacity=.715*Math.min(1.5,lamp);

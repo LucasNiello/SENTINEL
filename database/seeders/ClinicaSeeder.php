@@ -527,7 +527,7 @@ class ClinicaSeeder extends Seeder
             // vendas avulsas (dias 18, 29, 10 e 1) e a do fechamento da internação (dia 9), não.
             $data = in_array($dias, [18, 29, 10, 1, 9], true) ? $this->dia($dias, '08:00') : $this->diaDaAgenda($dias, '08:00');
             Lancamento::create(['descricao' => $descricao, 'valor' => $valor, 'data' => $data->toDateString(), 'status' => $status,
-                'categoria_lancamento_id' => $c[$cat]->id, 'fornecedor_id' => $fornecedorId, 'tenant_id' => self::TENANT]);
+                'setor' => preg_match('/ração|banho|secador|água/iu', $descricao) === 1 ? 'petshop' : 'clinica', 'categoria_lancamento_id' => $c[$cat]->id, 'fornecedor_id' => $fornecedorId, 'tenant_id' => self::TENANT]);
         }
 
         $this->mesesAnteriores($c, $fornecedor->id);
@@ -556,7 +556,7 @@ class ClinicaSeeder extends Seeder
                 $valor = round($base * (1 + (($atras * 3 + $i * 5) % 7) / 20), 2);
                 $data = Carbon::now()->startOfMonth()->subMonthsNoOverflow($atras)->setDay($dia)->setTime(8, 0);
                 Lancamento::create(['descricao' => $descricao.' ('.$data->format('m/Y').')', 'valor' => number_format($valor, 2, '.', ''),
-                    'data' => $data->toDateString(), 'status' => 'conciliado', 'categoria_lancamento_id' => $c[$cat]->id,
+                    'data' => $data->toDateString(), 'status' => 'conciliado', 'setor' => 'petshop', 'categoria_lancamento_id' => $c[$cat]->id,
                     'fornecedor_id' => $fornecedorDaDespesa, 'tenant_id' => self::TENANT]);
 
                 $total = (int) round($valor * 100 * 1.8);

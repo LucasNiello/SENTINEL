@@ -265,6 +265,8 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
 
     const formulario = dados.formulario ?? {};
     const campos = formulario.campos ?? [];
+    // Sem campos de formulário, o card cairia na lista crua dos argumentos (desconto_tipo, versao, linhas…): os editores têm o próprio layout.
+    const semArgumentosCrus = campos.length > 0 || !!formulario.edicao_cobranca || !!formulario.edicao_venda;
     const risco = ['leitura', 'escrita', 'exclusao'].includes(dados.risco) ? dados.risco : 'exclusao';
     const bloqueado = ocupado || !!token || edicaoPendente || encerrado;
     function alterarCampo(nome, valor) {
@@ -320,9 +322,9 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
         {mensagemErro && <div ref={avisoErro} tabIndex={-1} className="card-erro">{errosDeCampo > 0
             ? <ResumoErros quantidade={errosDeCampo} container={cartao} />
             : <Aviso tipo="erro" role="alert">{mensagemErro}</Aviso>}</div>}
-        <dl className="card-registro" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)' }} hidden={!(formulario.resumo ?? []).length && (campos.length > 0 || !Object.keys(dados.argumentos ?? {}).length)}>
+        <dl className="card-registro" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)' }} hidden={!(formulario.resumo ?? []).length && (semArgumentosCrus || !Object.keys(dados.argumentos ?? {}).length)}>
             {(formulario.resumo ?? []).map((item, i) => <div key={`resumo-${i}`} style={{ display: 'contents' }}><dt>{item.rotulo}</dt><dd>{exibir(item.valor)}</dd></div>)}
-            {(campos.length ? [] : Object.entries(dados.argumentos ?? {})).map(([nome, valor], i) =>
+            {(semArgumentosCrus ? [] : Object.entries(dados.argumentos ?? {})).map(([nome, valor], i) =>
                 <div key={i} style={{ display: 'contents' }}><dt>{nome}</dt><dd>{exibir(valor)}</dd></div>)}
         </dl>
         {(formulario.avisos ?? []).map((aviso, i) => <Aviso key={i} tipo="atencao" className="msg msg--aviso">{exibir(aviso)}</Aviso>)}
@@ -351,9 +353,10 @@ export default function Confirmacao({ proposta, adicionar, adicionarTabela, trav
                 erroSeq={erroPinSeq} aoDigitar={() => { if (restantePin === 0) setErroPin(''); }} />;
             if (!pedeAutorizacao || encerrado) return null;
             if (!ehPin) return reaut; // CRMV e senha de administrador seguem no card
-            return pedindoPin ? <ModalPin ocupado={ocupado} restante={restantePin} aoAutorizar={() => executar('confirmar')}
+            return pedindoPin ? <ModalPin ocupado={ocupado} restante={restantePin} resumo={formulario.titulo} aoAutorizar={() => executar('confirmar')}
                 aoVoltar={() => { autorizacao.current?.limpar(); setErroPin(''); setPedindoPin(false); }}>{reaut}</ModalPin> : null;
         })()}
+        {ehPin && !encerrado && <Aviso tipo="atencao" className="card-pin-aviso">Esta alteração pede o PIN de um supervisor ou do dono. Ele será pedido quando você clicar em Salvar.</Aviso>}
         <p className="card-etapa" role="status">{processando ? 'Processando…' : textoEtapa}</p>
         {!encerrado && <div className="acoes">
             {!passoUnico && !token && !edicaoPendente && !loteComErro && <Botao variante="primario" className="btn-revisar" disabled={ocupado} onClick={() => executar('revisar')}>Revisar</Botao>}

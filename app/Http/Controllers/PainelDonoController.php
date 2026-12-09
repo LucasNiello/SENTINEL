@@ -62,7 +62,10 @@ class PainelDonoController extends Controller
         $aba = is_string($aba) && isset(self::ABAS[$aba]) ? $aba : 'dashboard';
         $tenant = $this->contexto->tenantId();
         $dados = match ($aba) {
-            'dashboard' => ['indicadores' => $this->indicadores($tenant, $resultados)],
+            'dashboard' => ['indicadores' => $this->indicadores($tenant, $resultados), ...(Front::react() ? [
+                'financeiro' => app(\App\Services\PainelGerencial::class)->financeiro($tenant, is_string($request->query('mes')) ? $request->query('mes') : null),
+                'operacao' => app(\App\Services\PainelGerencial::class)->operacao($tenant),
+            ] : [])],
             'clinica' => ['valores' => $this->configuracao->valores($tenant), 'maxVagas' => ConfiguracaoDaAgenda::MAX_VAGAS, 'empresa' => $this->empresas->doSetor($tenant, 'clinica')],
             'funcionarios' => ['funcionarios' => $this->funcionarios($tenant)],
             'clientes' => $this->clientes($tenant),

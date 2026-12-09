@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
+import { CamposDesconto } from '../Components/AjustesDaVenda';
 import Reautenticacao from '../Components/Reautenticacao';
 import ModalPin from '../Components/ModalPin';
 import { cancelarProposta, csrf, pedir } from '../Components/usarCartao';
@@ -150,6 +151,8 @@ export default function NovaVenda({ categorias = [] }) {
         itens: carrinho.map(l => ({ catalogo_item_id: l.id, quantidade: l.quantidade })),
         ajustes: valoresDaVenda().ajustes, geral, recebido: pagamento === 'dinheiro' ? recebido : '',
     });
+    // Base do desconto geral na tela: o bruto das linhas sem ajuste (sem preço mudado e sem desconto próprio). Só para mostrar a equivalência; o servidor decide.
+    const baseDoGeral = carrinho.reduce((soma, l) => soma + (l.aceita && !(l.novoPreco !== '' && Math.round(num(l.novoPreco) * 100) !== l.preco) && !/[1-9]/.test(l.descValor) ? l.preco * (Number(l.quantidade) || 0) : 0), 0);
     const cotada = cotacao?.pedido === pedidoCotacao && cotacao.atualizacao === atualizacao ? cotacao : null;
     const total = carrinho.length ? cotada?.dados?.total_centavos : 0;
     useEffect(() => {
@@ -351,10 +354,8 @@ export default function NovaVenda({ categorias = [] }) {
 
                 <div className="valor-tipo">
                     <label htmlFor="pdv-geral">Desconto geral</label>
-                    <span className="valor-tipo__grupo">
-                        <input id="pdv-geral" inputMode="decimal" maxLength={12} pattern={NUMERO} value={geral.valor} disabled={finalizando || carrinho.length === 0} className={erros.geral_valor ? 'campo-invalido' : undefined} aria-invalid={erros.geral_valor ? true : undefined} data-erro={erros.geral_valor ? '1' : undefined} onChange={(e) => { setGeral({ ...geral, valor: e.target.value }); limparErro('geral_valor'); }} />
-                        <select aria-label="Tipo do desconto geral" value={geral.tipo} disabled={finalizando} onChange={(e) => setGeral({ ...geral, tipo: e.target.value })}><option value="percentual">%</option><option value="reais">R$</option></select>
-                    </span>
+                    <CamposDesconto rotulo="Desconto geral" tipo={geral.tipo} valor={geral.valor} id="pdv-geral" desativado={finalizando || carrinho.length === 0} invalido={!!erros.geral_valor}
+                        base={baseDoGeral} aoMudar={(tipo, valor) => { setGeral({ ...geral, tipo, valor }); limparErro('geral_valor'); }} />
                     {erros.geral_valor ? <small className="pdv-erro" role="alert">{erros.geral_valor}</small> : <small>Pede o PIN · vale nos itens sem ajuste</small>}
                     {/[1-9]/.test(geral.valor) && <><input aria-label="Motivo do desconto geral" placeholder="Motivo do desconto" required maxLength={200} value={geral.motivo} className={erros.geral_motivo ? 'campo-invalido' : undefined} aria-invalid={erros.geral_motivo ? true : undefined} data-erro={erros.geral_motivo ? '1' : undefined} onChange={(e) => { setGeral({ ...geral, motivo: e.target.value }); limparErro('geral_motivo'); }} />{erros.geral_motivo && <small className="pdv-erro" role="alert">Informe o motivo do desconto geral.</small>}</>}
                 </div>
@@ -407,10 +408,8 @@ function LinhaDoCarrinho({ l, precos, mudar, somar, mudarQuantidade, remover, bl
                 <button type="button" className="pdv__passo" aria-label={`Aumentar ${l.nome}`} disabled={bloqueado} onClick={() => somar(l.id, 1)}>+</button>
             </td>
             <td>{l.aceita && !mudouPreco
-                ? <span className="valor-tipo__grupo valor-tipo__grupo--curto">
-                    <input inputMode="decimal" maxLength={12} pattern={NUMERO} aria-label={`Desconto de ${l.nome}`} value={l.descValor} disabled={bloqueado} {...marca('desc')} onChange={(ev) => { mudar(l.id, { descValor: ev.target.value }); limparErro(`desc:${l.id}`); }} />
-                    <select aria-label={`Tipo do desconto de ${l.nome}`} value={l.descTipo} disabled={bloqueado} onChange={(e) => mudar(l.id, { descTipo: e.target.value })}><option value="percentual">%</option><option value="reais">R$</option></select>
-                </span>
+                ? <CamposDesconto rotulo={`Desconto de ${l.nome}`} tipo={l.descTipo} valor={l.descValor} desativado={bloqueado} invalido={!!erroDe('desc')} curto
+                    base={l.preco * (Number(l.quantidade) || 0)} aoMudar={(tipo, valor) => { mudar(l.id, { descTipo: tipo, descValor: valor }); limparErro(`desc:${l.id}`); }} />
                 : <small>{mudouPreco ? 'Preço mudado' : 'Sem desconto'}</small>}
                 <button type="button" className="pdv__link" disabled={bloqueado} onClick={() => setPrecoAberto((v) => !v)}>{precoAberto ? 'fechar preço' : 'alterar preço'}</button></td>
             <td className="num">{precos ? reais(precos.subtotal_centavos) : '—'}</td>

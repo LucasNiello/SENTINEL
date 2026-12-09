@@ -88,7 +88,7 @@ class EstoqueNegativoTest extends TestCase
         $this->logarComo('recepcao', self::T);
         $negativo = $this->dipirona(-3);
         // 01/12: a recepção só vê o catálogo da clínica; a "ração" do teste é, então, um produto da farmácia.
-        $this->produto(['nome_comercial' => 'Ração', 'estoque' => 4, 'setor' => 'clinica', 'categoria' => 'farmacia']);
+        $this->produto(['nome_comercial' => 'Ração', 'estoque' => 40, 'setor' => 'clinica', 'categoria' => 'farmacia']);
         $this->item(['nome_comercial' => 'Consulta']); // não controla estoque: nunca destacada
 
         $linhas = collect($this->comando('consultar_catalogo')->assertOk()->json('resultado'))->keyBy('nome_comercial');

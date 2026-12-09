@@ -92,6 +92,8 @@ class AiAgentService
 
     /** Como cada campo aparece nas frases acima. */
     private const ROTULOS_CAMPOS = [
+        'desconto_valor' => 'o desconto',
+        'desconto_motivo' => 'o motivo do desconto',
         'descricao' => 'a descrição',
         'data' => 'a data',
         'nome' => 'o nome',

@@ -19,11 +19,11 @@ const prioridade = {
     lixeira: ['id', 'nome', 'tipo', 'situacao', 'excluido_em', 'restaurar_ate'],
     tutores: ['id', 'nome', 'telefone', 'email', 'documento', 'endereco'],
     pets: ['id', 'nome', 'especie', 'raca', 'inativado_em', 'tutor_id', 'sexo', 'data_nascimento', 'peso_gramas', 'alertas', 'observacoes'],
-    catalogo: ['id', 'nome_comercial', 'setor', 'preco_centavos', 'estoque', 'tipo', 'categoria', 'controla_estoque', 'exige_receita', 'alerta'],
+    catalogo: ['id', 'nome_comercial', 'setor', 'preco_centavos', 'estoque', 'estoque_minimo', 'tipo', 'categoria', 'controla_estoque', 'exige_receita', 'alerta'],
 };
 const rotulos = { id: 'ID', nome: 'Nome', email: 'E-mail', endereco: 'Endereço', especie: 'Espécie', raca: 'Raça',
     data_nascimento: 'Nascimento', peso_gramas: 'Peso', tutor_id: 'Tutor', observacoes: 'Observações', inativado_em: 'Situação',
-    nome_comercial: 'Nome comercial', preco_centavos: 'Preço', controla_estoque: 'Controla estoque', exige_receita: 'Exige receita',
+    nome_comercial: 'Nome comercial', preco_centavos: 'Preço', controla_estoque: 'Controla estoque', estoque_minimo: 'Estoque mínimo', exige_receita: 'Exige receita',
     descricao: 'Descrição', numero: 'Número', data_admissao: 'Admissão', data_demissao: 'Demissão', data_emissao: 'Emissão' };
 const legivel = s => s.replaceAll('_', ' ').replace(/^./, c => c.toLocaleUpperCase('pt-BR'));
 const rotulosLixeira = { tipo: 'Tipo de registro', situacao: 'Situação', excluido_em: 'Removido em', restaurar_ate: 'Restaurar até' };
@@ -74,7 +74,7 @@ function valorCelula(chave, campo, linha) {
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
 
-export default function ResultadoCadastros({ cadastro, consulta, colunas, temAcoes, ocupado, abrirFormulario, linkDaLinha, acoesExtras, prepararPedido }) {
+export default function ResultadoCadastros({ cadastro, consulta, colunas, temAcoes, ocupado, abrirFormulario, linkDaLinha, acoesExtras, prepararPedido, acoesProprias }) {
     const { chave, tipo, filtrado, pendente, limpar } = cadastro;
     const [, titulo, singular, plural] = tipo;
     const feminino = ['categorias', 'notas_fiscais'].includes(chave);
@@ -106,10 +106,10 @@ export default function ResultadoCadastros({ cadastro, consulta, colunas, temAco
                 return <tr role="row" key={lixeira ? linha.tipo + ':' + linha.id : linha.id ?? i}>
                     {campos.map(c => <td role="cell" className={classe(c)} key={c} data-rotulo={rotuloCampo(c)}><div>{valorCelula(chave, c, linha)}</div></td>)}
                     {temAcoes && <td role="cell" className="cad-col-acoes" data-rotulo="Ação">
-                        {!linha.sem_acao && <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
+                        {!linha.sem_acao && (acoesProprias?.(linha) ?? <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
                             link={Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null} tool={excluir ? null : tool}
                             iconePrincipal={lixeira ? 'restaurar' : 'editar'} rotulo={linha.acao?.rotulo || 'Editar'} extras={extras} ocupado={ocupado}
-                            abrir={tool => abrirFormulario(tool, linha.id)} />}
+                            abrir={tool => abrirFormulario(tool, linha.id)} />)}
                         {!linha.sem_acao && prepararPedido && typeof linha.pedido === 'string' && <button disabled={ocupado} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
                     </td>}
                 </tr>;

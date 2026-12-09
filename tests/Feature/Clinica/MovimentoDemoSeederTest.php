@@ -50,10 +50,11 @@ class MovimentoDemoSeederTest extends TestCase
 
         $this->seed(MovimentoDemoSeeder::class);
 
-        // Âncoras intactas: pets originais, bloco do vet2 e atendente estetica1 nos 7 dias à frente, nenhuma despesa nova.
+        // Âncoras intactas: pets originais, bloco do vet2 e atendente estetica1 nos 7 dias à frente. 08/12: há despesas novas, todas com setor.
         $this->assertSame($antes['originais'], Agendamento::whereIn('pet_id', $originais)->count());
         $this->assertSame($antes['semana'], $semana());
-        $this->assertSame($antes['lanc'], Lancamento::count());
+        $this->assertGreaterThan($antes['lanc'], Lancamento::count());
+        $this->assertSame(0, Lancamento::whereNull('setor')->count());
 
         // Encheu de verdade, em novembro e em dezembro.
         $novos = Agendamento::whereNotIn('pet_id', $originais)->get();

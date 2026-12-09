@@ -4,13 +4,15 @@ import { IconeCadastro } from '../Components/AcoesCadastro';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import TabelaConsulta from '../Components/TabelaConsulta';
+import AcoesDespesa from '../Components/AcoesDespesa';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao, { csrf, pedir } from '../Components/usarCartao';
+import { gravarCadastro } from '../Components/cadastroApi';
 
 // Cadastros e Lixeira (mesma tela). Filtros, RBAC e tenant são conferidos de novo no /agente/consultar; toda gravação passa pelo card.
-export default function Consulta({ titulo, intro, entidades, cadastroInicial = null, podeArquivarPet = false, podeReativarPet = false, podeDarEntradaEstoque = false, podeAjustarEstoque = false, podeArquivarItem = false, podeReativarItem = false }) {
+export default function Consulta({ titulo, intro, entidades, cadastroInicial = null, podeArquivarPet = false, podeReativarPet = false, podeDarEntradaEstoque = false, podeAjustarEstoque = false, podeArquivarItem = false, podeReativarItem = false, comDespesas = false }) {
     const chaves = Object.keys(entidades);
     const [chave, setChave] = useState(cadastroInicial && entidades[cadastroInicial] ? cadastroInicial : chaves[0]);
     const entidade = entidades[chave];
@@ -33,8 +35,20 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         setCarregando(true);
         setErro('');
         try {
-            const dados = await pedir('/agente/consultar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() },
-                body: JSON.stringify({ tool: entidade.consultar, filtros: enviar }) });
+            // 08/12: na Lixeira, as despesas vêm de rota própria (não são ferramenta do agente) e entram na mesma lista.
+            const soDespesas = comDespesas && enviar.tipo === 'despesa';
+            const dados = soDespesas ? { tipo: 'resultado_leitura', resultado: [], colunas: ['tipo', 'id', 'nome', 'situacao', 'excluido_em', 'restaurar_ate'] }
+                : await pedir('/agente/consultar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() },
+                    body: JSON.stringify({ tool: entidade.consultar, filtros: enviar }) });
+            if (comDespesas && (soDespesas || !enviar.tipo) && Array.isArray(dados?.resultado)) {
+                const extra = await pedir(`/lixeira/despesas?${new URLSearchParams(enviar.nome ? { nome: enviar.nome } : {})}`);
+                if (!Array.isArray(extra?.resultado)) throw new Error('Não consegui consultar as despesas excluídas. Tente de novo.');
+                if (extra.resultado.length) {
+                    dados.resultado = [...dados.resultado, ...extra.resultado];
+                    dados.mensagem = null;
+                    dados.exportar = null; // o CSV é da consulta do agente e deixaria as despesas de fora
+                }
+            }
             if (numero !== ultimo.current) return;
             if (dados?.tipo !== 'resultado_leitura' || !Array.isArray(dados.resultado)) throw new Error(dados?.mensagem || 'Não consegui fazer a consulta. Tente de novo.');
             setAplicados(enviar);
@@ -50,7 +64,17 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
     // Depois de gravar (ou cancelar) o card, a lista se atualiza sozinha com os filtros atuais.
     const aoMensagem = (texto) => buscar(texto);
 
+    const acoesProprias = (linha) => linha.despesa ? <AcoesDespesa linha={linha} ocupado={ocupado} aoFeito={buscar} aoErro={setErro} /> : null;
     const linkDaLinha = (linha) => chave === 'pets' ? { href: `/pets/${linha.id}`, rotulo: 'Ver ficha' } : chave === 'tutores' ? { href: `/tutores/${linha.id}`, rotulo: 'Ver ficha' } : null;
+    // O motivo vem das rotas de tela, nunca da consulta do agente (que a IA lê).
+    const impedimentoDe = (linha) => pedir(`/cadastros/impedimento/${chave === 'pets' ? 'pet' : 'tutor'}/${linha.id}`).then((d) => d.impedimento ?? null);
+    async function excluirDireto(linha) {
+        setOcupado(true);
+        setErro('');
+        const feito = await gravarCadastro(entidade.excluir, linha.id);
+        setOcupado(false);
+        if (feito.ok) buscar(feito.mensagem); else setErro(feito.mensagem);
+    }
     const acoesExtras = (linha) => {
         const extras = [];
         if (chave === 'catalogo' && podeDarEntradaEstoque && linha.tipo === 'produto' && linha.controla_estoque === true) {
@@ -66,7 +90,11 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar pet' }); }
             else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Inativar pet' });
         }
-        if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
+        // 08/12: cliente e pet saem direto, segurando; o item do catálogo pede PIN e continua no card.
+        if (entidade.excluir && ['tutores', 'pets'].includes(chave)) {
+            extras.push({ tool: entidade.excluir, rotulo: 'Segure para excluir', perigo: true, segurar: true,
+                impedimento: () => impedimentoDe(linha), executar: () => excluirDireto(linha) });
+        } else if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
         return extras;
     };
 
@@ -80,7 +108,8 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         <header className="page-header cad-cabecalho">
             <p className="eyebrow">{titulo === 'Lixeira' ? 'Gestão de registros' : 'Organização'}</p>
             <h1>{titulo}</h1>
-            <p className="intro">{intro}</p>
+            <p className="intro">{ehCadastro ? 'Consulte e organize seus registros.' :
+                `Consulte os registros removidos. Restaurar ou excluir definitivamente pede a senha de administrador${comDespesas ? '; nas despesas, não' : ''}.`}</p>
             {ehCadastro && entidade.criar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir(entidade.criar)}>
                 <IconeCadastro tipo="novo" />{tipo[0]}</Botao>}
         </header>
@@ -117,7 +146,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             abrirFormulario={(tool, id) => abrir(tool, { id })} />}
         <div id="historico" aria-live="polite">
             {consulta && <TabelaConsulta key={`${chave}-${consulta.exportar ?? ''}-${consulta.resultado.length}`} cadastro={cadastro} consulta={consulta} ocupado={ocupado} abrirFormulario={(tool, id) => abrir(tool, { id })}
-                adicionar={(texto) => setAviso(texto)} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} />}
+                adicionar={(texto) => setAviso(texto)} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} acoesProprias={acoesProprias} />}
             {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         </div>
     </Workspace>;

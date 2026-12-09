@@ -178,6 +178,28 @@ class AgendaService
     }
 
     /**
+     * O que a tela precisa para o "Segure para cancelar" de cada horário: se pede CRMV (aí o cancelamento continua no card)
+     * e, senão, o impedimento, pelas mesmas conferências do Confirmar. Chave: o id do agendamento.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, array{crmv: bool, impedimento: ?string, versao: string}>
+     */
+    public function paraCancelar(array $ids, int $tenantId): array
+    {
+        $saida = [];
+        // A versão que a tela viu: se o horário mudar antes do segurar, o cancelamento é recusado.
+        $versoes = Agendamento::query()->where('tenant_id', $tenantId)->whereIn('id', $ids)->get(['id', 'updated_at'])
+            ->mapWithKeys(fn (Agendamento $a) => [$a->id => (string) $a->getRawOriginal('updated_at')]);
+        foreach ($ids as $id) {
+            $crmv = $this->exigeCrmvNoStatus($id, 'cancelado', $tenantId);
+            $saida[$id] = ['crmv' => $crmv, 'impedimento' => $crmv ? null : $this->motivoParaNaoAlterarStatus($id, 'cancelado', $tenantId),
+                'versao' => $versoes[$id] ?? ''];
+        }
+
+        return $saida;
+    }
+
+    /**
      * A agenda do tenant num período (padrão: de hoje até 6 dias depois), com o pet, o tutor, o profissional e o
      * serviço de cada horário. Datas AAAA-MM-DD no fuso da aplicação; até 200, do mais cedo para o mais tarde.
      */

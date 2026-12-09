@@ -167,7 +167,28 @@ class ReciboTest extends TestCase
         }
         $this->assertSame('529******25', Documento::mascarar('52998224725'));
     }
-    public function test_recibo_da_venda_petshop_segue_a_regra_de_setor_e_o_estorno(): void
+    /** 01/12: o documento é definido na venda; o recibo só o mostra (não pergunta nem altera). */
+    public function test_documento_da_venda_pelo_agente_nao_vai_em_claro_para_a_auditoria_nem_liga_cliente_de_outro_tenant(): void
+    {
+        $racao = $this->produto();
+        $deOutro = $this->tutor(self::OUTRO_TENANT, 'Cliente de Outro');
+        $deOutro->forceFill(['documento' => '529.982.247-25'])->save();
+        $this->logarComo('vendedor', self::T);
+
+        // O documento é campo do card (a IA nunca o informa): vai no Salvar, como na tela.
+        $proposta = $this->comando('registrar_venda', ['itens' => [['catalogo_item_id' => $racao->id, 'quantidade' => 1]], 'forma_pagamento' => 'pix'])
+            ->assertOk()->json('proposta');
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => ['documento' => '529.982.247-25']])->assertOk();
+
+        $venda = \App\Models\Venda::sole();
+        $this->assertSame('529.982.247-25', $venda->documento_recibo);
+        $this->assertNull($venda->tutor_id);
+        $json = json_encode(AuditLog::all()->toArray(), JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('529.982.247-25', $json);
+        $this->assertStringNotContainsString('52998224725', $json);
+    }
+
+    public function test_recibo_da_venda_petshop_segue_a_regra_de_setor_e_mostra_o_documento_da_venda(): void
     {
         $this->empresas();
         $racao = $this->produto();
@@ -177,7 +198,8 @@ class ReciboTest extends TestCase
 
         $this->logarComo('vendedor', self::T);
         $r = $this->get("/vendas/{$venda->id}/recibo")->assertOk();
-        $r->assertSee('COMPROVANTE SEM VALOR FISCAL')->assertSee('Petshop Vida Animal')->assertSee('Ração 10 kg')->assertSee('R$ 420,00', false)->assertSee('Carlos Lima');
+        $r->assertSee('COMPROVANTE SEM VALOR FISCAL')->assertSee('Petshop Vida Animal')->assertSee('Ração 10 kg')->assertSee('R$ 420,00', false)
+            ->assertSee('Carlos Lima')->assertSee('CPF do cliente: 529.982.247-25', false)->assertDontSee('CPF/CNPJ na nota?');
         $this->assertStringNotContainsStringIgnoringCase('sentinel', $r->getContent());
         $this->assertStringNotContainsString('Clínica Vida Animal', $r->getContent());
 
