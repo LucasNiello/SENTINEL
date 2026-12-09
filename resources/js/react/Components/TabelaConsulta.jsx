@@ -29,14 +29,14 @@ const INCERTO = 'Não consegui confirmar o resultado. A ação pode ter sido pro
 const SOLTOU_CEDO ='Você soltou antes da hora, então não fiz nada. Se quiser, é só segurar de novo.';
 
 // linkDaLinha(linha) → { href, rotulo } e acoesExtras(linha) → [{ tool, rotulo, perigo }] são opcionais (telas Cadastros/Lixeira); o chat não usa.
-export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras, cadastro }) {
+export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, prepararPedido, adicionar, linkDaLinha, acoesExtras, cadastro, acoesProprias }) {
     const linhas = consulta.resultado;
     const selecao = consulta.selecao && typeof consulta.selecao.url === 'string' ? consulta.selecao : null;
     const acao = selecao ? (ACOES_EM_LOTE[selecao.url] ?? { verbo: 'aplicar a ação em', singular: 'registro', plural: 'registros', botao: selecao.rotulo || 'Confirmar', feito: 'feito' }) : null;
     // Sem cabeçalhos explícitos, usar apenas chaves realmente recebidas.
     const colunas = consulta.colunas?.length ? consulta.colunas
         : [...new Set(linhas.flatMap((linha) => Object.keys(linha)))].filter((nome) => !['acao', 'destaque', 'bloqueado'].includes(nome));
-    const temAcoes = !!consulta.editar || linhas.some((linha) => linha.acao?.tool || typeof linha.pedido === 'string' || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length);
+    const temAcoes = !!consulta.editar || linhas.some((linha) => acoesProprias?.(linha) || linha.acao?.tool || typeof linha.pedido === 'string' || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length);
 
     // Seleção em lote (25/11): nada é gravado ao marcar. O envio leva só os ids marcados; o servidor só aceita os da lista.
     const [marcados, setMarcados] = useState(() => new Set());
@@ -135,7 +135,7 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
     const quantos = (q) => `${q} ${q === 1 ? acao.singular : acao.plural}`;
 
     if (cadastro && !selecao) return <ResultadoCadastros cadastro={cadastro} consulta={consulta} colunas={colunas} temAcoes={temAcoes}
-        ocupado={ocupado} abrirFormulario={abrirFormulario} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} prepararPedido={prepararPedido} />;
+        ocupado={ocupado} abrirFormulario={abrirFormulario} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} prepararPedido={prepararPedido} acoesProprias={acoesProprias} />;
 
     return <>
         {consulta.mensagem && <div className="msg msg--agente"><span className="msg__speaker">Sentinel</span><span>{consulta.mensagem}</span></div>}

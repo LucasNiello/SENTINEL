@@ -11,10 +11,12 @@ use App\Services\ResultadosClinica;
 use App\Support\Front;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 /**
  * 08/12 (Lucas): despesas do HarasVet, por setor. Só o dono e a Administração (que administra o dinheiro). Fora do motor
  * do agente, como o prontuário: a IA não lança despesa. Toda gravação e toda negação vão para a auditoria.
+ * Excluir manda para a Lixeira (90 dias); ver, restaurar e apagar de vez lá é do dono, sem senha (decisão do Lucas, 08/12).
  */
 class DespesaController extends Controller
 {
@@ -48,6 +50,9 @@ class DespesaController extends Controller
             'linhas' => $pagina->getCollection()->map(fn (Lancamento $l) => [
                 'id' => $l->id, 'data' => $l->data?->format('d/m/Y'), 'descricao' => $l->descricao, 'categoria' => $l->categoriaLancamento?->nome,
                 'setor' => self::SETORES[$l->getAttribute('setor')] ?? '—', 'valor' => ResultadosClinica::reais((int) round(((float) $l->valor) * 100)),
+                // o que o botão Editar devolve ao formulário
+                'form' => ['descricao' => $l->descricao, 'valor' => number_format((float) $l->valor, 2, ',', '.'), 'data' => $l->data?->toDateString(),
+                    'categoria' => (string) $l->categoriaLancamento?->nome, 'setor' => (string) $l->getAttribute('setor')],
             ])->all(),
             'paginacao' => ['pagina' => $pagina->currentPage(), 'paginas' => $pagina->lastPage(), 'total' => $pagina->total(),
                 'de' => $pagina->firstItem() ?? 0, 'ate' => $pagina->lastItem() ?? 0],
@@ -60,6 +65,79 @@ class DespesaController extends Controller
     public function criar(Request $request)
     {
         $this->exigirGestao('registrar_despesa', 'criar');
+        $dados = $this->validar($request);
+        $despesa = Lancamento::create([...$dados, 'status' => 'conciliado', 'tenant_id' => $this->contexto->tenantId()]);
+        $this->auditar('registrar_despesa', 'criar', $despesa->id, $this->retrato($despesa), 'sucesso', 'Despesa registrada.');
+
+        return redirect('/despesas')->with('ok', 'Despesa registrada.');
+    }
+
+    public function atualizar(Request $request, int $id)
+    {
+        $this->exigirGestao('atualizar_despesa', 'atualizar');
+        $despesa = $this->despesas($this->contexto->tenantId())->findOrFail($id);
+        $dados = $this->validar($request);
+        $antes = $this->retrato($despesa);
+        $despesa->fill($dados)->save();
+        $this->auditar('atualizar_despesa', 'atualizar', $id, ['antes' => $antes, 'depois' => $this->retrato($despesa->refresh())], 'sucesso', 'Despesa alterada.');
+
+        return redirect('/despesas')->with('ok', 'Despesa alterada.');
+    }
+
+    /** Segurar o botão já é a confirmação: vai para a Lixeira, de onde dá para restaurar. */
+    public function excluir(int $id)
+    {
+        $this->exigirGestao('excluir_despesa', 'excluir');
+        $despesa = $this->despesas($this->contexto->tenantId())->findOrFail($id);
+        $retrato = $this->retrato($despesa);
+        $despesa->delete();
+        $this->auditar('excluir_despesa', 'excluir', $id, $retrato, 'sucesso', 'Despesa movida para a lixeira.');
+
+        return redirect('/despesas')->with('ok', 'Despesa movida para a lixeira. O dono pode restaurar por 90 dias.');
+    }
+
+    /** As despesas que a tela Lixeira mostra junto com os outros registros (mesmas colunas). */
+    public function lixeira(Request $request)
+    {
+        $this->exigirDono('consultar_lixeira_despesas', 'consultar');
+        $nome = is_string($request->query('nome')) ? mb_substr(trim($request->query('nome')), 0, 100) : '';
+        $dias = (int) config('sentinel.retencao_lixeira_dias');
+
+        return response()->json(['resultado' => $this->despesas($this->contexto->tenantId())->onlyTrashed()
+            ->when($nome !== '', fn ($q) => $q->whereRaw("descricao like ? escape '!'", ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $nome).'%']))
+            ->orderByDesc('deleted_at')->limit(100)->get()
+            ->map(fn (Lancamento $l) => [
+                'tipo' => 'Despesa', 'id' => $l->id,
+                'nome' => $l->descricao.' · '.ResultadosClinica::reais((int) round(((float) $l->valor) * 100)).' · '.$l->data?->format('d/m/Y'),
+                'situacao' => 'Na lixeira', 'excluido_em' => $l->deleted_at?->format('Y-m-d'),
+                'restaurar_ate' => $l->deleted_at?->copy()->addDays($dias)->format('Y-m-d'), 'despesa' => true,
+            ])->all()]);
+    }
+
+    public function restaurar(int $id)
+    {
+        $this->exigirDono('restaurar_despesa', 'restaurar');
+        $despesa = $this->despesas($this->contexto->tenantId())->onlyTrashed()->findOrFail($id);
+        $despesa->restore();
+        $this->auditar('restaurar_despesa', 'restaurar', $id, $this->retrato($despesa), 'sucesso', 'Despesa restaurada.');
+
+        return response()->json(['mensagem' => 'Despesa restaurada.']);
+    }
+
+    public function excluirDefinitivo(int $id)
+    {
+        $this->exigirDono('excluir_definitivo_despesa', 'excluir_definitivo');
+        $despesa = $this->despesas($this->contexto->tenantId())->onlyTrashed()->findOrFail($id);
+        $retrato = $this->retrato($despesa);
+        $despesa->forceDelete();
+        $this->auditar('excluir_definitivo_despesa', 'excluir_definitivo', $id, $retrato, 'sucesso', 'Despesa apagada de vez.');
+
+        return response()->json(['mensagem' => 'Despesa apagada de vez.']);
+    }
+
+    /** @return array<string, mixed> os campos já prontos para gravar */
+    private function validar(Request $request): array
+    {
         $tenant = $this->contexto->tenantId();
         $dados = Validator::make($request->all(), [
             'descricao' => 'required|string|max:255',
@@ -75,25 +153,28 @@ class DespesaController extends Controller
 
         $valor = (float) str_replace(',', '.', str_replace('.', '', $dados['valor']));
         if ($valor <= 0 || $valor > 1_000_000) {
-            return back()->withErrors(['valor' => 'O valor deve ser maior que zero e até R$ 1.000.000,00.']);
+            throw ValidationException::withMessages(['valor' => 'O valor deve ser maior que zero e até R$ 1.000.000,00.']);
         }
         $categoria = CategoriaLancamento::query()->where('tenant_id', $tenant)->where('tipo', 'despesa')->where('nome', trim($dados['categoria']))->first()
             ?? CategoriaLancamento::create(['nome' => trim($dados['categoria']), 'tipo' => 'despesa', 'tenant_id' => $tenant]);
-        $despesa = Lancamento::create(['descricao' => trim($dados['descricao']), 'valor' => number_format($valor, 2, '.', ''), 'data' => $dados['data'],
-            'setor' => $dados['setor'], 'status' => 'conciliado', 'categoria_lancamento_id' => $categoria->id, 'tenant_id' => $tenant]);
-        $this->auditar('registrar_despesa', 'criar', $despesa->id, ['setor' => $dados['setor'], 'data' => $dados['data'], 'valor' => $despesa->valor], 'sucesso', 'Despesa registrada.');
 
-        return redirect('/despesas')->with('ok', 'Despesa registrada.');
+        return ['descricao' => trim($dados['descricao']), 'valor' => number_format($valor, 2, '.', ''), 'data' => $dados['data'],
+            'setor' => $dados['setor'], 'categoria_lancamento_id' => $categoria->id];
     }
 
-    public function excluir(int $id)
+    /** O que a auditoria guarda: dá para saber o que era mesmo depois de apagada de vez. */
+    private function retrato(Lancamento $l): array
     {
-        $this->exigirGestao('excluir_despesa', 'excluir');
-        $despesa = $this->despesas($this->contexto->tenantId())->findOrFail($id);
-        $despesa->delete();
-        $this->auditar('excluir_despesa', 'excluir', $id, [], 'sucesso', 'Despesa excluída.');
+        return ['descricao' => $l->descricao, 'valor' => $l->valor, 'data' => $l->data?->toDateString(), 'setor' => $l->getAttribute('setor')];
+    }
 
-        return redirect('/despesas')->with('ok', 'Despesa excluída.');
+    private function exigirDono(string $tool, string $acao): void
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        if (! $this->contexto->ehDono()) {
+            $this->auditar($tool, $acao, null, [], 'negado', 'Só o dono cuida da lixeira das despesas.', false);
+            abort(403);
+        }
     }
 
     private function despesas(int $tenant)

@@ -99,6 +99,11 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/despesas', [\App\Http\Controllers\DespesaController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/despesas', [\App\Http\Controllers\DespesaController::class, 'criar'])->middleware([HandleInertiaRequests::class, 'throttle:30,1,despesas']);
         Route::post('/despesas/{id}/excluir', [\App\Http\Controllers\DespesaController::class, 'excluir'])->whereNumber('id')->middleware([HandleInertiaRequests::class, 'throttle:30,1,despesas']);
+        Route::post('/despesas/{id}', [\App\Http\Controllers\DespesaController::class, 'atualizar'])->whereNumber('id')->middleware([HandleInertiaRequests::class, 'throttle:30,1,despesas']);
+        // Lixeira das despesas (só o dono), usada pela tela Lixeira.
+        Route::get('/lixeira/despesas', [\App\Http\Controllers\DespesaController::class, 'lixeira'])->middleware('throttle:60,1,telas-clinica');
+        Route::post('/despesas/{id}/restaurar', [\App\Http\Controllers\DespesaController::class, 'restaurar'])->whereNumber('id')->middleware('throttle:30,1,despesas');
+        Route::post('/despesas/{id}/excluir-definitivo', [\App\Http\Controllers\DespesaController::class, 'excluirDefinitivo'])->whereNumber('id')->middleware('throttle:30,1,despesas');
         Route::get('/painel', [PainelDonoController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/painel/clinica', [PainelDonoController::class, 'salvarClinica'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
         Route::post('/painel/empresa/{setor}', [PainelDonoController::class, 'salvarEmpresa'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);

@@ -116,8 +116,8 @@ export function mountLoginLighthouse() {
             model.root.position.set(0, -.08, 0);
             model.root.scale.setScalar(1.08);
             model.rotating.rotation.y = .9;
-            model.beam.materials[0].uniforms.strength.value = .312;
-            model.beam.materials[1].uniforms.strength.value = .16575;
+            model.beam.materials[0].uniforms.strength.value = .468;
+            model.beam.materials[1].uniforms.strength.value = .248625;
             model.lampLight.intensity = 3.51;
             scene.add(model.root);
             createLighting(scene);

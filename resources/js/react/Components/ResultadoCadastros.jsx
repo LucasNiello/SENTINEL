@@ -73,7 +73,7 @@ function valorCelula(chave, campo, linha) {
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
 
-export default function ResultadoCadastros({ cadastro, consulta, colunas, temAcoes, ocupado, abrirFormulario, linkDaLinha, acoesExtras, prepararPedido }) {
+export default function ResultadoCadastros({ cadastro, consulta, colunas, temAcoes, ocupado, abrirFormulario, linkDaLinha, acoesExtras, prepararPedido, acoesProprias }) {
     const { chave, tipo, filtrado, pendente, limpar } = cadastro;
     const [, titulo, singular, plural] = tipo;
     const feminino = ['categorias', 'notas_fiscais'].includes(chave);
@@ -105,10 +105,10 @@ export default function ResultadoCadastros({ cadastro, consulta, colunas, temAco
                 return <tr role="row" key={lixeira ? linha.tipo + ':' + linha.id : linha.id ?? i}>
                     {campos.map(c => <td role="cell" className={classe(c)} key={c} data-rotulo={rotuloCampo(c)}><div>{valorCelula(chave, c, linha)}</div></td>)}
                     {temAcoes && <td role="cell" className="cad-col-acoes" data-rotulo="Ação">
-                        <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
+                        {acoesProprias?.(linha) ?? <AcoesCadastro nome={linha.nome || linha.nome_comercial || linha.descricao || ('registro #' + linha.id)}
                             link={Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null} tool={excluir ? null : tool}
                             iconePrincipal={lixeira ? 'restaurar' : 'editar'} rotulo={linha.acao?.rotulo || 'Editar'} extras={extras} ocupado={ocupado}
-                            abrir={tool => abrirFormulario(tool, linha.id)} />
+                            abrir={tool => abrirFormulario(tool, linha.id)} />}
                         {typeof linha.pedido === 'string' && <button disabled={ocupado} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
                     </td>}
                 </tr>;

@@ -72,6 +72,83 @@ class DespesasEEmergenciaTest extends TestCase
         $this->assertNull(Lancamento::findOrFail($id)->deleted_at);
     }
 
+    private function lancada(array $troca = []): Lancamento
+    {
+        $this->logarComo('dono', self::T);
+        $this->post('/despesas', $this->despesa($troca))->assertRedirect();
+
+        return Lancamento::latest('id')->firstOrFail();
+    }
+
+    public function test_editar_despesa_guarda_na_auditoria_o_antes_e_o_depois(): void
+    {
+        $despesa = $this->lancada();
+        $this->logarComo('admin', self::T);
+        $this->post("/despesas/{$despesa->id}", $this->despesa(['valor' => '900,00', 'setor' => 'clinica']))->assertRedirect('/despesas');
+
+        $despesa->refresh();
+        $this->assertSame([900.0, 'clinica'], [(float) $despesa->valor, $despesa->getAttribute('setor')]);
+        $log = json_encode(AuditLog::where('tool', 'atualizar_despesa')->sole()->toArray());
+        $this->assertStringContainsString('1250.50', $log);
+        $this->assertStringContainsString('900.00', $log);
+        $this->assertSame(1, Lancamento::count());
+    }
+
+    public function test_despesa_excluida_aparece_na_lixeira_e_o_dono_restaura_ou_apaga_de_vez(): void
+    {
+        $despesa = $this->lancada();
+        $this->post("/despesas/{$despesa->id}/excluir")->assertRedirect();
+
+        $this->getJson('/lixeira/despesas')->assertOk()->assertJsonPath('resultado.0.id', $despesa->id)->assertJsonPath('resultado.0.tipo', 'Despesa');
+        $this->get('/lixeira')->assertOk()->assertInertia(fn ($p) => $p->where('comDespesas', true));
+        $this->postJson("/despesas/{$despesa->id}/restaurar")->assertOk();
+        $this->assertNull($despesa->fresh()->deleted_at);
+        $this->postJson("/despesas/{$despesa->id}/excluir-definitivo")->assertNotFound(); // só o que está na lixeira
+
+        $this->post("/despesas/{$despesa->id}/excluir");
+        $this->postJson("/despesas/{$despesa->id}/excluir-definitivo")->assertOk();
+        $this->assertNull(Lancamento::withTrashed()->find($despesa->id));
+        $this->assertStringContainsString('Reposi', json_encode(AuditLog::where('tool', 'excluir_definitivo_despesa')->sole()->toArray(), JSON_UNESCAPED_UNICODE));
+    }
+
+    public function test_lixeira_das_despesas_e_so_do_dono_e_nao_alcanca_outro_tenant(): void
+    {
+        $despesa = $this->lancada();
+        $this->post("/despesas/{$despesa->id}/excluir");
+
+        foreach (['admin', 'recepcao', 'veterinario', 'vendedor'] as $papel) {
+            $this->logarComo($papel, self::T);
+            $this->getJson('/lixeira/despesas')->assertForbidden();
+            $this->postJson("/despesas/{$despesa->id}/restaurar")->assertForbidden();
+            $this->postJson("/despesas/{$despesa->id}/excluir-definitivo")->assertForbidden();
+        }
+        config(['sentinel.tenants_clinica' => [self::T, self::OUTRO_TENANT]]);
+        $this->logarComo('dono', self::OUTRO_TENANT);
+        $this->getJson('/lixeira/despesas')->assertOk()->assertJsonCount(0, 'resultado');
+        $this->postJson("/despesas/{$despesa->id}/restaurar")->assertNotFound();
+        $this->postJson("/despesas/{$despesa->id}/excluir-definitivo")->assertNotFound();
+        $this->assertNotNull(Lancamento::withTrashed()->findOrFail($despesa->id)->deleted_at);
+    }
+
+    public function test_despesa_vencida_na_lixeira_e_apagada_so_nos_tenants_da_clinica(): void
+    {
+        $vencida = $this->lancada();
+        $noPrazo = $this->lancada();
+        $deFora = $this->lancada();
+        $deFora->forceFill(['tenant_id' => self::OUTRO_TENANT])->save();
+        foreach ([[$vencida, 91], [$noPrazo, 89], [$deFora, 91]] as [$d, $dias]) {
+            $d->delete();
+            Lancamento::onlyTrashed()->whereKey($d->id)->update(['deleted_at' => now()->subDays($dias)]);
+        }
+        config(['sentinel.tenants_clinica' => [self::T]]);
+
+        $this->artisan('sentinel:apagar-lixeira-expirada')->assertSuccessful();
+
+        $this->assertNull(Lancamento::withTrashed()->find($vencida->id));
+        $this->assertNotNull(Lancamento::onlyTrashed()->find($noPrazo->id));
+        $this->assertNotNull(Lancamento::onlyTrashed()->find($deFora->id));
+    }
+
     public function test_veterinario_abre_emergencia_de_animal_sem_cadastro(): void
     {
         $servico = $this->item();

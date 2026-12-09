@@ -987,3 +987,22 @@ html[data-tema] .emergencia {display: grid; gap: 16px; max-width: 560px}
 html[data-tema] .emergencia fieldset {display: grid; gap: 12px; min-width: 0}
 html[data-tema] .emergencia__opcao {display: flex; align-items: center; gap: 8px}
 html[data-tema] .agenda-emergencia {justify-self: start}
+
+/* 08/12: ações da linha de despesa */
+.despesa-acoes {display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end}
+
+/* 08/12 (Lucas): botão com impedimento fica apagado; a tentativa treme e pisca a borda uma vez (no máximo duas piscadas). */
+.botao-com-motivo {position: relative; display: inline-flex}
+html[data-tema] .botao.botao--bloqueado {background: transparent; border: 1px solid var(--cor-borda); color: var(--cor-texto); opacity: .5; cursor: default; box-shadow: none}
+html[data-tema] .botao.botao--bloqueado:focus-visible {opacity: .8}
+html[data-tema] .botao.botao--recusa {animation: botao-treme .42s linear; opacity: 1}
+@keyframes botao-treme {
+    0%, 100% {transform: translateX(0)}
+    12%, 44%, 76% {transform: translateX(-7px)}
+    28%, 60%, 90% {transform: translateX(7px)}
+    20%, 70% {border-color: var(--cor-erro); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cor-erro) 55%, transparent)}
+    48% {border-color: var(--cor-borda); box-shadow: none}
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-tema] .botao.botao--recusa {animation: none; border-color: var(--cor-erro); opacity: 1}
+}
