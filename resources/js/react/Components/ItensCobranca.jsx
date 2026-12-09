@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 import Botao from './ui/Botao';
+import { ValorComTipo } from './AjustesDaVenda';
+
+const centavosDe = (txt) => Math.round(Number(String(txt).replace(',', '.')) * 100);
+
+const NUMERO = '[0-9]+([,.][0-9]{1,2})?';
 
 export const edicaoInicial = (editor) => editor ? {
     versao: editor.versao,
@@ -47,63 +52,76 @@ export default function ItensCobranca({ proposta, editor, valor, alterar, bloque
     const reais = cents => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
     const linha = (indice, dados) => alterar({ ...valor, linhas: valor.linhas.map((l, i) => i === indice ? { ...l, ...dados } : l) });
     const novo = (indice, dados) => alterar({ ...valor, novos: valor.novos.map((l, i) => i === indice ? { ...l, ...dados } : l) });
-    return <fieldset className="card-campos" disabled={bloqueado} style={{ minWidth: 0 }}>
-        <legend>Itens da cobrança</legend>
-        <label className="campo">Tipo de desconto<select aria-label="Tipo de desconto" value={valor.desconto_tipo} onChange={e => alterar({ ...valor, desconto_tipo: e.target.value })}>
-            <option value="reais">R$</option><option value="percentual">%</option>
-        </select></label>
-        <label className="campo">Desconto geral<input inputMode="decimal" required maxLength={15} pattern="[0-9]+([,.][0-9]{1,2})?" value={valor.desconto_valor} onChange={e => alterar({ ...valor, desconto_valor: e.target.value })} /></label>
-        <label className="campo">Motivo do desconto<input maxLength={200} required={/[1-9]/.test(valor.desconto_valor)} value={valor.desconto_motivo} onChange={e => alterar({ ...valor, desconto_motivo: e.target.value })} /></label>
-        <p>O desconto geral exige o PIN de um supervisor ou do dono e só incide nas linhas sem ajuste. Desconto numa linha: até 10% sem PIN; acima, com PIN. Percentuais com fração de centavo arredondam para baixo.</p>
-        <div aria-live="polite" aria-label="Prévia financeira">
-            {calculando ? <p>Atualizando prévia…</p> : erroPrevia ? <p>{erroPrevia}</p> : previa && <>
-                <p>Valor bruto: {reais(previa.bruto_centavos ?? previa.subtotal_centavos)}</p>
-                {previa.desconto_linhas_centavos > 0 && <p>Descontos nas linhas: {reais(previa.desconto_linhas_centavos)}</p>}
-                <p>Desconto geral: {reais(previa.desconto_centavos)}</p><p>Total líquido: {reais(previa.total_centavos)}</p>
+    const digitado = (v) => /[1-9]/.test(v);
+    // Mesmo desenho do card de venda (AjustesDaVenda): uma caixa com uma linha por item e a última para a cobrança toda.
+    return <fieldset className="card-campos ajustes-venda" disabled={bloqueado} style={{ minWidth: 0 }}>
+        <legend>Itens e descontos</legend>
+        <div className="ajustes-caixa">
+            {editor.linhas.map((item, i) => {
+                const l = valor.linhas[i];
+                const mudouPreco = !l.remover && Math.round(Number(String(l.preco).replace(',', '.')) * 100) !== item.preco_unitario_centavos;
+                return <div className="ajuste-item" key={item.item_id}>
+                    <strong className="ajuste-item__nome">{item.descricao}{item.clinico ? ' · do prontuário (quantidade preservada)' : ''}</strong>
+                    <div className="ajuste-item__grade">
+                        <div className="valor-tipo"><label>Quantidade
+                            <input aria-label={`Quantidade de ${item.descricao}`} type="number" min="1" max="100000" step="1" required disabled={item.clinico || l.remover}
+                                value={l.quantidade} onChange={e => linha(i, { quantidade: e.target.value })} /></label>
+                            <small>{item.clinico ? 'Fixa: veio do prontuário' : 'Unidades cobradas'}</small></div>
+                        <div className="valor-tipo"><label>Preço unitário (R$)
+                            <input aria-label={`Preço unitário de ${item.descricao} (R$)`} inputMode="decimal" maxLength={12} pattern={NUMERO} disabled={l.remover || item.ajuste === 'desconto'}
+                                value={l.preco} onChange={e => linha(i, { preco: e.target.value, ...(Math.round(Number(String(e.target.value).replace(',', '.')) * 100) !== item.preco_unitario_centavos ? { desc_valor: '', desc_motivo: '' } : {}) })} /></label>
+                            <small>{item.ajuste === 'preco' && item.preco_original_centavos != null ? `Preço alterado (original ${reais(item.preco_original_centavos)})` : 'Mudar o preço pede o PIN'}</small></div>
+                        {item.aceita_desconto && item.ajuste !== 'preco' && !mudouPreco
+                            ? <ValorComTipo rotulo={`Desconto de ${item.descricao}`} tipo={l.desc_tipo} valor={l.desc_valor} aoTipo={t => linha(i, { desc_tipo: t })} aoValor={v => linha(i, { desc_valor: v })}
+                                base={centavosDe(l.preco) * Number(l.quantidade || 0)}
+                                dica={item.desconto_tipo ? `Bruto ${reais(item.bruto_centavos)} · líquido ${reais(item.bruto_centavos - item.desconto_linha_centavos)} · acima de 10% pede o PIN` : 'Acima de 10% pede o PIN'} />
+                            : <small className="ajuste-item__nota">{mudouPreco ? 'Preço mudado: sem desconto neste item.' : item.aceita_desconto === false ? 'Este item não aceita desconto.' : 'Preço alterado: sem desconto neste item.'}</small>}
+                        {mudouPreco && <div className="valor-tipo ajuste-item__motivo"><label>Motivo da mudança de preço
+                            <input aria-label={`Motivo da mudança de preço de ${item.descricao} (exige PIN)`} required maxLength={200} value={l.preco_motivo} onChange={e => linha(i, { preco_motivo: e.target.value })} /></label>
+                            <small>Até 200 caracteres</small></div>}
+                        {!mudouPreco && item.aceita_desconto && digitado(l.desc_valor) && !l.remover && <div className="valor-tipo ajuste-item__motivo"><label>Motivo do desconto
+                            <input aria-label={`Motivo do desconto de ${item.descricao}`} required maxLength={200} value={l.desc_motivo} onChange={e => linha(i, { desc_motivo: e.target.value })} /></label>
+                            <small>Até 200 caracteres</small></div>}
+                        <label className="ajuste-item__excluir"><input type="checkbox" checked={l.remover} onChange={e => linha(i, { remover: e.target.checked })} /> Tirar este item da cobrança</label>
+                        {l.remover && <div className="valor-tipo ajuste-item__motivo"><label>Motivo da exclusão
+                            <input aria-label={`Motivo da exclusão de ${item.descricao}`} required maxLength={200} value={l.motivo} onChange={e => linha(i, { motivo: e.target.value })} /></label>
+                            <small>Não devolve estoque nem altera o prontuário</small></div>}
+                    </div>
+                </div>;
+            })}
+            {valor.novos.map((item, i) => <div className="ajuste-item" key={`novo-${i}`}>
+                <strong className="ajuste-item__nome">Item novo {i + 1}</strong>
+                <div className="ajuste-item__grade">
+                    <div className="valor-tipo"><label>Item do catálogo
+                        <select aria-label={`Item novo ${i + 1}`} required value={item.catalogo_item_id} onChange={e => novo(i, { catalogo_item_id: e.target.value })}>
+                            <option value="">Escolha no catálogo</option>
+                            {editor.catalogo.map(p => <option key={p.id} value={p.id}>{p.nome_comercial}</option>)}
+                        </select></label></div>
+                    <div className="valor-tipo"><label>Quantidade
+                        <input aria-label={`Quantidade nova ${i + 1}`} type="number" min="1" max="100000" step="1" required value={item.quantidade} onChange={e => novo(i, { quantidade: e.target.value })} /></label></div>
+                    <Botao variante="fantasma" onClick={() => alterar({ ...valor, novos: valor.novos.filter((_, j) => i !== j) })}>Retirar inclusão {i + 1}</Botao>
+                </div>
+            </div>)}
+            <div className="ajuste-item ajuste-item--geral">
+                <strong className="ajuste-item__nome">Cobrança toda</strong>
+                <div className="ajuste-item__grade">
+                    <ValorComTipo rotulo="Desconto geral" tipo={valor.desconto_tipo} valor={valor.desconto_valor} aoTipo={t => alterar({ ...valor, desconto_tipo: t })} aoValor={v => alterar({ ...valor, desconto_valor: v })}
+                        base={editor.linhas.reduce((soma, item, i) => { const l = valor.linhas[i]; return soma + (!l.remover && item.aceita_desconto && item.ajuste === 'nenhum' && !digitado(l.desc_valor) && centavosDe(l.preco) === item.preco_unitario_centavos ? item.preco_unitario_centavos * Number(l.quantidade || 0) : 0); }, 0)}
+                        dica="Pede o PIN · vale nas linhas sem ajuste" />
+                    {digitado(valor.desconto_valor) && <div className="valor-tipo ajuste-item__motivo"><label>Motivo do desconto geral
+                        <input required maxLength={200} value={valor.desconto_motivo} onChange={e => alterar({ ...valor, desconto_motivo: e.target.value })} /></label>
+                        <small>Até 200 caracteres</small></div>}
+                </div>
+            </div>
+        </div>
+        <div className="acoes-itens"><Botao variante="secundario" disabled={bloqueado || valor.novos.length >= 20} onClick={() => alterar({ ...valor, novos: [...valor.novos, { catalogo_item_id: '', quantidade: '1' }] })}>Adicionar item</Botao></div>
+        <div className="ajustes-previa" aria-live="polite" aria-label="Prévia financeira">
+            {calculando ? <p>Atualizando prévia…</p> : erroPrevia ? <p role="alert">{erroPrevia}</p> : previa && <>
+                <span>Bruto {reais(previa.bruto_centavos ?? previa.subtotal_centavos)}</span>
+                {previa.desconto_linhas_centavos > 0 && <span>Desc. linhas {reais(previa.desconto_linhas_centavos)}</span>}
+                <span>Desc. geral {reais(previa.desconto_centavos)}</span>
+                <strong>Total {reais(previa.total_centavos)}</strong>
             </>}
         </div>
-        <p>Os valores serão recalculados pelo servidor ao confirmar. Exclusão clínica não devolve estoque nem altera o prontuário.</p>
-        {editor.linhas.map((item, i) => <div className="campo" key={item.item_id} style={{ minWidth: 0 }}>
-            <strong>{item.descricao}</strong>
-            {item.clinico && <span>Prontuário — quantidade consumida preservada</span>}
-            <label>Quantidade de {item.descricao}
-                <input type="number" min="1" max="100000" step="1" required disabled={item.clinico || valor.linhas[i].remover}
-                    value={valor.linhas[i].quantidade} onChange={e => linha(i, { quantidade: e.target.value })} />
-            </label>
-            <label>Preço unitário de {item.descricao} (R$)
-                <input inputMode="decimal" maxLength={12} pattern="[0-9]+([,.][0-9]{1,2})?" disabled={valor.linhas[i].remover || item.ajuste === 'desconto'}
-                    value={valor.linhas[i].preco} onChange={e => linha(i, { preco: e.target.value })} />
-            </label>
-            {item.ajuste === 'preco' && item.preco_original_centavos != null && <span>Preço alterado (original {reais(item.preco_original_centavos)})</span>}
-            {!valor.linhas[i].remover && Math.round(Number(String(valor.linhas[i].preco).replace(',', '.')) * 100) !== item.preco_unitario_centavos && <label>Motivo da mudança de preço de {item.descricao} (exige PIN)
-                <input required maxLength={200} value={valor.linhas[i].preco_motivo} onChange={e => linha(i, { preco_motivo: e.target.value })} />
-            </label>}
-            {item.aceita_desconto && item.ajuste !== 'preco' && <div className="campo">
-                <label>Tipo do desconto de {item.descricao}<select aria-label={`Tipo do desconto de ${item.descricao}`} value={valor.linhas[i].desc_tipo} disabled={valor.linhas[i].remover}
-                    onChange={e => linha(i, { desc_tipo: e.target.value })}><option value="reais">R$</option><option value="percentual">%</option></select></label>
-                <label>Desconto de {item.descricao}
-                    <input inputMode="decimal" maxLength={12} pattern="[0-9]+([,.][0-9]{1,2})?" disabled={valor.linhas[i].remover}
-                        value={valor.linhas[i].desc_valor} onChange={e => linha(i, { desc_valor: e.target.value })} />
-                </label>
-                {item.desconto_tipo && <span>Bruto {reais(item.bruto_centavos)}, desconto {reais(item.desconto_linha_centavos)}, líquido {reais(item.bruto_centavos - item.desconto_linha_centavos)}</span>}
-                {/[1-9]/.test(valor.linhas[i].desc_valor) && !valor.linhas[i].remover && <label>Motivo do desconto de {item.descricao} (acima de 10% exige PIN)
-                    <input required maxLength={200} value={valor.linhas[i].desc_motivo} onChange={e => linha(i, { desc_motivo: e.target.value })} />
-                </label>}
-            </div>}
-            {item.aceita_desconto === false && <span>Este item não aceita desconto.</span>}
-            <label><input type="checkbox" checked={valor.linhas[i].remover} onChange={e => linha(i, { remover: e.target.checked })} /> Excluir financeiramente {item.descricao}</label>
-            {valor.linhas[i].remover && <label>Motivo da exclusão de {item.descricao}
-                <input required maxLength={200} value={valor.linhas[i].motivo} onChange={e => linha(i, { motivo: e.target.value })} />
-            </label>}
-        </div>)}
-        {valor.novos.map((item, i) => <div className="campo" key={i} style={{ minWidth: 0 }}>
-            <label>Item novo {i + 1}<select aria-label={`Item novo ${i + 1}`} required value={item.catalogo_item_id} onChange={e => novo(i, { catalogo_item_id: e.target.value })}>
-                <option value="">Escolha no catálogo</option>
-                {editor.catalogo.map(p => <option key={p.id} value={p.id}>{p.nome_comercial}</option>)}
-            </select></label>
-            <label>Quantidade nova {i + 1}<input type="number" min="1" max="100000" step="1" required value={item.quantidade} onChange={e => novo(i, { quantidade: e.target.value })} /></label>
-            <Botao variante="fantasma" onClick={() => alterar({ ...valor, novos: valor.novos.filter((_, j) => i !== j) })}>Retirar inclusão {i + 1}</Botao>
-        </div>)}
-        <Botao variante="secundario" disabled={bloqueado || valor.novos.length >= 20} onClick={() => alterar({ ...valor, novos: [...valor.novos, { catalogo_item_id: '', quantidade: '1' }] })}>Adicionar item</Botao>
     </fieldset>;
 }

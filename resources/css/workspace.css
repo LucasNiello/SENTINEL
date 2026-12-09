@@ -663,6 +663,8 @@ body.tela-cheia .workspace-main {margin-left:0}
 .ajustes-caixa {border:1px solid var(--sentinel-border);border-radius:var(--radius);display:grid}
 .ajustes-caixa>.ajuste-item {border:0;border-radius:0;padding:10px 12px}
 .ajustes-caixa>.ajuste-item+.ajuste-item {border-top:1px solid var(--sentinel-border)}
+.ajuste-item__excluir {grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:.9rem;min-height:36px}
+.acoes-itens {display:flex;justify-content:flex-start}
 
 /* Fechamento dentro da tela de venda (01/12). */
 .pdv__total {max-height:calc(100dvh - 32px);overflow:auto}

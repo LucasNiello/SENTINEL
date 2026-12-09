@@ -431,8 +431,10 @@ class MovimentoDemoSeeder extends Seeder
                 if ($i % 45 !== 20) {
                     continue;
                 }
+                // O estorno exige o plano revisado (o que o card mostra): aqui ele vem do próprio serviço, no mesmo instante.
                 $this->em(Carbon::parse($pagas[$id])->addDay(), fn () => app(VendaService::class)
-                    ->estornar((int) $id, 'Produto devolvido (demonstração)', $dono->id, $dono->id, self::T, true));
+                    ->estornar((int) $id, 'Produto devolvido (demonstração)', $dono->id, $dono->id, self::T, true, 'tudo', [],
+                        app(VendaService::class)->planoDoEstorno((int) $id, 'tudo', [], self::T)));
                 $this->contagem['estornos']++;
             }
         } finally {

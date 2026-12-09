@@ -487,6 +487,8 @@ html[data-tema] .painel-detalhe dt {color: var(--cor-texto-suave)}
 html[data-tema] .painel-detalhe dd {text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums}
 html[data-tema] .painel-detalhe__acoes {display: grid; gap: 8px}
 html[data-tema] .painel-detalhe__acoes .botao {text-align: center}
+html[data-tema] .painel-detalhe__acoes--topo {margin: 4px 0 12px}
+html[data-tema] .modal-pin__resumo {margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--cor-marca-forte); background: var(--cor-superficie-suave); border-radius: 4px}
 html[data-tema] .fin-linha {cursor: pointer}
 html[data-tema] .fin-pendentes h2 {margin: 0 0 8px; font-size: 1rem}
 html[data-tema] .fin-pendentes ul {list-style: none; margin: 0; padding: 0; display: grid; gap: 8px}
@@ -651,7 +653,8 @@ html[data-tema] main > .card-tira, html[data-tema] main > .aviso + .card-tira {m
 html[data-tema] .crmv-tag {color: var(--cor-texto-suave); letter-spacing: .06em; text-transform: none; font-size: 12px}
 /* Atendimento: formulário do prontuário */
 html[data-tema] .prontuario-form {display: grid; gap: 16px; max-width: 880px; margin: 0 0 24px}
-html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px}
+html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end}
+html[data-tema] .prontuario-form__linha > .botao {justify-self: start}
 @media (max-width: 599px) {html[data-tema] .prontuario-form__linha {grid-template-columns: minmax(0, 1fr)}}
 html[data-tema] .prontuario-form textarea, html[data-tema] .modal-assinatura textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
 html[data-tema] .prontuario-form textarea:disabled, html[data-tema] .prontuario-form select:disabled, html[data-tema] .prontuario-form input:disabled {background: var(--cor-superficie-suave); color: var(--cor-texto); opacity: 1; cursor: default}
@@ -1023,3 +1026,8 @@ html[data-tema] .perfil__bloco h2 {margin: 0; font-size: 18px}
 html[data-tema] .perfil__fixos {display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0}
 html[data-tema] .perfil__fixos dt {color: var(--cor-texto-suave)}
 html[data-tema] .perfil__fixos dd {margin: 0; overflow-wrap: anywhere}
+/* 09/12: equivalência do desconto (7 % = R$ 10,50 / R$ 3,00 = 2,00 %), só para conferir na tela. */
+html[data-tema] .valor-tipo__equivale {font-size: .9rem; font-weight: 600; color: var(--cor-marca-forte); font-variant-numeric: tabular-nums}
+/* 09/12: rótulo em cima e campo embaixo nos editores de preço e desconto (antes ficavam lado a lado e apertados). */
+html[data-tema] .valor-tipo > label {display: grid; gap: 4px}
+html[data-tema] .valor-tipo > label input, html[data-tema] .valor-tipo > label select {width: 100%; box-sizing: border-box}

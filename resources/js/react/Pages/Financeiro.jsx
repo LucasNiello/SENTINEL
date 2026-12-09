@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import Confirmacao from '../Components/Confirmacao';
 import Aviso from '../Components/ui/Aviso';
+import Toast from '../Components/ui/Toast';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao from '../Components/usarCartao';
@@ -35,13 +36,15 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
     // marcação do chat: linha-destaque). O id é o da linha em que o usuário abriu o card.
     const [destaque, setDestaque] = useState(null);
     const ultimoId = useRef(null);
-    const aoMensagem = (texto) => { setAviso(texto); setDestaque(/Menor preço aplicado/.test(texto) ? ultimoId.current : null); router.reload(); };
+    // A linha mexida fica destacada na tabela depois de qualquer ação que deu certo (receber, editar, cancelar).
+    const aoMensagem = (texto) => { setAviso(texto); setDestaque(ultimoId.current); router.reload(); };
     const abrirComId = (tool, params) => { ultimoId.current = params?.id ?? null; return abrir(tool, params); };
     // 08/12: cancelar é direto (segurar já confirma), pelo mesmo caminho do card: o servidor confere papel, setor e situação.
     const [recusa, setRecusa] = useState('');
     async function cancelar(id) {
         setOcupado(true);
         setRecusa('');
+        ultimoId.current = id;
         const feito = await gravarCadastro('cancelar_cobranca', id);
         setOcupado(false);
         if (feito.ok) aoMensagem(feito.mensagem); else setRecusa(feito.mensagem);
@@ -51,7 +54,8 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
     const temAcao = linhas.some((l) => acoesDe(l.status, l).length > 0 || temRecibo(l));
     const aberto = linhas.find((l) => l.id === selecionado) ?? null;
     // Na tabela vão as colunas do dia a dia; com o painel aberto saem a data e o pagamento. O painel mostra tudo.
-    const naTabela = ['id', 'pet', rota === '/vendas' ? 'tutor' : 'servico', 'status', 'total', ...(aberto ? [] : [rota === '/vendas' ? 'data' : 'atendimento', 'forma_pagamento'])];
+    // Com o painel aberto a tabela fica estreita: o serviço (ou o tutor) também sai, o painel mostra, senão o Total ficava cortado.
+    const naTabela = ['id', 'pet', ...(aberto ? [] : [rota === '/vendas' ? 'tutor' : 'servico']), 'status', 'total', ...(aberto ? [] : [rota === '/vendas' ? 'data' : 'atendimento', 'forma_pagamento'])];
     const chaves = naTabela.filter(k => Object.hasOwn(colunas, k));
     const selo = (l) => <span className={`cad-selo ${SELOS[l.status]?.[1] ?? ''}`}>{SELOS[l.status]?.[0] ?? (l.status || '—')}</span>;
     const valor = (l, k) => (k === 'status' ? selo(l) : k === 'forma_pagamento' ? (PAGAMENTOS[l[k]] ?? (l[k] || '—')) : vazio(l[k]) ? '—' : l[k]);
@@ -84,8 +88,9 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         {filtrando && <CaixaCarregando texto="Consultando…" />}
         {!filtrando && erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
         {erroCartao && <Aviso tipo="erro" role="alert">{erroCartao}</Aviso>}
-        {recusa && <Aviso tipo="erro" role="alert">{recusa}</Aviso>}
-        {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
+        {/* O aviso sai no toast do topo da tela (fixo na janela): a tela é longa e o botão fica lá embaixo, então um aviso no corpo da página não era visto. */}
+        {recusa && <Toast tipo="erro" aoFechar={() => setRecusa('')}>{recusa}</Toast>}
+        {aviso && !recusa && <Toast tipo="info" aoFechar={() => setAviso('')}>{aviso}</Toast>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
             abrirFormulario={(tool, id) => abrirComId(tool, { id })} />}
@@ -134,7 +139,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                             <Paginacao {...paginacao} ocupado={filtrando} aoIr={(pagina) => { setSelecionado(null); consultar({ ...aplicados, pagina }, true); }} />
                         </div>
                         {aberto && <PainelDetalhe titulo={`${rota === '/vendas' ? 'Venda' : 'Cobrança'} ${aberto.id}`}
-                            subtitulo={[aberto.pet, aberto.tutor].filter(Boolean).join(' · ')} selo={selo(aberto)} aoFechar={() => setSelecionado(null)}
+                            subtitulo={[aberto.pet, aberto.tutor].filter(Boolean).join(' · ')} selo={selo(aberto)} aoFechar={() => setSelecionado(null)} acoesNoTopo
                             dados={Object.keys(colunas).filter(k => !['id', 'status', 'pet', 'tutor'].includes(k)).map(k => [colunas[k], valor(aberto, k)])}>
                             {(temRecibo(aberto) || acoesDe(aberto.status, aberto).length > 0) && <>
                                 {temRecibo(aberto) && <a className="botao botao-principal" href={recibo(aberto)} target="_blank" rel="noopener">Ver recibo</a>}
