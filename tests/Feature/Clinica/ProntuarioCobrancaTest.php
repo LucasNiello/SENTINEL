@@ -190,7 +190,9 @@ class ProntuarioCobrancaTest extends TestCase
         $this->postJson('/prontuarios/'.$p->id.'/vincular', ['agendamento_id' => $encaixe->id])->assertOk();
 
         $this->assertSame('realizado', $encaixe->fresh()->status);
-        $this->assertSame(15000, $this->cobrar($encaixe)->total_centavos);
+        // 08/12: vincular o assinado já deixa a cobrança a receber.
+        $cobranca = Cobranca::where('agendamento_id', $encaixe->id)->sole();
+        $this->assertSame(['fechada', 15000], [$cobranca->status, $cobranca->total_centavos]);
     }
 
     public function test_migracao_transforma_o_servico_de_vacina_em_produto_uma_unica_vez(): void

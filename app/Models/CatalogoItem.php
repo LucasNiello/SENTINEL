@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /** Serviços e produtos dos dois setores. Preço em centavos (inteiro), nunca float. */
-#[Fillable(['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'exige_receita', 'permite_desconto', 'tenant_id'])]
+#[Fillable(['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'estoque_minimo', 'exige_receita', 'permite_desconto', 'tenant_id'])]
 class CatalogoItem extends Model
 {
     use ComArquivamento, SoftDeletes;
@@ -78,6 +78,7 @@ class CatalogoItem extends Model
             'tenant_id' => 'integer',
             'preco_centavos' => 'integer',
             'estoque' => 'integer',
+            'estoque_minimo' => 'integer',
             'controla_estoque' => 'boolean',
             'exige_receita' => 'boolean',
             'permite_desconto' => 'boolean',

@@ -104,6 +104,14 @@
   O veterinário **cobra e recebe cobranças da clínica** (e abre o recibo delas);
   não edita, não cancela e não estorna. Substitui, nesse ponto, a regra de 15/11
   ("o veterinário vê, mas não cobra nem recebe").
+- **Painel, despesas, estoque mínimo e emergência (decisões do Lucas, 08/12;
+  detalhe em `.claude/decisoes/2026-12-08.md`)**: o Administrador **vê o
+  financeiro** (painel próprio com a equipe) e, com o dono, lança e exclui
+  despesas por setor em `/despesas` (`lancamentos.setor`; fora do agente,
+  auditado). Cada item tem `estoque_minimo` (padrão 10, editável). O
+  veterinário abre **atendimento de emergência** sem agendamento (`/emergencia`:
+  tutor e pet novos ou existentes) e decide se cobra. Dados de demonstração:
+  01/09/2026 a 30/01/2027.
 - **Equipe, catálogo e estoque (decisões do Lucas, 01/12; detalhe em
   `.claude/decisoes/2026-12-01.md`)**:
   - **/supervisao**: dono e Administrador marcam setor de supervisor, geram e

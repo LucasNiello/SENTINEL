@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['descricao', 'valor', 'status', 'data', 'tenant_id', 'categoria_lancamento_id', 'cliente_id', 'fornecedor_id', 'funcionario_id'])]
+#[Fillable(['descricao', 'valor', 'status', 'data', 'setor', 'tenant_id', 'categoria_lancamento_id', 'cliente_id', 'fornecedor_id', 'funcionario_id'])]
 class Lancamento extends Model
 {
     use ComArquivamento, SoftDeletes;

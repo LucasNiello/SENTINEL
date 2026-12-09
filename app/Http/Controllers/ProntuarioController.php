@@ -8,6 +8,9 @@ use App\Models\CatalogoItem;
 use App\Models\Cobranca;
 use App\Models\Pet;
 use App\Models\Prontuario;
+use App\Services\AgendaService;
+use App\Services\PetService;
+use App\Services\TutorService;
 use App\Services\AuditoriaService;
 use App\Services\CobrancaService;
 use App\Services\ContextoUsuario;
@@ -20,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -307,6 +311,81 @@ class ProntuarioController extends Controller
         $auditar($cobranca->id, 'sucesso', 'Cobrança gerada pela assinatura do prontuário.');
 
         return " Cobrança nº {$cobranca->id} a receber.";
+    }
+
+    // ------------------------------------------------------------------ emergência
+
+    /** 08/12 (Lucas): "Atendimento de emergência": o pet (já cadastrado ou novo), o encaixe e o prontuário de uma vez. */
+    public function emergencia()
+    {
+        $this->exigirAtendimento();
+        $tenant = $this->contexto->tenantId();
+
+        return Front::tela('clinica.agenda', 'Emergencia', [
+            'pets' => Pet::query()->where('tenant_id', $tenant)->whereNull('inativado_em')->with(['tutor' => fn ($q) => $q->where('tenant_id', $tenant)])
+                ->orderBy('nome')->limit(1000)->get()
+                ->map(fn (Pet $p) => ['valor' => (string) $p->id, 'rotulo' => $p->nome.' · '.($p->tutor?->nome ?? 'sem tutor').' (nº '.$p->id.')'])->all(),
+            'servicos' => CatalogoItem::query()->where('tenant_id', $tenant)->where('setor', 'clinica')->where('tipo', 'servico')
+                ->where('categoria', 'consulta')->whereNull('inativado_em')->orderBy('nome_comercial')->get()
+                ->map(fn (CatalogoItem $i) => ['id' => $i->id, 'nome' => $i->nome_comercial])->all(),
+            'especies' => Pet::ESPECIES,
+        ]);
+    }
+
+    /** Tudo numa transação: ou nasce o atendimento inteiro, ou nada. Quem atende é sempre o usuário logado. */
+    public function abrirEmergencia(Request $request)
+    {
+        $this->exigirAtendimento();
+        $tenant = $this->contexto->tenantId();
+        $dados = Validator::make($request->all(), [
+            'pet_id' => 'nullable|integer|min:1',
+            'pet_nome' => 'required_without:pet_id|nullable|string|max:255',
+            'especie' => 'required_without:pet_id|nullable|in:'.implode(',', Pet::ESPECIES),
+            'tutor_nome' => 'nullable|string|max:255',
+            'tutor_telefone' => 'nullable|string|max:20',
+            'servico_id' => 'required|integer|min:1',
+        ], ['required_without' => 'Informe o nome e a espécie do animal.', 'servico_id.required' => 'Escolha o tipo de consulta.'])->validate();
+
+        try {
+            [$prontuario, $criados] = DB::transaction(function () use ($dados, $tenant) {
+                $criados = [];
+                $petId = isset($dados['pet_id']) ? (int) $dados['pet_id'] : null;
+                if ($petId === null) {
+                    $semNome = trim((string) ($dados['tutor_nome'] ?? '')) === '';
+                    $tutor = app(TutorService::class)->criar([
+                        // Animal sem tutor identificado: um cadastro próprio por emergência, para a recepção corrigir depois.
+                        'nome' => $semNome ? 'Tutor não identificado ('.now()->format('d/m H:i').')' : trim($dados['tutor_nome']),
+                        'telefone' => $dados['tutor_telefone'] ?? null,
+                    ], $tenant);
+                    $pet = app(PetService::class)->criar(['tutor_id' => $tutor->id, 'nome' => trim($dados['pet_nome']), 'especie' => $dados['especie']], $tenant);
+                    $criados = [['criar_tutor', 'Tutor', $tutor->id], ['criar_pet', 'Pet', $pet->id]];
+                    $petId = $pet->id;
+                }
+                $agendamento = app(AgendaService::class)->agendar(['pet_id' => $petId, 'profissional_id' => $this->usuarioId(),
+                    'catalogo_item_id' => (int) $dados['servico_id'], 'inicio' => now(), 'origem' => 'encaixe_emergencia'], $tenant);
+                $criados[] = ['registrar_encaixe_emergencia', 'Agendamento', $agendamento->id];
+                $prontuario = $this->prontuarios->abrir(['pet_id' => $petId, 'tipo' => 'emergencia', 'agendamento_id' => $agendamento->id],
+                    $this->usuarioId(), $tenant);
+
+                return [$prontuario, $criados];
+            });
+        } catch (RegraDeNegocioException $e) {
+            $this->auditar(self::TOOL_ABRIR, 'criar', null, [], 'recusado', $e->getMessage());
+
+            return back()->withErrors(['emergencia' => $e->getMessage()]);
+        } catch (ModelNotFoundException) {
+            return back()->withErrors(['emergencia' => 'Não encontrei o pet ou o serviço escolhido.']);
+        }
+
+        foreach ($criados as [$tool, $entidade, $id]) {
+            $this->detalhes->com(['origem' => 'manual'], fn () => $this->auditoria->registrar(
+                tool: $tool, acao: 'criar', entidadeTipo: $entidade, entidadeId: $id, parametros: ['origem_do_registro' => 'emergencia'],
+                resultado: 'sucesso', mensagem: 'Criado pelo atendimento de emergência.', papel: $this->contexto->papel(), permitido: true,
+            ));
+        }
+        $this->auditar(self::TOOL_ABRIR, 'criar', $prontuario->id, ['tipo' => 'emergencia'], 'sucesso', 'Prontuário de emergência aberto.');
+
+        return redirect('/prontuarios/'.$prontuario->id);
     }
 
     // ------------------------------------------------------------------ regras de acesso

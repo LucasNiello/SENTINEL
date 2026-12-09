@@ -60,7 +60,7 @@ class FormularioTool
 
             $campo = [
                 'nome' => $nome,
-                'rotulo' => Str::ucfirst(self::semArtigo($rotulos[$nome] ?? str_replace('_', ' ', $nome))),
+                'rotulo' => Str::ucfirst(self::semArtigo($rotulos[$nome] ?? ($nome === 'estoque_minimo' ? 'estoque mínimo' : str_replace('_', ' ', $nome)))),
                 'tipo' => match (true) {
                     $opcoes !== [] => 'opcoes',
                     $vinculo !== [] => 'referencia',

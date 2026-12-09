@@ -4,6 +4,10 @@ namespace Database\Seeders;
 
 use App\Models\Agendamento;
 use App\Models\CatalogoItem;
+use App\Models\Venda;
+use App\Models\Lancamento;
+use App\Models\Cobranca;
+use App\Models\CategoriaLancamento;
 use App\Models\Pet;
 use App\Models\Tutor;
 use App\Models\User;
@@ -19,11 +23,12 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 /**
- * Movimento da demonstração (26/11): enche a agenda, os prontuários, as cobranças e as vendas do mês atual e do
- * seguinte, para conversar com o agente. ADITIVO: não apaga nada e não mexe nos cadastros e na agenda do
+ * Movimento da demonstração (26/11; 08/12: de 01/09/2026 a 30/01/2027): enche a agenda, os prontuários, as cobranças,
+ * as vendas, os estornos e as despesas por setor. ADITIVO: não apaga nada e não mexe nos cadastros e na agenda do
  * ClinicaSeeder; roda uma vez (se "Larissa Campos" já existe, não grava de novo). Uso:
  *   php artisan db:seed --class=MovimentoDemoSeeder
  * (depois do ClinicaSeeder; também entra no migrate:fresh --seed, pelo DatabaseSeeder).
@@ -31,7 +36,7 @@ use Illuminate\Support\Str;
  * Passado (antes de agora, na data em que o seed roda): atendimentos realizados com prontuário assinado e cobrança
  * paga, a receber ou aberta, mais cancelados e faltas, e vendas de balcão. Futuro (até o fim do mês seguinte): só
  * agendado ou confirmado: nada realizado, pago ou vendido no futuro (aparecia na receita dos Resultados).
- * Despesas: nenhuma nova (só receita, o lucro nunca fica negativo em dia nenhum).
+ * Despesas (08/12): por setor, em cada dia que teve receita, entre 55% e 65% dela (o lucro nunca fica negativo em dia nenhum).
  *
  * Para não mexer nas âncoras da bateria do agente (o bloco lotado do vet2, a atendente estetica1, o Rex), tudo
  * usa pets e tutores NOVOS; nos 7 primeiros dias à frente só o vet3 e a estetica2 recebem agenda nova. O que a grade
@@ -42,7 +47,16 @@ class MovimentoDemoSeeder extends Seeder
     private const T = ClinicaSeeder::TENANT;
 
     /** Dias sem expediente na demo (feriados). */
-    private const FERIADOS = ['11-02', '11-15', '11-20', '12-25', '01-01'];
+    private const FERIADOS = ['09-07', '10-12', '11-02', '11-15', '11-20', '12-25', '01-01'];
+
+    /** 08/12 (Lucas): o período da demonstração. */
+    private const DEMO_INICIO = '2026-09-01';
+
+    private const DEMO_FIM = '2027-01-30';
+
+    private Carbon $de;
+
+    private Carbon $ate;
 
     private int $semente = 2611;
 
@@ -56,6 +70,9 @@ class MovimentoDemoSeeder extends Seeder
     /** @var array<string, CatalogoItem> */
     private array $itens = [];
 
+    /** @var int[] itens do catálogo criados aqui (o estoque deles é acertado no fim) */
+    private array $criados = [];
+
     /** @var array<int, Pet> */
     private array $pets = [];
 
@@ -63,7 +80,7 @@ class MovimentoDemoSeeder extends Seeder
     private array $tutores = [];
 
     /** @var array<string, int> */
-    private array $contagem = ['agendado' => 0, 'confirmado' => 0, 'realizado' => 0, 'cancelado' => 0, 'faltou' => 0, 'vendas' => 0, 'puladas' => 0];
+    private array $contagem = ['agendado' => 0, 'confirmado' => 0, 'realizado' => 0, 'cancelado' => 0, 'faltou' => 0, 'vendas' => 0, 'puladas' => 0, 'estornos' => 0, 'despesas' => 0];
 
     public function run(): void
     {
@@ -82,6 +99,8 @@ class MovimentoDemoSeeder extends Seeder
         config(['sentinel.notificar_agendamento' => false]); // sem e-mail para cada um dos agendamentos
         $this->agora = Carbon::now();
         $this->hoje = $this->agora->copy()->startOfDay();
+        $this->de = Carbon::parse(self::DEMO_INICIO)->min($this->agora->copy()->startOfMonth())->startOfDay();
+        $this->ate = Carbon::parse(self::DEMO_FIM)->max($this->agora->copy()->addMonthNoOverflow()->endOfMonth())->startOfDay();
         $this->carregarBase();
         $relogio = Carbon::getTestNow();
 
@@ -91,6 +110,9 @@ class MovimentoDemoSeeder extends Seeder
                 $this->tutoresEPetsNovos();
                 $this->agendaEAtendimentos();
                 $this->vendas();
+                $this->estornos();
+                $this->despesas();
+                $this->estoqueFinal();
             });
         } finally {
             Carbon::setTestNow($relogio);
@@ -98,7 +120,7 @@ class MovimentoDemoSeeder extends Seeder
 
         $c = $this->contagem;
         $this->command?->info("Movimento plantado: {$c['realizado']} realizados, {$c['cancelado']} cancelados, {$c['faltou']} faltas, "
-            ."{$c['agendado']} agendados, {$c['confirmado']} confirmados, {$c['vendas']} vendas ({$c['puladas']} horários recusados pela grade foram pulados).");
+            ."{$c['agendado']} agendados, {$c['confirmado']} confirmados, {$c['vendas']} vendas, {$c['estornos']} estornos, {$c['despesas']} despesas ({$c['puladas']} horários recusados pela grade foram pulados).");
     }
 
     private function carregarBase(): void
@@ -122,6 +144,7 @@ class MovimentoDemoSeeder extends Seeder
             $existente = CatalogoItem::where('tenant_id', self::T)->where('nome_comercial', $nome)->first();
             $this->itens[$nome] = $existente ?? $catalogo->criar(['tipo' => $tipo, 'setor' => $setor, 'categoria' => $categoria, 'nome_comercial' => $nome,
                 'preco_centavos' => $preco, 'cobranca_por' => 'unidade', 'controla_estoque' => $tipo === 'produto', 'estoque' => $estoque, 'exige_receita' => false], self::T);
+            $this->criados[] = $this->itens[$nome]->id;
         };
 
         foreach ([['consulta', 'Consulta dermatológica', 18000], ['consulta', 'Retorno pós-cirúrgico', 6000],
@@ -132,12 +155,12 @@ class MovimentoDemoSeeder extends Seeder
             $criar('servico', 'petshop', $cat, $nome, $preco);
         }
         foreach ([['Vacina gripe canina', 9500], ['Vacina tríplice felina', 8500], ['Anti-inflamatório (uso veterinário)', 3800], ['Suplemento vitamínico', 4900], ['Otológico (gotas)', 3600], ['Vermífugo para gatos', 3300]] as [$nome, $preco]) {
-            $criar('produto', 'clinica', 'farmacia', $nome, $preco, 60);
+            $criar('produto', 'clinica', 'farmacia', $nome, $preco, 5000);
         }
         foreach ([['racao', 'Ração para filhotes 3 kg', 8900], ['racao', 'Ração gatos castrados 10 kg', 19000], ['petisco', 'Petisco dental', 2200],
             ['acessorio', 'Arranhador', 8900], ['acessorio', 'Peitoral ajustável', 5200], ['brinquedo', 'Corda de brinquedo', 1800],
             ['higiene', 'Condicionador', 3100], ['higiene', 'Tapete higiênico (pacote)', 4500]] as [$cat, $nome, $preco]) {
-            $criar('produto', 'petshop', $cat, $nome, $preco, 80);
+            $criar('produto', 'petshop', $cat, $nome, $preco, 5000);
         }
     }
 
@@ -164,15 +187,28 @@ class MovimentoDemoSeeder extends Seeder
             $this->pets[] = $pets->criar(['tutor_id' => $t->id, 'nome' => $nome, 'especie' => $especie, 'raca' => $raca, 'sexo' => $sexo,
                 'data_nascimento' => $nascimento, 'peso_gramas' => $peso, 'alertas' => $alertas], self::T);
         }
+
+        // 08/12: mais clientes para a demonstração ter volume (nomes combinados; tudo fictício).
+        $nomes = ['Aline', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Fábio', 'Gabriela', 'Henrique', 'Isabela', 'João', 'Karina', 'Leandro', 'Mariana', 'Nicolas', 'Olívia', 'Paulo', 'Rosana', 'Sérgio', 'Tatiane', 'Wagner'];
+        $sobrenomes = ['Almeida', 'Cardoso', 'Duarte', 'Ferreira', 'Gonçalves', 'Machado', 'Nogueira', 'Oliveira', 'Pereira', 'Vasconcelos'];
+        $bichos = ['Amendoim', 'Belinha', 'Cacau', 'Duque', 'Estrela', 'Faísca', 'Gaia', 'Hércules', 'Iris', 'Jade', 'Kiara', 'Lobo', 'Mingau', 'Nala', 'Ozzy', 'Paçoca', 'Quindim', 'Romeu', 'Suzi', 'Toddy'];
+        $racas = ['cao' => ['Sem raça definida', 'Poodle', 'Shih-tzu', 'Labrador', 'Yorkshire'], 'gato' => ['Sem raça definida', 'Siamês', 'Persa', 'Angorá', 'Bengal']];
+        for ($i = 0; $i < 60; $i++) {
+            $tutor = $nomes[$i % 20].' '.$sobrenomes[($i * 3 + intdiv($i, 20)) % 10];
+            $especie = $this->r(100) < 70 ? 'cao' : 'gato';
+            $t = $tutores->criar(['nome' => $tutor, 'telefone' => sprintf('(19) 9%04d-%04d', 8000 + $this->r(1999), $this->r(10000)), 'endereco' => 'Campinas, SP',
+                'email' => Str::slug($tutor).$i.'@exemplo.com'], self::T);
+            $this->tutores[] = $t;
+            $this->pets[] = $pets->criar(['tutor_id' => $t->id, 'nome' => $bichos[($i * 7 + intdiv($i, 20)) % 20], 'especie' => $especie,
+                'raca' => $racas[$especie][$this->r(5)], 'sexo' => $this->r(2) === 0 ? 'macho' : 'femea', 'peso_gramas' => 3000 + $this->r(25000)], self::T);
+        }
     }
 
     // --- agenda e atendimentos ---------------------------------------------------------------------------------
 
     private function agendaEAtendimentos(): void
     {
-        $fim = $this->agora->copy()->addMonthNoOverflow()->endOfMonth()->startOfDay();
-
-        for ($dia = $this->agora->copy()->startOfMonth()->startOfDay(); $dia->lte($fim); $dia = $dia->copy()->addDay()) {
+        for ($dia = $this->de->copy(); $dia->lte($this->ate); $dia = $dia->copy()->addDay()) {
             if ($dia->dayOfWeekIso === 7 || in_array($dia->format('m-d'), self::FERIADOS, true)) {
                 continue;
             }
@@ -293,7 +329,8 @@ class MovimentoDemoSeeder extends Seeder
         if (! $jaFechada) {
             $cobrancas->fechar($cobrancaId, self::T);
         }
-        if (! $recente && $sorteio < 12) {
+        // 08/12: pouco fica a receber, e quase só o que é recente (nada saudável acumula meses de atraso).
+        if (! $recente && $sorteio < ($inicio->gt($this->hoje->copy()->subDays(20)) ? 8 : 1)) {
             return; // a receber
         }
         $cobrancas->registrarPagamento($cobrancaId, ['pix', 'cartao', 'dinheiro'][$this->r(3)], self::T, $cobrancas->versaoParaRecebimento($cobrancaId, self::T));
@@ -354,11 +391,11 @@ class MovimentoDemoSeeder extends Seeder
         $farmacia = ['Anti-inflamatório (uso veterinário)', 'Suplemento vitamínico', 'Otológico (gotas)', 'Vermífugo para gatos'];
         $vendas = app(VendaService::class);
 
-        for ($dia = $this->agora->copy()->startOfMonth()->startOfDay(); $dia->lt($this->hoje); $dia = $dia->copy()->addDay()) {
+        for ($dia = $this->de->copy(); $dia->lt($this->hoje); $dia = $dia->copy()->addDay()) {
             if ($dia->dayOfWeekIso === 7 || in_array($dia->format('m-d'), self::FERIADOS, true)) {
                 continue;
             }
-            for ($i = 0, $n = 1 + $this->r(3); $i < $n; $i++) {
+            for ($i = 0, $n = 4 + $this->r(5); $i < $n; $i++) {
                 $daLoja = $this->r(100) < 70;
                 $vendedor = $daLoja ? $this->u['vendas2'] : $this->u[['recepcao2', 'recepcao3'][$this->r(2)]];
                 $nomes = $daLoja ? $loja : $farmacia;
@@ -376,6 +413,79 @@ class MovimentoDemoSeeder extends Seeder
                 $this->em($momento, fn () => $vendas->registrar(array_values($linhas), $vendedor->id, $tutor, $forma, self::T));
                 $this->contagem['vendas']++;
             }
+        }
+    }
+
+    // --- estornos, despesas e estoque (08/12) -----------------------------------------------------------------
+
+    /** Algumas devoluções no passado. O dono ganha um PIN só para o seed poder autorizar, e o perde em seguida. */
+    private function estornos(): void
+    {
+        $dono = $this->u['dono'];
+        $anterior = $dono->getAttribute('pin_autorizacao');
+        $dono->forceFill(['pin_autorizacao' => Hash::make(Str::random(20))])->save();
+        try {
+            $pagas = Venda::where('tenant_id', self::T)->where('status', 'paga')->where('pago_em', '<', $this->hoje->copy()->subDays(2))
+                ->where('pago_em', '>=', $this->de)->orderBy('id')->pluck('pago_em', 'id');
+            foreach ($pagas->keys()->values() as $i => $id) {
+                if ($i % 45 !== 20) {
+                    continue;
+                }
+                $this->em(Carbon::parse($pagas[$id])->addDay(), fn () => app(VendaService::class)
+                    ->estornar((int) $id, 'Produto devolvido (demonstração)', $dono->id, $dono->id, self::T, true));
+                $this->contagem['estornos']++;
+            }
+        } finally {
+            $dono->forceFill(['pin_autorizacao' => $anterior])->save();
+        }
+    }
+
+    /** Em cada dia com receita, por setor, as despesas somam de 55% a 65% dela (descontado o que já foi lançado). */
+    private function despesas(): void
+    {
+        $categoria = fn (string $nome) => CategoriaLancamento::firstOrCreate(['nome' => $nome, 'tipo' => 'despesa', 'tenant_id' => self::T]);
+        $modelos = [
+            'clinica' => [['Compra de medicamentos e vacinas', 'Compras de estoque'], ['Plantão veterinário (diária)', 'Folha e plantões'], ['Material hospitalar', 'Insumos'], ['Aluguel do 2º andar (rateio)', 'Aluguel'], ['Laboratório parceiro', 'Serviços de terceiros']],
+            'petshop' => [['Reposição de ração e petiscos', 'Compras de estoque'], ['Diária da equipe do banho e tosa', 'Folha e plantões'], ['Shampoo e material de higiene', 'Insumos'], ['Aluguel do térreo (rateio)', 'Aluguel'], ['Energia e água (rateio)', 'Energia elétrica']],
+        ];
+        $receita = [];
+        foreach ([Cobranca::class, Venda::class] as $modelo) {
+            foreach ($modelo::query()->where('tenant_id', self::T)->whereNotNull('pago_em')->where('pago_em', '>=', $this->de)->where('pago_em', '<', $this->hoje)
+                ->selectRaw('date(pago_em) as dia, setor, sum(total_centavos) as total')->groupByRaw('date(pago_em), setor')->get() as $l) {
+                $receita[$l->getAttribute('dia')][$l->setor] = ($receita[$l->getAttribute('dia')][$l->setor] ?? 0) + (int) $l->getAttribute('total');
+            }
+        }
+        ksort($receita);
+        foreach ($receita as $dia => $porSetor) {
+            ksort($porSetor);
+            foreach ($porSetor as $setor => $total) {
+                $jaLancado = (int) round(100 * (float) Lancamento::where('tenant_id', self::T)->where('setor', $setor)->whereDate('data', $dia)->sum('valor'));
+                $falta = intdiv($total * (55 + $this->r(11)), 100) - $jaLancado;
+                if ($falta < 2000) {
+                    continue;
+                }
+                $primeira = intdiv($falta * (40 + $this->r(31)), 100);
+                $sorteado = $this->r(count($modelos[$setor]));
+                foreach ([$primeira, $falta - $primeira] as $k => $centavos) {
+                    [$descricao, $cat] = $modelos[$setor][($sorteado + $k * 2) % count($modelos[$setor])];
+                    Lancamento::create(['descricao' => $descricao, 'valor' => number_format($centavos / 100, 2, '.', ''), 'data' => $dia, 'setor' => $setor,
+                        'status' => 'conciliado', 'categoria_lancamento_id' => $categoria($cat)->id, 'tenant_id' => self::T]);
+                    $this->contagem['despesas']++;
+                }
+            }
+        }
+    }
+
+    /** O estoque dos itens criados aqui termina em níveis reais: a maioria folgada e cinco abaixo do mínimo. */
+    private function estoqueFinal(): void
+    {
+        $produtos = CatalogoItem::where('tenant_id', self::T)->whereIn('id', $this->criados)->where('controla_estoque', true)->orderBy('id')->get();
+        foreach ($produtos->values() as $i => $item) {
+            $item->forceFill(['estoque' => $i % 4 === 1 && $i < 20 ? 2 + $this->r(8) : 18 + $this->r(60)])->save();
+        }
+        // Meses de consumo (vacina aplicada no atendimento) passam do estoque inicial: o que faltou foi reposto.
+        foreach (CatalogoItem::where('tenant_id', self::T)->where('controla_estoque', true)->where('estoque', '<', 0)->orderBy('id')->get() as $item) {
+            $item->forceFill(['estoque' => 18 + $this->r(30)])->save();
         }
     }
 

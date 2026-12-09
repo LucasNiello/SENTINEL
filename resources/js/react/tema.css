@@ -917,3 +917,47 @@ html[data-tema] .aud-valores :is(th,td) {white-space: normal; overflow-wrap: any
 @media (max-width: 599px) {
     .aud-filtros,html[data-tema] .aud-detalhe dl {grid-template-columns: minmax(0,1fr)}
 }
+
+/* 08/12: painel do dono e da Administração. Cores dos dois setores conferidas no tema escuro (validador de paleta). */
+html[data-tema] .pg {display: grid; gap: 12px}
+html[data-tema] .pg-mes {display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px}
+html[data-tema] .pg-mes strong {min-width: 11rem; text-align: center; text-transform: capitalize}
+html[data-tema] .pg-grade {display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0 0 12px}
+html[data-tema] .pg > .pg-grade {margin: 0}
+@media (min-width: 900px) {
+    html[data-tema] .pg-4 {grid-template-columns: repeat(4, minmax(0, 1fr))}
+    html[data-tema] .pg-2 {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    html[data-tema] .pg-21 {grid-template-columns: minmax(0, 2fr) minmax(0, 1fr)}
+}
+html[data-tema] .pg-bloco {min-width: 0; padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .pg-bloco :is(h3, p, dd) {margin: 0}
+html[data-tema] .pg-bloco h3 {font-size: 1rem; margin-bottom: 8px}
+html[data-tema] .pg-4 dt {color: var(--cor-texto-suave); font-size: .8rem; text-transform: uppercase}
+html[data-tema] .pg-4 dd {font-size: 1.5rem; font-weight: 600; overflow-wrap: anywhere}
+html[data-tema] .pg-4 p {color: var(--cor-texto-suave)}
+html[data-tema] .pg-4 p.pg-bom, html[data-tema] .pg-bom {color: var(--cor-sucesso, #2f9e6e)}
+html[data-tema] .pg-4 p.pg-mau, html[data-tema] .pg-mau {color: var(--cor-erro, #d4543f)}
+html[data-tema] .pg-linhas {display: grid; gap: 4px; margin: 0}
+html[data-tema] .pg-linhas > div {display: flex; justify-content: space-between; gap: 12px}
+html[data-tema] .pg-linhas dt {color: var(--cor-texto-suave)}
+html[data-tema] .pg-cor {display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px}
+html[data-tema] i.pg-clinica {background: #3987e5}
+html[data-tema] i.pg-petshop {background: #d95926}
+html[data-tema] .pg-legenda {display: flex; gap: 16px; color: var(--cor-texto-suave)}
+html[data-tema] .pg-grafico {display: flex; gap: 4%; margin: 12px 0}
+html[data-tema] .pg-grafico > div {flex: 1; min-width: 0; text-align: center; font-size: .75rem; color: var(--cor-texto-suave)}
+html[data-tema] .pg-barras {display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 180px; border-bottom: 1px solid var(--cor-borda)}
+html[data-tema] .pg-barras i {width: min(22px, 45%); border-radius: 4px 4px 0 0}
+html[data-tema] .pg-lista {list-style: none; margin: 0; padding: 0}
+html[data-tema] .pg-lista li {display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cor-borda)}
+html[data-tema] .pg-lista li:first-child {border-top: 0}
+html[data-tema] .pg-lista a {white-space: nowrap}
+html[data-tema] .pg-tabela {width: 100%; border-collapse: collapse}
+html[data-tema] .pg-tabela :is(th, td) {padding: 6px 4px; border-top: 1px solid var(--cor-borda); text-align: left}
+html[data-tema] .pg-tabela .num {text-align: right; font-variant-numeric: tabular-nums}
+
+/* 08/12: atendimento de emergência. */
+html[data-tema] .emergencia {display: grid; gap: 16px; max-width: 560px}
+html[data-tema] .emergencia fieldset {display: grid; gap: 12px; min-width: 0}
+html[data-tema] .emergencia__opcao {display: flex; align-items: center; gap: 8px}
+html[data-tema] .agenda-emergencia {justify-self: start}

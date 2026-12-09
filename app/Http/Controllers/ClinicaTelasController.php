@@ -127,6 +127,7 @@ class ClinicaTelasController extends Controller
         return Front::tela('clinica.agenda', 'Agenda', [
             ...\Illuminate\Support\Arr::except($dados, ['dias', 'dia', 'setores']),
             'temAtender' => $atender !== [],
+            'podeEmergencia' => app(ProntuarioController::class)->podeAtender(),
             'dia' => $dia->toDateString(),
             'dias' => collect($dados['dias'])->map(fn (array $b, string $rotulo) => [
                 'rotulo' => $rotulo,

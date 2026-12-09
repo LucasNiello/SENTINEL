@@ -134,14 +134,14 @@ class TelasDeLeituraDaClinicaTest extends TestCase
         $this->get("/pets/{$pet->id}")->assertOk()->assertDontSee('id="titulo-agenda"', false)->assertDontSee('Banho porte grande');
     }
 
-    public function test_veterinario_ve_as_cobrancas_mas_nao_recebe_cancela_nem_estorna(): void
+    public function test_veterinario_ve_e_recebe_as_cobrancas_mas_nao_cancela_nem_estorna(): void
     {
         $this->cobranca('Thor', 'fechada', 12000);
         $this->cobranca('Luna', 'paga', 30000);
 
         $this->logarComo('veterinario', self::T);
         $this->get('/cobrancas')->assertOk()->assertSee('Thor')->assertSee('Luna')
-            ->assertDontSee('data-tool="receber_cobranca"', false)->assertDontSee('data-tool="cancelar_cobranca"', false)
+            ->assertSee('data-tool="receber_cobranca"', false)->assertDontSee('data-tool="cancelar_cobranca"', false)
             ->assertDontSee('data-tool="estornar_cobranca"', false);
         $this->postJson('/agente/consultar', ['tool' => 'consultar_cobrancas'])->assertOk();
     }

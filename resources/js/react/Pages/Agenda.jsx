@@ -41,7 +41,7 @@ function AcoesHorario({ linha, podeMudarStatus, ocupado, abrir }) {
     </div>;
 }
 
-export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false }) {
+export default function Agenda({ podeEmergencia = false, erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     const [consultando, setConsultando] = useState(false);
@@ -67,6 +67,7 @@ export default function Agenda({ erro, dias, visao, dia, setor, soUmSetor, anter
             <h1>Agenda</h1>
             <p className="intro">Consulte os horários e acompanhe os atendimentos por dia ou semana.</p>
             {podeAgendar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir('agendar_atendimento')}><IconeCadastro tipo="novo" />Agendar atendimento</Botao>}
+            {podeEmergencia && <a className="botao agenda-emergencia" href="/emergencia">Atendimento de emergência</a>}
         </header>
 
         <details className="agenda-filtros" open={filtrosAbertos} onToggle={e => setFiltrosAbertos(e.currentTarget.open)}>

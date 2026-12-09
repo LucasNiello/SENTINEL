@@ -48,7 +48,7 @@ export default function Resultados({ r, periodo, periodos, dia, rotuloPeriodo, n
         <dl className="kpis resultado-indicadores" aria-label="Resumo do período">
             <div className="kpi"><dt>Faturamento</dt><dd>{reais(r.faturamento)}</dd><p>{r.pagamentos} {r.pagamentos === 1 ? 'pagamento' : 'pagamentos'}</p></div>
             <div className="kpi"><dt>Estornado</dt><dd>{reais(r.estornado)}</dd><p>Líquido: {reais(r.liquido)}</p></div>
-            <div className="kpi"><dt>Despesas</dt><dd>{reais(r.despesas)}</dd><p>Despesas do cadastro inicial</p></div>
+            <div className="kpi"><dt>Despesas</dt><dd>{reais(r.despesas)}</dd><p>Despesas lançadas no período</p></div>
             <div className={`kpi kpi--destaque${r.lucro < 0 ? ' kpi--negativo' : ''}`}>
                 <dt>{r.lucro < 0 ? 'Prejuízo' : 'Lucro'}</dt><dd>{reais(r.lucro)}</dd><p>Faturamento − estornos − despesas</p>
             </div>

@@ -224,7 +224,7 @@ class ToolsDeAtendimentoDaClinicaTest extends TestCase
         $resposta = $this->comando('registrar_venda', ['itens' => [['catalogo_item_id' => $racao->id, 'quantidade' => 2], ['catalogo_item_id' => $banho->id, 'quantidade' => 1]],
             'pet_id' => $pet->id, 'forma_pagamento' => 'pix'])->assertOk();
 
-        $this->assertSame(['forma_pagamento', 'tutor_id', 'pet_id'], array_column($resposta->json('formulario.campos'), 'nome'), 'os itens não são editáveis no card');
+        $this->assertSame(['forma_pagamento', 'documento', 'tutor_id', 'pet_id'], array_column($resposta->json('formulario.campos'), 'nome'), 'os itens não são editáveis no card');
         $resumo = $this->resumo($resposta);
         $this->assertSame(['Petshop', 'R$ 420,00', 'R$ 50,00', 'R$ 470,00'], [$resumo['Setor'], $resumo['2 × Ração 10 kg'], $resumo['1 × Banho'], $resumo['Total']]);
         $this->assertSame([0, 10], [Venda::count(), $racao->fresh()->estoque], 'a prévia não grava');

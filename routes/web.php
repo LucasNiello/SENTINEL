@@ -83,6 +83,9 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/pets/{id}', [ClinicaTelasController::class, 'pet'])->where('id', '[0-9]{1,18}')->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 26/11: atendimento do veterinário (prontuário: abrir, preencher, assinar, adendar). Fora do motor do agente; o controller confere
         // papel (veterinário, ou dono com CRMV), tenant e CRMV+senha. Teto próprio nas gravações.
+        // 08/12: atendimento de emergência (veterinário ou dono com CRMV): cadastro, encaixe e prontuário de uma vez.
+        Route::get('/emergencia', [\App\Http\Controllers\ProntuarioController::class, 'emergencia'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::post('/emergencia', [\App\Http\Controllers\ProntuarioController::class, 'abrirEmergencia'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,prontuario-escrita']);
         Route::get('/prontuarios/novo', [\App\Http\Controllers\ProntuarioController::class, 'novo'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/prontuarios/{id}', [\App\Http\Controllers\ProntuarioController::class, 'mostrar'])->where('id', '[0-9]{1,18}')->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/prontuarios', [\App\Http\Controllers\ProntuarioController::class, 'criar'])->middleware('throttle:30,1,prontuario-escrita');
@@ -92,6 +95,10 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::post('/prontuarios/{id}/adendos', [\App\Http\Controllers\ProntuarioController::class, 'adendar'])->where('id', '[0-9]{1,18}')->middleware('throttle:20,1,prontuario-escrita');
         Route::get('/resultados', [ClinicaTelasController::class, 'resultados'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         // 23/11: painel do dono. Só o dono (o controller confere papel e tenant); só a aba Clínica grava, e com teto próprio.
+        // 08/12: despesas por setor (dono e Administração; o controller confere papel e tenant).
+        Route::get('/despesas', [\App\Http\Controllers\DespesaController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::post('/despesas', [\App\Http\Controllers\DespesaController::class, 'criar'])->middleware([HandleInertiaRequests::class, 'throttle:30,1,despesas']);
+        Route::post('/despesas/{id}/excluir', [\App\Http\Controllers\DespesaController::class, 'excluir'])->whereNumber('id')->middleware([HandleInertiaRequests::class, 'throttle:30,1,despesas']);
         Route::get('/painel', [PainelDonoController::class, 'mostrar'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::post('/painel/clinica', [PainelDonoController::class, 'salvarClinica'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);
         Route::post('/painel/empresa/{setor}', [PainelDonoController::class, 'salvarEmpresa'])->middleware([HandleInertiaRequests::class, 'throttle:20,1,painel-dono']);

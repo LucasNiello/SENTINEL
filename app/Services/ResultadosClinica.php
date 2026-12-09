@@ -89,6 +89,12 @@ class ResultadosClinica
         $pagamentos = array_sum(array_column($setores, 'pagamentos'));
         $estornado = array_sum(array_column($setores, 'estornado'));
         $despesas = $this->despesas($tenantId, $inicio, $fim);
+        // 08/12: despesa por setor (lançamento antigo, sem setor, conta só no total).
+        foreach ($setores as $chave => &$s) {
+            $s['despesas'] = $this->despesas($tenantId, $inicio, $fim, $chave);
+            $s['lucro'] = $s['liquido'] - $s['despesas'];
+        }
+        unset($s);
 
         return [
             'setores' => $setores,
@@ -104,9 +110,10 @@ class ResultadosClinica
         ];
     }
 
-    private function despesas(int $tenantId, CarbonImmutable $inicio, CarbonImmutable $fim): int
+    private function despesas(int $tenantId, CarbonImmutable $inicio, CarbonImmutable $fim, ?string $setor = null): int
     {
         $valores = Lancamento::query()->where('lancamentos.tenant_id', $tenantId)
+            ->when($setor !== null, fn ($q) => $q->where('setor', $setor))
             // whereDate: no SQLite dos testes a data é gravada com hora ("… 00:00:00") e o último dia ficaria de fora.
             ->whereDate('data', '>=', $inicio->toDateString())->whereDate('data', '<=', $fim->toDateString())
             ->whereHas('categoriaLancamento', fn ($q) => $q->where('tipo', 'despesa')->where('tenant_id', $tenantId))

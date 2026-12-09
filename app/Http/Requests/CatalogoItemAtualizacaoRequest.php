@@ -23,6 +23,8 @@ class CatalogoItemAtualizacaoRequest extends FormRequest
             'nome_comercial' => 'required|string|max:255',
             'preco_centavos' => 'required|integer|min:0|max:100000000',
             'permite_desconto' => 'nullable|boolean', // o registro traz true/false; o card e a IA mandam sim/nao ou booleano
+            // 08/12: abaixo ou igual a este saldo o produto aparece como estoque baixo (vazio: fica como está, 10 no cadastro).
+            'estoque_minimo' => 'nullable|integer|min:0|max:100000',
             'tenant_id' => 'required|integer',
         ];
     }

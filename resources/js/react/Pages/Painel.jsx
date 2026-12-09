@@ -3,6 +3,7 @@ import Workspace from '../Layouts/Workspace';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import Campo from '../Components/ui/Campo';
+import PainelFinanceiro from '../Components/PainelFinanceiro';
 
 // Painel do dono. A aba Clínica é a única que grava: POST /painel/clinica (o servidor valida, audita e redireciona de volta).
 function FormularioClinica({ valores, maxVagas }) {
@@ -59,7 +60,7 @@ function FormularioEmpresa({ empresa, setor }) {
     </form>;
 }
 
-export default function Painel({ abas, aba, indicadores, valores, maxVagas, funcionarios, tutores, total, servicos, empresa }) {
+export default function Painel({ abas, aba, financeiro, operacao, valores, maxVagas, funcionarios, tutores, total, servicos, empresa }) {
     return <Workspace titulo="Painel do Dono">
         <div className="painel-dono">
             <header className="page-header cad-cabecalho">
@@ -71,13 +72,7 @@ export default function Painel({ abas, aba, indicadores, valores, maxVagas, func
             </nav>
             <section aria-labelledby="painel-titulo">
                 <h2 id="painel-titulo">{abas[aba]}</h2>
-                {aba === 'dashboard' && <div className="painel-cards">
-                    {indicadores.map((c) => <a key={c.titulo} className="painel-card" href={c.link}>
-                        <header><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d={c.icone} /></svg><h3>{c.titulo}</h3></header>
-                        <p>{c.numero}</p>
-                        {c.nota && <small>{c.nota}</small>}
-                    </a>)}
-                </div>}
+                {aba === 'dashboard' && financeiro && <PainelFinanceiro financeiro={financeiro} operacao={operacao} caminho="/painel?aba=dashboard&" />}
                 {aba === 'clinica' && <><FormularioClinica valores={valores} maxVagas={maxVagas} />{empresa && <FormularioEmpresa empresa={empresa} setor="clinica" />}</>}
                 {aba === 'funcionarios' && <>
                     <p><a className="botao" href="/colaboradores">Gerenciar colaboradores</a></p>

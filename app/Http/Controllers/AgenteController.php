@@ -36,7 +36,17 @@ class AgenteController extends Controller
     {
         if (app(\App\Services\ContextoUsuario::class)->ehAdminDaClinica()) {
             // 03/12: o Administrador não usa o agente; a tela inicial dele avisa que o módulo está em desenvolvimento.
-            return Front::react() ? \Inertia\Inertia::render('InicioAdministrador') : redirect('/supervisao');
+            if (! Front::react()) {
+                return redirect('/supervisao');
+            }
+            // 08/12 (Lucas): a Administração vê o dinheiro (só leitura aqui) e a equipe.
+            $painel = app(\App\Services\PainelGerencial::class);
+            $tenant = app(\App\Services\ContextoUsuario::class)->tenantId();
+
+            return \Inertia\Inertia::render('InicioAdministrador', [
+                'financeiro' => $painel->financeiro($tenant, is_string(request()->query('mes')) ? request()->query('mes') : null),
+                'equipe' => $painel->equipe($tenant),
+            ]);
         }
 
         return Front::tela('agente', 'Agente', Front::react()
