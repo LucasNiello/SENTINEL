@@ -1,10 +1,11 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import Workspace from '../Layouts/Workspace';
 import VoltarFicha from '../Components/VoltarFicha';
 import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import Combobox from '../Components/ui/Combobox';
+import ModalAssinatura from '../Components/ModalAssinatura';
 import { csrf, pedir } from '../Components/usarCartao';
 
 const TIPOS = { consulta: 'Consulta', retorno: 'Retorno', vacinacao: 'Vacinação', exame: 'Exame', cirurgia: 'Cirurgia', internacao: 'Internação', emergencia: 'Emergência' };
@@ -13,36 +14,6 @@ const CAMPOS = [['anamnese', 'Anamnese', 'Queixa do tutor e histórico do animal
 const v = (x) => (x ? x : '—');
 
 const enviar = (url, corpo) => pedir(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: JSON.stringify(corpo) });
-
-// CRMV e senha: só nos inputs (refs). Nunca em estado, props, URL ou armazenamento. A senha é limpa logo no envio; o CRMV não é segredo (aparece no avatar).
-function Conferencia({ rotulo, textoSegurar, ocupado, erro, aoConfirmar, aoCancelar, children }) {
-    const crmv = useRef(null);
-    const senha = useRef(null);
-    const bloco = useRef(null);
-    // O bloco nasce no fim da página: leva a tela até ele e põe o foco no primeiro campo.
-    useEffect(() => {
-        const suave = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        crmv.current?.focus({ preventScroll: true });
-        bloco.current?.scrollIntoView({ behavior: suave ? 'smooth' : 'auto', block: 'center' });
-    }, []);
-    const confirmar = async () => {
-        const dados = { crmv: crmv.current?.value ?? '', senha: senha.current?.value ?? '' };
-        if (senha.current) senha.current.value = '';
-        await aoConfirmar(dados);
-    };
-    return <div ref={bloco} className="prontuario-conferencia" role="group" aria-label={rotulo}>
-        {children}
-        <div className="campo"><label htmlFor="conf-crmv">Seu CRMV</label><input id="conf-crmv" ref={crmv} type="text" autoComplete="off" maxLength={40} /></div>
-        <div className="campo"><label htmlFor="conf-senha">Sua senha de login</label><input id="conf-senha" ref={senha} type="password" autoComplete="current-password" maxLength={255} /></div>
-        {/* A recusa aparece aqui, junto do botão: no topo da página ela ficava fora da vista. */}
-        {erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
-        <p className="campo-info" role="status">{ocupado ? 'Conferindo…' : 'Segure o botão por 2 segundos. Se soltar antes, nada é feito.'}</p>
-        <div className="painel__acoes">
-            <Botao variante="primario" segurar disabled={ocupado} onClick={confirmar}>{textoSegurar}</Botao>
-            <Botao variante="fantasma" disabled={ocupado} onClick={aoCancelar}>Voltar</Botao>
-        </div>
-    </div>;
-}
 
 export default function Prontuario({ prontuario, pet, agendamento, tipos, permissoes, catalogo = [], encaixes = [] }) {
     const novo = prontuario === null;
@@ -64,6 +35,10 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
     const [assinando, setAssinando] = useState(false);
     const [adendando, setAdendando] = useState(false);
     const [textoAdendo, setTextoAdendo] = useState('');
+    // Assinado e a página ainda recarregando: o botão de assinar não volta a abrir a janela.
+    const [recemAssinado, setRecemAssinado] = useState(false);
+    const { usuario } = usePage().props;
+    const assinante = { nome: usuario?.nome, crmv: usuario?.crmv };
 
     const muda = (campo) => (e) => setForm({ ...form, [campo]: e.target.value });
     const mudaItem = (indice, campos) => setForm({ ...form, itens: form.itens.map((item, i) => (i === indice ? { ...item, ...campos } : item)) });
@@ -73,10 +48,18 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
         setNovoItem('');
     };
     const mostrar = (tipo, texto) => setAviso({ tipo, texto });
-    // O aviso fica no topo e os botões no fim da página: a tela vai até ele (a recusa de assinar e de adendo fica no próprio bloco).
+    // O aviso fica no topo e os botões no fim da página: a tela vai até ele (a recusa de assinar e de adendo fica na própria janela).
     const topoDoAviso = useRef(null);
     const erroNoBloco = (assinando || adendando) && aviso?.tipo === 'erro' ? aviso.texto : '';
-    useEffect(() => { if (aviso && !erroNoBloco) topoDoAviso.current?.scrollIntoView({ block: 'center' }); }, [aviso]);
+    useEffect(() => {
+        if (!aviso || erroNoBloco) return;
+        topoDoAviso.current?.scrollIntoView({ block: 'center' });
+        // Depois de assinar o botão que abriu a janela some: o foco vai para o aviso, não para o começo da página.
+        if (aviso.focar) topoDoAviso.current?.focus({ preventScroll: true });
+    }, [aviso]);
+
+    const fecharJanela = () => { setAssinando(false); setAdendando(false); setAviso(null); };
+    const limparRecusa = () => setAviso(null);
 
     async function acao(fn, aoSucesso) {
         setOcupado(true);
@@ -89,7 +72,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
         (r) => { if (novo && r.url) window.location.assign(r.url); else { setBase(form); mostrar('sucesso', r.mensagem); } },
     );
     const assinar = (dados) => acao(() => enviar(`/prontuarios/${prontuario.id}/assinar`, dados),
-        (r) => { setAssinando(false); mostrar('sucesso', r.mensagem); router.reload(); });
+        (r) => { setAssinando(false); setRecemAssinado(true); setAviso({ tipo: 'sucesso', texto: r.mensagem, focar: true }); router.reload(); });
     const vincular = () => acao(() => enviar(`/prontuarios/${prontuario.id}/vincular`, { agendamento_id: Number(encaixe) }),
         (r) => { mostrar('sucesso', r.mensagem); router.reload(); });
     const adendar = (dados) => acao(() => enviar(`/prontuarios/${prontuario.id}/adendos`, { ...dados, texto: textoAdendo }),
@@ -100,14 +83,14 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             <p className="eyebrow">Atendimento</p>
             <h1>{novo ? 'Novo prontuário' : 'Prontuário'} · {pet.nome}</h1>
             <p className="intro">
-                {pet.tutor ? `Tutor: ${pet.tutor}. ` : ''}{agendamento ? `Atendimento de ${agendamento.horario}${agendamento.servico ? ` (${agendamento.servico})` : ''}. ` : 'Sem agendamento vinculado. '}
+                {pet.tutor ? `Tutor: ${pet.tutor}. ` : ''}{agendamento ? `Atendimento ID ${agendamento.id}, de ${agendamento.horario}${agendamento.servico ? ` (${agendamento.servico})` : ''}. ` : 'Sem agendamento vinculado. '}
                 {pet.arquivado ? 'Este pet está arquivado. ' : ''}
                 {!novo && <span className={`cad-selo ${prontuario.assinado ? 'cad-sucesso' : 'cad-atencao'}`}>{prontuario.assinado ? 'Assinado' : 'Rascunho'}</span>}
             </p>
             <div className="cad-novo ficha-acoes"><VoltarFicha padrao={`/pets/${pet.id}`} rotulo="Ficha do pet" /></div>
         </header>
 
-        {aviso && !erroNoBloco && <div ref={topoDoAviso}><Aviso tipo={aviso.tipo} role={aviso.tipo === 'erro' ? 'alert' : 'status'}>{aviso.texto}</Aviso></div>}
+        {aviso && !erroNoBloco && <div ref={topoDoAviso} tabIndex={-1}><Aviso tipo={aviso.tipo} role={aviso.tipo === 'erro' ? 'alert' : 'status'}>{aviso.texto}</Aviso></div>}
 
         {prontuario?.assinado ? <article className="documento-clinico" aria-labelledby="titulo-registro">
             <header><h2 id="titulo-registro">{TIPOS[prontuario.tipo] ?? prontuario.tipo}</h2>
@@ -154,14 +137,16 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             </fieldset>
             {editavel && <div className="painel__acoes">
                 <Botao type="submit" variante="primario" disabled={ocupado || assinando}>{novo ? 'Salvar rascunho' : 'Salvar alterações'}</Botao>
-                {!novo && !assinando && permissoes.assinar && <Botao variante="secundario" disabled={ocupado || sujo} onClick={() => setAssinando(true)}>Assinar prontuário…</Botao>}
+                {!novo && permissoes.assinar && <Botao variante="secundario" disabled={ocupado || sujo || recemAssinado} onClick={() => { setAviso(null); setAssinando(true); }}>Assinar prontuário…</Botao>}
             </div>}
             {editavel && sujo && <p className="campo-info" role="status">Há alterações não salvas. Salve antes de assinar: o que é assinado é a versão gravada.</p>}
         </form>}
 
-        {assinando && permissoes.assinar && <Conferencia rotulo="Assinar o prontuário" textoSegurar="Assinar o prontuário" ocupado={ocupado} erro={erroNoBloco} aoConfirmar={assinar} aoCancelar={() => { setAssinando(false); setAviso(null); }}>
-            <Aviso tipo="atencao" titulo="Assinar é definitivo.">Depois de assinado, o prontuário não pode mais ser alterado: só dá para registrar um adendo. Salve as alterações antes de assinar.</Aviso>
-        </Conferencia>}
+        {assinando && permissoes.assinar && <ModalAssinatura titulo="Assinar prontuário" textoSegurar="Assinar o prontuário"
+            resumo={[['Pet', pet.nome], ['Tutor', pet.tutor], ['Tipo', TIPOS[form.tipo] ?? form.tipo],
+                ['Atendimento', agendamento && `ID ${agendamento.id} · ${agendamento.horario}${agendamento.servico ? ` · ${agendamento.servico}` : ''}`]]}
+            aviso={{ titulo: 'Assinar é definitivo.', texto: 'Depois de assinado, o prontuário não pode mais ser alterado: só dá para registrar um adendo.' }}
+            {...{ assinante, ocupado }} erro={erroNoBloco} aoConfirmar={assinar} aoCancelar={fecharJanela} aoDigitar={limparRecusa} />}
 
         {!novo && encaixes.length > 0 && <section className="bloco" aria-labelledby="titulo-vinculo">
             <h2 id="titulo-vinculo">Vincular ao encaixe de emergência</h2>
@@ -169,7 +154,7 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
             <div className="campo"><label htmlFor="p-encaixe">Encaixe</label>
                 <select id="p-encaixe" value={encaixe} onChange={(e) => setEncaixe(e.target.value)}>
                     <option value="">Escolha…</option>
-                    {encaixes.map((a) => <option key={a.id} value={a.id}>{a.horario}{a.servico ? ` · ${a.servico}` : ''}</option>)}
+                    {encaixes.map((a) => <option key={a.id} value={a.id}>ID {a.id} · {a.horario}{a.servico ? ` · ${a.servico}` : ''}</option>)}
                 </select></div>
             <p><Botao variante="secundario" disabled={ocupado || !encaixe || sujo} onClick={vincular}>Vincular</Botao></p>
         </section>}
@@ -186,11 +171,15 @@ export default function Prontuario({ prontuario, pet, agendamento, tipos, permis
                     <p className="prontuario__nota"><span className="mono">{a.em}</span> · {v(a.autor)}</p>
                     <p className="prontuario__texto">{a.texto}</p>
                 </li>)}</ul>}
-            {permissoes.adendar && !adendando && <p><Botao variante="secundario" disabled={ocupado} onClick={() => setAdendando(true)}>Registrar adendo…</Botao></p>}
-            {permissoes.adendar && adendando && <Conferencia rotulo="Registrar adendo" textoSegurar="Registrar adendo" ocupado={ocupado} erro={erroNoBloco} aoConfirmar={adendar} aoCancelar={() => { setAdendando(false); setAviso(null); }}>
+            {permissoes.adendar && <p><Botao variante="secundario" disabled={ocupado} onClick={() => { setAviso(null); setAdendando(true); }}>Registrar adendo…</Botao></p>}
+            {permissoes.adendar && adendando && <ModalAssinatura titulo="Registrar adendo" textoSegurar="Registrar adendo"
+                resumo={[['Pet', pet.nome], ['Tipo', TIPOS[prontuario.tipo] ?? prontuario.tipo], ['Prontuário de', prontuario.data]]}
+                aviso={{ titulo: 'O adendo é definitivo.', texto: 'Ele entra no prontuário já assinado e não pode ser alterado depois.' }}
+                {...{ assinante, ocupado }} erro={erroNoBloco} faltando={textoAdendo.trim() ? '' : 'Escreva o texto do adendo.'}
+                aoConfirmar={adendar} aoCancelar={fecharJanela} aoDigitar={limparRecusa}>
                 <div className="campo"><label htmlFor="p-adendo">Texto do adendo</label>
-                    <textarea id="p-adendo" rows={4} maxLength={5000} value={textoAdendo} onChange={(e) => setTextoAdendo(e.target.value)} /></div>
-            </Conferencia>}
+                    <textarea id="p-adendo" rows={3} maxLength={5000} value={textoAdendo} readOnly={ocupado} onChange={(e) => setTextoAdendo(e.target.value)} /></div>
+            </ModalAssinatura>}
         </section>}
     </Workspace>;
 }

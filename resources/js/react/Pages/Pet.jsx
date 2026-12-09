@@ -125,9 +125,9 @@ export default function Pet({ pet, tutor, verTutor, agendamentos, cobrancas, ven
         {prontuarios !== null && <Prontuarios itens={prontuarios} />}
 
         {agendamentos !== null && <Bloco id="titulo-agenda" titulo="Agendamentos" vazio="Nenhum agendamento." itens={agendamentos} rotulo="Agendamentos do pet" aberta={prontuarios === null} rodape={mais("ag", agendamentos)}>
-            <thead><tr><th scope="col">Horário</th><th scope="col">Serviço</th><th scope="col">Profissional</th><th scope="col">Setor</th><th scope="col">Situação</th></tr></thead>
+            <thead><tr><th scope="col">ID</th><th scope="col">Horário</th><th scope="col">Serviço</th><th scope="col">Profissional</th><th scope="col">Setor</th><th scope="col">Situação</th></tr></thead>
             <tbody>{lim("ag", agendamentos).map((a) => <tr key={a.id}>
-                <td data-rotulo="Horário">{a.horario}</td><td data-rotulo="Serviço">{a.servico}</td><td data-rotulo="Profissional">{a.profissional}</td>
+                <td data-rotulo="ID">{a.id}</td><td data-rotulo="Horário">{a.horario}</td><td data-rotulo="Serviço">{a.servico}</td><td data-rotulo="Profissional">{a.profissional}</td>
                 <td data-rotulo="Setor">{a.setor === 'clinica' ? 'Clínica' : 'Banho e tosa'}</td>
                 <td data-rotulo="Situação"><Selo tabela={SELOS_AGENDA} status={a.status} /></td>
             </tr>)}</tbody>
