@@ -72,7 +72,7 @@ export default function ItensCobranca({ proposta, editor, valor, alterar, bloque
                                 value={l.preco} onChange={e => linha(i, { preco: e.target.value, ...(Math.round(Number(String(e.target.value).replace(',', '.')) * 100) !== item.preco_unitario_centavos ? { desc_valor: '', desc_motivo: '' } : {}) })} /></label>
                             <small>{item.ajuste === 'preco' && item.preco_original_centavos != null ? `Preço alterado (original ${reais(item.preco_original_centavos)})` : 'Mudar o preço pede o PIN'}</small></div>
                         {item.aceita_desconto && item.ajuste !== 'preco' && !mudouPreco
-                            ? <ValorComTipo rotulo={`Desconto de ${item.descricao}`} tipo={l.desc_tipo} valor={l.desc_valor} aoTipo={t => linha(i, { desc_tipo: t })} aoValor={v => linha(i, { desc_valor: v })}
+                            ? <ValorComTipo rotulo={`Desconto de ${item.descricao}`} tipo={l.desc_tipo} valor={l.desc_valor} aoMudar={(t, v) => linha(i, { desc_tipo: t, desc_valor: v })}
                                 base={centavosDe(l.preco) * Number(l.quantidade || 0)}
                                 dica={item.desconto_tipo ? `Bruto ${reais(item.bruto_centavos)} · líquido ${reais(item.bruto_centavos - item.desconto_linha_centavos)} · acima de 10% pede o PIN` : 'Acima de 10% pede o PIN'} />
                             : <small className="ajuste-item__nota">{mudouPreco ? 'Preço mudado: sem desconto neste item.' : item.aceita_desconto === false ? 'Este item não aceita desconto.' : 'Preço alterado: sem desconto neste item.'}</small>}
@@ -105,7 +105,7 @@ export default function ItensCobranca({ proposta, editor, valor, alterar, bloque
             <div className="ajuste-item ajuste-item--geral">
                 <strong className="ajuste-item__nome">Cobrança toda</strong>
                 <div className="ajuste-item__grade">
-                    <ValorComTipo rotulo="Desconto geral" tipo={valor.desconto_tipo} valor={valor.desconto_valor} aoTipo={t => alterar({ ...valor, desconto_tipo: t })} aoValor={v => alterar({ ...valor, desconto_valor: v })}
+                    <ValorComTipo rotulo="Desconto geral" tipo={valor.desconto_tipo} valor={valor.desconto_valor} aoMudar={(t, v) => alterar({ ...valor, desconto_tipo: t, desconto_valor: v })}
                         base={editor.linhas.reduce((soma, item, i) => { const l = valor.linhas[i]; return soma + (!l.remover && item.aceita_desconto && item.ajuste === 'nenhum' && !digitado(l.desc_valor) && centavosDe(l.preco) === item.preco_unitario_centavos ? item.preco_unitario_centavos * Number(l.quantidade || 0) : 0); }, 0)}
                         dica="Pede o PIN · vale nas linhas sem ajuste" />
                     {digitado(valor.desconto_valor) && <div className="valor-tipo ajuste-item__motivo"><label>Motivo do desconto geral

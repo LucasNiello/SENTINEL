@@ -14,28 +14,30 @@ export const ajustesIniciais = (editor) => editor ? {
 const reais = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 const NUMERO = '[0-9]+([,.][0-9]{1,2})?';
 
-// Equivalência na tela (só para o colaborador conferir; quem calcula de verdade é o servidor): 7 % de R$ 150,00 = R$ 10,50 e
-// R$ 3,00 de R$ 150,00 = 2,00 %. Percentual com fração de centavo arredonda para baixo, como no servidor.
+// Desconto com os dois campos, % e R$, ligados: o colaborador digita em um e vê o valor equivalente no outro. É só uma conferência
+// na tela: quem calcula de verdade (e decide o PIN) é o servidor. Percentual com fração de centavo arredonda para baixo, como lá.
+const numero = (txt) => Number(String(txt).replace(',', '.'));
+const emReais = (centavos) => (centavos / 100).toFixed(2).replace('.', ',');
 export function equivalencia(tipo, texto, baseCentavos) {
-    const n = Number(String(texto).replace(',', '.'));
-    if (!(n > 0) || !(baseCentavos > 0)) return '';
-    if (tipo === 'percentual') return `= ${reais(Math.floor(baseCentavos * Math.round(n * 100) / 10000))}`;
-    return `= ${(Math.round(n * 100) * 100 / baseCentavos).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
+    const n = numero(texto);
+    if (!(n > 0) || !(baseCentavos > 0)) return { percentual: '', reais: '' };
+    if (tipo === 'percentual') return { percentual: String(texto), reais: emReais(Math.floor(baseCentavos * Math.round(n * 100) / 10000)) };
+    return { percentual: (Math.round(n * 100) * 100 / baseCentavos).toFixed(2).replace('.', ','), reais: String(texto) };
 }
 
-// Campo de digitação com a caixa de símbolo colada (só "%" ou "R$"), rótulo em cima e dica pequena embaixo.
-export function ValorComTipo({ rotulo, tipo, valor, aoTipo, aoValor, dica, base = 0 }) {
-    const equivale = equivalencia(tipo, valor, base);
+// `aoMudar(tipo, valor)` troca o tipo e o valor juntos (digitar no campo de % ou no de R$ escolhe o tipo). `base` é o valor bruto em centavos
+// sobre o qual o desconto incide; sem base não há como calcular o campo ao lado.
+export function ValorComTipo({ rotulo, tipo, valor, aoMudar, dica, base = 0 }) {
     const id = useId();
+    const eq = equivalencia(tipo, valor, base);
+    const campo = (qual, simbolo, nome) => <label className={`valor-tipo__campo${tipo === qual ? '' : ' valor-tipo__campo--calculado'}`}>
+        <input id={qual === 'percentual' ? id : undefined} inputMode="decimal" maxLength={12} pattern={NUMERO} aria-label={`${rotulo} em ${nome}`} aria-describedby={`${id}-dica`}
+            value={tipo === qual ? valor : (eq[qual] ?? '')} placeholder="0,00" onFocus={(e) => e.target.select()} onChange={(e) => aoMudar(qual, e.target.value)} />
+        <span aria-hidden="true">{simbolo}</span>
+    </label>;
     return <div className="valor-tipo">
         <label htmlFor={id}>{rotulo}</label>
-        <span className="valor-tipo__grupo">
-            <input id={id} inputMode="decimal" maxLength={12} pattern={NUMERO} value={valor} aria-describedby={`${id}-dica`} onChange={(e) => aoValor(e.target.value)} />
-            <select aria-label={`Tipo: ${rotulo}`} value={tipo} onChange={(e) => aoTipo(e.target.value)}>
-                <option value="percentual">%</option><option value="reais">R$</option>
-            </select>
-        </span>
-        {equivale && <output className="valor-tipo__equivale" aria-live="polite">{equivale}</output>}
+        <span className="valor-tipo__duplo">{campo('percentual', '%', 'porcentagem')}{campo('reais', 'R$', 'reais')}</span>
         <small id={`${id}-dica`}>{dica}</small>
     </div>;
 }
@@ -86,7 +88,7 @@ export default function AjustesDaVenda({ proposta, editor, valor, alterar, bloqu
                         <small>Vazio = preço do catálogo</small>
                     </div>
                     {item.aceita_desconto && !mudouPreco
-                        ? <ValorComTipo rotulo={`Desconto de ${item.descricao}`} tipo={a.desc_tipo} valor={a.desc_valor} aoTipo={(t) => linha(i, { desc_tipo: t })} aoValor={(v) => linha(i, { desc_valor: v })}
+                        ? <ValorComTipo rotulo={`Desconto de ${item.descricao}`} tipo={a.desc_tipo} valor={a.desc_valor} aoMudar={(t, v) => linha(i, { desc_tipo: t, desc_valor: v })}
                             base={item.preco_catalogo_centavos * item.quantidade} dica="Acima de 10% pede o PIN" />
                         : <small className="ajuste-item__nota">{mudouPreco ? 'Preço mudado: sem desconto neste item.' : 'Este item não aceita desconto.'}</small>}
                     {mudouPreco && <div className="valor-tipo ajuste-item__motivo"><label>Motivo da mudança de preço
@@ -101,7 +103,7 @@ export default function AjustesDaVenda({ proposta, editor, valor, alterar, bloqu
         <div className="ajuste-item ajuste-item--geral">
             <strong className="ajuste-item__nome">Venda toda</strong>
             <div className="ajuste-item__grade">
-                <ValorComTipo rotulo="Desconto geral" tipo={valor.desconto_tipo} valor={valor.desconto_valor} aoTipo={(t) => alterar({ ...valor, desconto_tipo: t })} aoValor={(v) => alterar({ ...valor, desconto_valor: v })}
+                <ValorComTipo rotulo="Desconto geral" tipo={valor.desconto_tipo} valor={valor.desconto_valor} aoMudar={(t, v) => alterar({ ...valor, desconto_tipo: t, desconto_valor: v })}
                     base={editor.linhas.reduce((soma, item, i) => soma + (item.aceita_desconto && valor.ajustes[i].preco === '' && !digitado(valor.ajustes[i].desc_valor) ? item.preco_catalogo_centavos * item.quantidade : 0), 0)}
                     dica="Pede o PIN · vale nas linhas sem ajuste" />
                 {digitado(valor.desconto_valor) && <div className="valor-tipo ajuste-item__motivo"><label>Motivo do desconto geral

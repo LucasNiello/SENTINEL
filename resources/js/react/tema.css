@@ -1027,7 +1027,10 @@ html[data-tema] .perfil__fixos {display: grid; grid-template-columns: auto 1fr; 
 html[data-tema] .perfil__fixos dt {color: var(--cor-texto-suave)}
 html[data-tema] .perfil__fixos dd {margin: 0; overflow-wrap: anywhere}
 /* 09/12: equivalência do desconto (7 % = R$ 10,50 / R$ 3,00 = 2,00 %), só para conferir na tela. */
-html[data-tema] .valor-tipo__equivale {font-size: .9rem; font-weight: 600; color: var(--cor-marca-forte); font-variant-numeric: tabular-nums}
+html[data-tema] .valor-tipo__duplo {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}
+html[data-tema] .valor-tipo__campo {display: flex; align-items: center; gap: 6px; font-size: 1rem}
+html[data-tema] .valor-tipo__campo input {flex: 1; min-width: 0; width: 100%; font-variant-numeric: tabular-nums}
+html[data-tema] .valor-tipo__campo--calculado input {color: var(--cor-texto-suave)}
 /* 09/12: rótulo em cima e campo embaixo nos editores de preço e desconto (antes ficavam lado a lado e apertados). */
 html[data-tema] .valor-tipo > label {display: grid; gap: 4px}
 html[data-tema] .valor-tipo > label input, html[data-tema] .valor-tipo > label select {width: 100%; box-sizing: border-box}
