@@ -724,7 +724,8 @@ try {
     Write-Host ''
     if (![Environment]::Is64BitOperatingSystem) { throw 'Os runtimes oficiais deste instalador exigem Windows de 64 bits.' }
     foreach ($dir in @($local,(Split-Path $log),'storage\framework\cache\data','storage\framework\sessions','storage\framework\views','bootstrap\cache')) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $lockHandle=[IO.File]::Open((Join-Path $local 'bootstrap.lock'),'OpenOrCreate','ReadWrite','None')
+    try { $lockHandle=[IO.File]::Open((Join-Path $local 'bootstrap.lock'),'OpenOrCreate','ReadWrite','None') }
+    catch { Log $_.Exception.Message; throw 'Outro instalar.bat ja esta rodando nesta maquina (pode estar parado numa pergunta, em outra janela). Feche as outras janelas do instalador ou, no Gerenciador de Tarefas, finalize os processos "Windows PowerShell" (ou reinicie o PC) e rode de novo, uma vez so.' }
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ('sentinel-bootstrap-'+[guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null; Protect-Directory $tmp
     if (Test-Path -LiteralPath (Join-Path $local 'state.json')) {
