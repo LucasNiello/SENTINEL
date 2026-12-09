@@ -1,6 +1,4 @@
-// DEFASADO desde 06/12/2026: este roteiro simula o fluxo de DOIS passos (botões Revisar e Confirmar, token). O card agora tem um botão só,
-// Salvar, que confirma em um passo (POST /agente/confirmar com {proposta, valores}). Reescrever o roteiro para esse fluxo antes de usar
-// (precisa de Playwright, que não está instalado nesta máquina). Ver .claude/decisoes/2026-12-06.md e 2026-12-07.md.
+// Exercita cards legados de dois passos e a confirmação por token.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -29,7 +27,7 @@ let modo, formulario, release, confirms = 0, reviews = 0, cancels = 0;
 await page.route('**/agente/*', async (route) => {
     const action = route.request().url().split('/').at(-1);
     const body = route.request().postDataJSON();
-    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', proposta, tool: 'conciliar_lancamentos_em_lote', risco: 'escrita', formulario } });
+    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', passo_unico: false, proposta, tool: 'conciliar_lancamentos_em_lote', risco: 'escrita', formulario } });
     if (action === 'revisar') {
         reviews++;
         assert.deepEqual(body, { proposta, valores: {} });

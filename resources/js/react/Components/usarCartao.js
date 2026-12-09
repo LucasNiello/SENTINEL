@@ -48,11 +48,12 @@ export default function usarCartao() {
         const voltar = () => {
             const o = origem.current;
             if (!o) return;
-            origem.current = null;
             soltarLinha();
+            origem.current = null;
             // A lista recarrega depois de gravar: espera um instante e volta à linha (ou à posição, se a linha mudou de lugar ou saiu da lista).
             setTimeout(() => {
                 const comportamento = reduzido() ? 'auto' : 'smooth';
+                if (o.clicado?.isConnected) o.clicado.focus({ preventScroll: true });
                 if (o.linha?.isConnected) o.linha.scrollIntoView({ block: 'center', behavior: comportamento });
                 else window.scrollTo({ top: o.y, behavior: comportamento });
             }, 250);
@@ -73,7 +74,7 @@ export default function usarCartao() {
         setAbrindo(true);
         soltarLinha();
         const clicado = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        origem.current = { y: window.scrollY, linha: clicado?.closest?.('tr') ?? null };
+        origem.current = { y: window.scrollY, clicado, linha: clicado?.closest?.('tr') ?? null };
         origem.current.linha?.classList.add('linha-em-edicao');
         setCartao(null);
         setErro('');

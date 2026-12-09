@@ -226,7 +226,7 @@ class EstornoPorItensTest extends TestCase
 
         foreach ([fn () => $this->estornarCobrancaAtual($this->cobrancas, $cobranca->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
             fn () => $this->cobrancas->planoDoEstorno($cobranca->id, 'tudo', [], self::OUTRO_TENANT),
-            fn () => $this->vendas->estornar($venda->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
+            fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $donoDeFora->id, $donoDeFora->id, self::OUTRO_TENANT, true, 'tudo'),
             fn () => $this->vendas->planoDoEstorno($venda->id, 'tudo', [], self::OUTRO_TENANT)] as $acao) {
             try {
                 $acao();
@@ -261,16 +261,16 @@ class EstornoPorItensTest extends TestCase
         $this->assertSame(7, CatalogoItem::where('nome_comercial', 'Ração 10 kg')->value('estoque'));
 
         // Quem pede segue o setor: no petshop, o atendente (a recepção não); quem autoriza, o supervisor do petshop.
-        $this->recusa(fn () => $this->vendas->estornar($venda->id, 'Troca.', $this->recepcao->id, $doPetshop->id, self::T, true, 'tudo'), 'equipe de atendimento do petshop');
-        $this->recusa(fn () => $this->vendas->estornar($venda->id, 'Troca.', $atendente->id, $this->supervisor->id, self::T, true, 'tudo'), 'supervisor do setor petshop');
+        $this->recusa(fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'Troca.', $this->recepcao->id, $doPetshop->id, self::T, true, 'tudo'), 'equipe de atendimento do petshop');
+        $this->recusa(fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'Troca.', $atendente->id, $this->supervisor->id, self::T, true, 'tudo'), 'supervisor do setor petshop');
 
-        $this->vendas->estornar($venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'itens', [['item_id' => $racao->id, 'quantidade' => 1]]);
+        $this->estornarVendaAtual($this->vendas, $venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'itens', [['item_id' => $racao->id, 'quantidade' => 1]]);
         $this->assertSame(['paga', 8], [$venda->fresh()->status, CatalogoItem::where('nome_comercial', 'Ração 10 kg')->value('estoque')]);
-        $this->recusa(fn () => $this->vendas->estornar($venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'itens', [['item_id' => $racao->id, 'quantidade' => 3]]), 'restam 2');
+        $this->recusa(fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'itens', [['item_id' => $racao->id, 'quantidade' => 3]]), 'restam 2');
 
         $plano = $this->vendas->planoDoEstorno($venda->id, 'tudo', [], self::T);
         $this->assertSame([48000, 21000, 69000, 0, true], [$plano['valor_centavos'], $plano['estornado_antes_centavos'], $plano['total_centavos'], $plano['liquido_centavos'], $plano['esgota']]);
-        $this->vendas->estornar($venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'tudo');
+        $this->estornarVendaAtual($this->vendas, $venda->id, 'Troca.', $atendente->id, $doPetshop->id, self::T, true, 'tudo');
 
         $this->assertSame(['cancelada', 10], [$venda->fresh()->status, CatalogoItem::where('nome_comercial', 'Ração 10 kg')->value('estoque')]);
         $this->assertSame([21000, 48000], Estorno::where('venda_id', $venda->id)->orderBy('id')->pluck('valor_centavos')->all());
@@ -280,11 +280,11 @@ class EstornoPorItensTest extends TestCase
     public function test_venda_aberta_nao_se_estorna_e_o_preco_e_o_da_epoca(): void
     {
         $aberta = $this->vendas->registrar([['catalogo_item_id' => $this->produto()->id, 'quantidade' => 1]], $this->usuarioClinica('vendedor')->id, null, null, self::T);
-        $this->recusa(fn () => $this->vendas->estornar($aberta->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo'), 'Só uma venda paga é estornada');
+        $this->recusa(fn () => $this->estornarVendaAtual($this->vendas, $aberta->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo'), 'Só uma venda paga é estornada');
 
         $venda = $this->vendaPaga();
         CatalogoItem::where('nome_comercial', 'Ração 10 kg')->update(['preco_centavos' => 1]);
-        $this->vendas->estornar($venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'itens', [['item_id' => $venda->itens()->where('descricao', 'Ração 10 kg')->value('id'), 'quantidade' => 2]]);
+        $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'itens', [['item_id' => $venda->itens()->where('descricao', 'Ração 10 kg')->value('id'), 'quantidade' => 2]]);
         $this->assertSame(42000, Estorno::where('venda_id', $venda->id)->sole()->valor_centavos);
     }
 
@@ -296,7 +296,7 @@ class EstornoPorItensTest extends TestCase
         $linhaDaVenda = (int) $venda->itens()->orderBy('id')->value('id');
         $this->assertNotNull(CobrancaItem::find($linhaDaVenda), 'o cenário precisa do mesmo número nas duas tabelas');
 
-        $this->vendas->estornar($venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo');
+        $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo');
         $outraCobranca = $this->paga();
         $this->estornar($outraCobranca, 'tudo', [], $this->dono);
 
@@ -307,7 +307,7 @@ class EstornoPorItensTest extends TestCase
     {
         $venda = $this->vendaPaga();
 
-        $this->recusa(fn () => $this->vendas->estornar($venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, false, 'tudo'), 'precisa da confirmação');
+        $this->recusa(fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, false, 'tudo'), 'precisa da confirmação');
         $this->assertSame(['paga', 0], [$venda->fresh()->status, Estorno::count()]);
     }
 
@@ -322,7 +322,7 @@ class EstornoPorItensTest extends TestCase
         $this->assertTravouLeitura($sqls, 'cobranca_itens');
         $this->assertTravouLeitura($sqls, 'estorno_itens');
 
-        $sqls = $this->leiturasTravadas(fn () => $this->vendas->estornar($venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo'));
+        $sqls = $this->leiturasTravadas(fn () => $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'tudo'));
         $this->assertTravouLeitura($sqls, 'vendas');
         $this->assertTravouLeitura($sqls, 'venda_itens');
     }
@@ -330,7 +330,7 @@ class EstornoPorItensTest extends TestCase
     public function test_consulta_das_vendas_traz_o_estornado(): void
     {
         $venda = $this->vendaPaga();
-        $this->vendas->estornar($venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'itens', [['item_id' => $venda->itens()->where('descricao', 'Banho')->value('id'), 'quantidade' => 1]]);
+        $this->estornarVendaAtual($this->vendas, $venda->id, 'M.', $this->dono->id, $this->dono->id, self::T, true, 'itens', [['item_id' => $venda->itens()->where('descricao', 'Banho')->value('id'), 'quantidade' => 1]]);
 
         $linha = $this->vendas->buscarPorFiltro(null, null, self::T)->sole();
         $this->assertSame([69000, 6000], [(int) $linha->total_centavos, (int) $linha->estornado_centavos]);

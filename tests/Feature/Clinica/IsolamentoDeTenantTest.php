@@ -54,6 +54,7 @@ class IsolamentoDeTenantTest extends TestCase
             'PetService::motivoParaNaoArquivar', 'PetService::arquivarCadastro', 'PetService::reativarCadastro', 'PetService::localizarPorCadastro',
             'CatalogoService::criar', 'CatalogoService::atualizar', 'CatalogoService::localizar', 'CatalogoService::buscarPorFiltro', 'CatalogoService::entradaDeEstoque',
             'CatalogoService::baixarEstoque', 'CatalogoService::devolverEstoque', 'CatalogoService::avisosDeSaldoNegativo', 'CatalogoService::excluir',
+            'CatalogoService::ajustarEstoque', 'CatalogoService::arquivarCadastro', 'CatalogoService::reativarCadastro', 'CatalogoService::localizarPorCadastro',
             'CatalogoService::restaurarDaLixeira', 'CatalogoService::excluirDefinitivo',
             'AgendaService::agendar', 'AgendaService::motivoParaNaoAgendar', 'AgendaService::alterarStatus',
             'AgendaService::motivoParaNaoAlterarStatus', 'AgendaService::buscarPorFiltro', 'AgendaService::buscarAvancado', 'AgendaService::sanearFiltros', 'AgendaService::sentidoEfetivo', 'AgendaService::localizarEmAberto',
@@ -66,7 +67,7 @@ class IsolamentoDeTenantTest extends TestCase
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
             'CobrancaService::versaoParaRecebimento', 'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
-            'CobrancaService::atendimentosParaCobrar', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
+            'CobrancaService::atendimentosParaCobrar', 'CobrancaService::semCobranca', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
             'CobrancaService::editor', 'CobrancaService::editarItens', 'CobrancaService::previaEdicao', 'CobrancaService::versaoFinanceira', 'CobrancaService::projecaoDoCard', 'CobrancaService::exigePinNaEdicao',
             'VendaService::registrar', 'VendaService::exigePinNaVenda', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
             'VendaService::estornar', 'VendaService::planoDoEstorno', 'VendaService::linhasParaEstornar', 'VendaService::buscarPorFiltro', 'VendaService::localizar',
@@ -203,6 +204,10 @@ class IsolamentoDeTenantTest extends TestCase
                 $item = $this->item();
                 $this->inexistente(fn () => $catalogo->excluir($item->id, self::B), CatalogoItem::class, 'deleted_at');
             },
+            'CatalogoService::ajustarEstoque' => fn () => $this->inexistente(fn () => $catalogo->ajustarEstoque($this->produto()->id, 5, 'Contagem', self::B)),
+            'CatalogoService::arquivarCadastro' => fn () => $this->inexistente(fn () => $catalogo->arquivarCadastro($this->produto()->id, self::B)),
+            'CatalogoService::reativarCadastro' => fn () => $this->inexistente(fn () => $catalogo->reativarCadastro($this->produto()->id, self::B)),
+            'CatalogoService::localizarPorCadastro' => fn () => $this->vazio($catalogo->localizarPorCadastro($this->produto()->id, null, self::B, false)),
             'CatalogoService::restaurarDaLixeira' => fn () => $this->inexistente(fn () => $catalogo->restaurarDaLixeira($this->naLixeira($this->item())->id, self::B, true)),
             'CatalogoService::excluirDefinitivo' => fn () => $this->inexistente(fn () => $catalogo->excluirDefinitivo($this->arquivado($this->item())->id, self::B, $this->usuarioClinica('dono', self::B)->id)),
 
@@ -490,6 +495,14 @@ class IsolamentoDeTenantTest extends TestCase
                 $cobranca = $this->cobrancaAberta();
                 $this->assertNotEmpty($cobrancas->projecaoDoCard($cobranca->id, self::T)['linhas']);
                 $this->assertSame(['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []], $cobrancas->projecaoDoCard($cobranca->id, self::B), 'outro tenant: vazia');
+            },
+            'CobrancaService::semCobranca' => function () use ($cobrancas) {
+                $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['setor' => 'petshop', 'status' => 'realizado']);
+                $proprio = $cobrancas->semCobranca(self::T, ['petshop']);
+                $this->assertSame(1, $proprio['total']);
+                $this->assertSame($agendamento->id, $proprio['linhas'][0]['id']);
+                $this->assertSame(['total' => 0, 'linhas' => []], $cobrancas->semCobranca(self::B, ['petshop']));
+                $this->assertSame(['total' => 0, 'linhas' => []], $cobrancas->semCobranca(self::T, ['clinica']));
             },
             'CobrancaService::atendimentosParaCobrar' => function () use ($cobrancas) {
                 $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());

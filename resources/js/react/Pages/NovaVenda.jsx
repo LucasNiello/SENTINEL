@@ -43,21 +43,6 @@ async function enviar(url, corpo) {
 const linhaNova = (item, quantidade) => ({ id: item.id, codigo: item.codigo, nome: item.nome_comercial, setor: item.setor, preco: item.preco_centavos, aceita: item.permite_desconto !== false,
     quantidade, novoPreco: '', precoMotivo: '', descTipo: 'percentual', descValor: '', descMotivo: '' });
 
-// Estimativa só para o operador ver o total aproximado; o servidor recalcula tudo.
-function estimar(carrinho, geral) {
-    let total = 0; let baseGeral = 0;
-    for (const l of carrinho) {
-        const mudouPreco = l.novoPreco !== '' && Math.round(num(l.novoPreco) * 100) !== l.preco;
-        const unit = mudouPreco ? Math.round(num(l.novoPreco) * 100) : l.preco;
-        const bruto = unit * l.quantidade;
-        const desc = !mudouPreco && l.aceita && num(l.descValor) > 0 ? (l.descTipo === 'percentual' ? Math.round(bruto * Math.min(num(l.descValor), 100) / 100) : Math.round(num(l.descValor) * 100)) : 0;
-        total += Math.max(0, bruto - desc);
-        if (!mudouPreco && desc === 0 && l.aceita) baseGeral += bruto;
-    }
-    const g = num(geral.valor) > 0 ? (geral.tipo === 'percentual' ? Math.round(baseGeral * Math.min(num(geral.valor), 100) / 100) : Math.min(baseGeral, Math.round(num(geral.valor) * 100))) : 0;
-    return Math.max(0, total - g);
-}
-
 export default function NovaVenda({ categorias = [] }) {
     const [texto, setTexto] = useState('');
     const [sugestoes, setSugestoes] = useState([]);
@@ -85,11 +70,10 @@ export default function NovaVenda({ categorias = [] }) {
     const ultimo = useRef(0);
     const proposta = useRef(null); // { id, chave }
     const token = useRef(null);
+    const enviando = useRef(false);
     // 07/12: sair da tela (ou recarregar) cancela a venda proposta e não concluída; com o fechamento em andamento, não.
-    const fechando = useRef(false);
-    fechando.current = finalizando;
     useEffect(() => {
-        const cancelar = () => { if (proposta.current && !fechando.current) { cancelarProposta(proposta.current.id); proposta.current = null; } };
+        const cancelar = () => { if (proposta.current && !enviando.current) { cancelarProposta(proposta.current.id); proposta.current = null; } };
         window.addEventListener('pagehide', cancelar);
         return () => { window.removeEventListener('pagehide', cancelar); cancelar(); };
     }, []);
@@ -160,9 +144,31 @@ export default function NovaVenda({ categorias = [] }) {
     const mudarQuantidade = (id, valor) => mudar(id, { quantidade: Math.max(1, Math.min(100000, parseInt(valor, 10) || 1)) });
     const somar = (id, d) => mudarQuantidade(id, (carrinho.find((l) => l.id === id)?.quantidade ?? 1) + d);
     const remover = (id) => { setCarrinho((a) => a.filter((l) => l.id !== id)); campo.current?.focus(); };
-    const total = estimar(carrinho, geral);
+    const [cotacao, setCotacao] = useState(null);
+    const [atualizacao, setAtualizacao] = useState(0);
+    const pedidoCotacao = JSON.stringify({
+        itens: carrinho.map(l => ({ catalogo_item_id: l.id, quantidade: l.quantidade })),
+        ajustes: valoresDaVenda().ajustes, geral, recebido: pagamento === 'dinheiro' ? recebido : '',
+    });
+    const cotada = cotacao?.pedido === pedidoCotacao && cotacao.atualizacao === atualizacao ? cotacao : null;
+    const total = carrinho.length ? cotada?.dados?.total_centavos : 0;
+    useEffect(() => {
+        if (!carrinho.length) return;
+        const controle = new AbortController();
+        const timer = setTimeout(async () => {
+            try {
+                const dados = await pedir('/vendas/previa', { method: 'POST', signal: controle.signal,
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() }, body: pedidoCotacao });
+                if (!Number.isSafeInteger(dados?.total_centavos)) throw new Error('Prévia da venda indisponível.');
+                if (!controle.signal.aborted) setCotacao({ pedido: pedidoCotacao, atualizacao, dados });
+            } catch (e) {
+                if (!controle.signal.aborted) setCotacao({ pedido: pedidoCotacao, atualizacao, erro: e.message });
+            }
+        }, 350);
+        return () => { clearTimeout(timer); controle.abort(); };
+    }, [pedidoCotacao, atualizacao, carrinho.length]);
     const unidades = carrinho.reduce((s, l) => s + l.quantidade, 0);
-    const recebidoC = Math.round(num(recebido) * 100);
+    const saldo = cotada?.dados?.saldo_centavos;
 
     function descartarProposta() {
         if (proposta.current) cancelarProposta(proposta.current.id);
@@ -211,8 +217,9 @@ export default function NovaVenda({ categorias = [] }) {
     const limparErro = (chave) => setErros((e) => (e[chave] ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== chave)) : e));
 
     async function finalizar() {
-        if (finalizando || carrinho.length === 0) return;
+        if (enviando.current || pedindoPin || carrinho.length === 0 || total == null) return;
         if (pagamento === null) { falhar(['Escolha a forma de pagamento (ou "Pagar depois" para deixar em aberto). A forma de pagamento é obrigatória.']); return; }
+        enviando.current = true;
         setFinalizando(true); setProblemas([]); setErros({}); setConcluida(null);
         try {
             const itens = carrinho.map((l) => ({ catalogo_item_id: l.id, quantidade: l.quantidade }));
@@ -224,11 +231,20 @@ export default function NovaVenda({ categorias = [] }) {
                 proposta.current = { id: f.dados.proposta, chave };
             }
             const r = await enviar('/agente/revisar', { proposta: proposta.current.id, valores: valoresDaVenda() });
-            if (r.dados?.tipo !== 'revisada' || typeof r.dados.token !== 'string') { falhar(frases(r.dados).length ? frases(r.dados) : ['Não foi possível salvar. Nada foi gravado.']); return; }
+            if (r.dados?.tipo !== 'revisada' || typeof r.dados.token !== 'string') { falhar(frases(r.dados).length ? frases(r.dados) : ['A revisão não passou. Nada foi gravado.']); return; }
+            const revisada = r.dados.formulario?.edicao_venda?.financeiro;
+            const linhas = r.dados.formulario?.edicao_venda?.linhas ?? [];
+            const mesmaLinha = l => cotada.dados.linhas.some(q => q.catalogo_item_id === l.catalogo_item_id
+                && q.preco_unitario_centavos === l.preco_unitario_centavos && q.subtotal_centavos === l.subtotal_centavos);
+            if (!revisada || revisada.total_centavos !== total || linhas.length !== carrinho.length || !linhas.every(mesmaLinha)) {
+                setAtualizacao(n => n + 1);
+                falhar(['Confira os valores atualizados e finalize novamente.']);
+                return;
+            }
             token.current = r.dados.token;
             if (r.dados.formulario?.reautenticar) { setErroPin(''); setPedindoPin(true); return; }
             await confirmar(null);
-        } catch (e) { setProblemas([e.message || 'Não foi possível concluir. A venda pode ter sido processada; confira em Vendas antes de tentar de novo.']); } finally { setFinalizando(false); }
+        } catch (e) { setProblemas([e.message || 'Não foi possível concluir. A venda pode ter sido processada; confira em Vendas antes de tentar de novo.']); } finally { enviando.current = false; setFinalizando(false); }
     }
 
     async function confirmar(credenciais) {
@@ -236,12 +252,15 @@ export default function NovaVenda({ categorias = [] }) {
         if (c.dados?.tipo === 'resultado_escrita') {
             const venda = c.dados.resultado;
             const mensagem = c.dados.mensagem ?? 'Venda registrada.';
-            const trocoC = pagamento === 'dinheiro' && recebidoC > total ? recebidoC - total : 0;
-            proposta.current = null; // consumida pela venda: nada a cancelar
+            const trocoC = pagamento === 'dinheiro' && saldo > 0 && Number(venda?.total_centavos) === total ? saldo : 0;
             zerar();
             setConcluida({ mensagem, id: venda?.id ?? null, paga: venda?.status === 'paga', troco: trocoC });
             window.scrollTo({ top: 0 }); setTimeout(() => campo.current?.focus(), 0);
             return;
+        }
+        if (c.dados?.codigo === 'AI_STATE_CHANGED') {
+            setAtualizacao(n => n + 1);
+            token.current = null;
         }
         if (c.dados?.proposta_aberta) {
             if (typeof c.dados.token === 'string' && c.dados.token) token.current = c.dados.token;
@@ -258,16 +277,17 @@ export default function NovaVenda({ categorias = [] }) {
     }
 
     async function autorizarComPin() {
-        if (finalizando || restantePin > 0 || !autorizacao.current?.validar()) return;
+        if (enviando.current || restantePin > 0 || !autorizacao.current?.validar()) return;
+        enviando.current = true;
         setFinalizando(true);
-        try { await confirmar(autorizacao.current.consumir()); } catch (e) { setPedindoPin(false); setProblemas([e.message || 'Não foi possível confirmar.']); } finally { setFinalizando(false); }
+        try { await confirmar(autorizacao.current.consumir()); } catch (e) { setPedindoPin(false); setProblemas([e.message || 'Não foi possível confirmar.']); } finally { enviando.current = false; setFinalizando(false); }
     }
 
     // Atalhos: F2 finaliza, F3 abre a busca de produto.
     useEffect(() => {
         const aoTeclar = (e) => {
             if (e.key === 'F2') { e.preventDefault(); finalizar(); }
-            if (e.key === 'F3') { e.preventDefault(); setBuscando(true); }
+            if (e.key === 'F3' && !enviando.current && !pedindoPin) { e.preventDefault(); setBuscando(true); }
         };
         window.addEventListener('keydown', aoTeclar);
         return () => window.removeEventListener('keydown', aoTeclar);
@@ -286,7 +306,7 @@ export default function NovaVenda({ categorias = [] }) {
             {concluida.id && concluida.paga && <a href={`/vendas/${concluida.id}/recibo`} target="_blank" rel="noopener">Ver recibo</a>}
             {' '}<span>Pronto para a próxima venda.</span></Aviso>}
 
-        <div className="pdv">
+        <div className="pdv" inert={finalizando || pedindoPin}>
             <div className="pdv__entrada">
                 <label htmlFor="pdv-codigo">Código ou nome do produto</label>
                 <div className="pdv__linha">
@@ -314,7 +334,7 @@ export default function NovaVenda({ categorias = [] }) {
                     ? <p className="vazio">Venda vazia. Digite um código ou use "Buscar produto".</p>
                     : <div className="tabela-rolagem pdv__itens" tabIndex={0} role="region" aria-label="Itens da venda"><table>
                         <thead><tr><th scope="col">Cód.</th><th scope="col">Item</th><th scope="col" className="num">Unit.</th><th scope="col">Qtd.</th><th scope="col">Desconto</th><th scope="col" className="num">Subtotal</th><th scope="col"><span className="sr-only">Ação</span></th></tr></thead>
-                        <tbody>{carrinho.map((l) => <LinhaDoCarrinho key={l.id} l={l} mudar={mudar} somar={somar} mudarQuantidade={mudarQuantidade} remover={remover} bloqueado={finalizando} erros={erros} limparErro={limparErro} />)}</tbody>
+                        <tbody>{carrinho.map((l) => <LinhaDoCarrinho key={l.id} l={l} precos={cotada?.dados?.linhas.find(item => item.catalogo_item_id === l.id)} mudar={mudar} somar={somar} mudarQuantidade={mudarQuantidade} remover={remover} bloqueado={finalizando} erros={erros} limparErro={limparErro} />)}</tbody>
                     </table></div>}
             </div>
 
@@ -340,20 +360,21 @@ export default function NovaVenda({ categorias = [] }) {
                 </div>
 
                 <div className="pdv__soma">
-                    <span className="pdv__rotulo">Total estimado</span>
-                    <strong className="pdv__valor">{reais(total)}</strong>
+                    <span className="pdv__rotulo">Total da venda</span>
+                    <strong className="pdv__valor">{total == null ? '—' : reais(total)}</strong>
                     <span className="pdv__rotulo">{carrinho.length} {carrinho.length === 1 ? 'item' : 'itens'} · {unidades} {unidades === 1 ? 'unidade' : 'unidades'}</span>
                 </div>
 
                 {pagamento === 'dinheiro' && <div className="valor-tipo">
                     <label htmlFor="pdv-recebido">Valor recebido (R$)</label>
                     <input id="pdv-recebido" inputMode="decimal" maxLength={12} pattern={NUMERO} value={recebido} onChange={(e) => setRecebido(e.target.value)} />
-                    {recebido !== '' && <small>{recebidoC >= total ? <strong>Troco: {reais(recebidoC - total)}</strong> : `Faltam ${reais(total - recebidoC)}`}</small>}
+                    {saldo != null && <small>{saldo >= 0 ? <strong>Troco: {reais(saldo)}</strong> : `Faltam ${reais(-saldo)}`}</small>}
                 </div>}
 
+                {cotada?.erro && <Aviso tipo="erro" role="alert">{cotada.erro} <Botao onClick={() => setAtualizacao(n => n + 1)}>Consultar novamente</Botao></Aviso>}
                 {problemas.length > 0 && <Aviso tipo="erro" role="alert">{problemas.map((p, i) => <span key={i} style={{ display: 'block' }}>{p}</span>)}</Aviso>}
                 <small>O servidor recalcula o preço e confere estoque e desconto ao finalizar.</small>
-                <Botao variante="primario" disabled={carrinho.length === 0 || finalizando} onClick={finalizar}>{finalizando ? 'Finalizando…' : 'Finalizar venda (F2)'}</Botao>
+                <Botao variante="primario" disabled={carrinho.length === 0 || total == null || finalizando || pedindoPin} onClick={finalizar}>{finalizando ? 'Finalizando…' : 'Finalizar venda (F2)'}</Botao>
                 {carrinho.length > 0 && <Botao variante="secundario" disabled={finalizando} onClick={() => { zerar(); campo.current?.focus(); }}>Limpar venda</Botao>}
             </aside>
         </div>
@@ -371,17 +392,15 @@ export default function NovaVenda({ categorias = [] }) {
 }
 
 // Uma linha do cupom, com o desconto (valor + símbolo) e, se preciso, o preço e os motivos na linha de baixo.
-function LinhaDoCarrinho({ l, mudar, somar, mudarQuantidade, remover, bloqueado, erros, limparErro }) {
+function LinhaDoCarrinho({ l, precos, mudar, somar, mudarQuantidade, remover, bloqueado, erros, limparErro }) {
     const erroDe = (k) => erros[`${k}:${l.id}`];
     const marca = (k) => ({ className: erroDe(k) ? 'campo-invalido' : undefined, 'aria-invalid': erroDe(k) ? true : undefined, 'data-erro': erroDe(k) ? '1' : undefined });
     const [precoAberto, setPrecoAberto] = useState(false);
     const mudouPreco = l.novoPreco !== '' && Math.round(num(l.novoPreco) * 100) !== l.preco;
     const comDesconto = !mudouPreco && l.aceita && /[1-9]/.test(l.descValor);
-    const unit = mudouPreco ? Math.round(num(l.novoPreco) * 100) : l.preco;
-    const bruto = unit * l.quantidade;
     return <>
         <tr>
-            <td>{l.codigo}</td><td>{l.nome}</td><td className="num">{reais(unit)}</td>
+            <td>{l.codigo}</td><td>{l.nome}</td><td className="num">{precos ? reais(precos.preco_unitario_centavos) : '—'}</td>
             <td className="pdv__qtdcol">
                 <button type="button" className="pdv__passo" aria-label={`Diminuir ${l.nome}`} disabled={bloqueado} onClick={() => somar(l.id, -1)}>−</button>
                 <input type="number" className="pdv__qtd" min={1} max={100000} value={l.quantidade} disabled={bloqueado} aria-label={`Quantidade de ${l.nome}`} onChange={(e) => mudarQuantidade(l.id, e.target.value)} />
@@ -394,7 +413,7 @@ function LinhaDoCarrinho({ l, mudar, somar, mudarQuantidade, remover, bloqueado,
                 </span>
                 : <small>{mudouPreco ? 'Preço mudado' : 'Sem desconto'}</small>}
                 <button type="button" className="pdv__link" disabled={bloqueado} onClick={() => setPrecoAberto((v) => !v)}>{precoAberto ? 'fechar preço' : 'alterar preço'}</button></td>
-            <td className="num">{reais(bruto)}</td>
+            <td className="num">{precos ? reais(precos.subtotal_centavos) : '—'}</td>
             <td><Botao variante="fantasma" aria-label={`Tirar ${l.nome} da venda`} disabled={bloqueado} onClick={() => remover(l.id)}>Tirar</Botao></td>
         </tr>
         {(precoAberto || mudouPreco || comDesconto || erroDe('preco') || erroDe('desc_motivo') || erroDe('preco_motivo')) && <tr className="pdv__ajuste">

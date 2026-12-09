@@ -1,6 +1,6 @@
 # Roteiro da demo para a banca — 15 a 20 min (rascunho)
 
-Contas do seed (domínio `@clinica.sentinel.br`; a senha vem da `DEMO_SENHA` do `.env`; senha de testes anotada pelo Lucas em 26/11, dado de simulação: `Sentinel@2026`): `vet1` (dono), `vet2` (veterinário), `recepcao1`, `estetica1` (atendente), `vendas1` (vendedor), `administracao` (admin).
+Contas do seed (domínio `@clinica.sentinel.br`; a senha vem da `DEMO_SENHA` do `.env`; senha de testes anotada pelo Lucas em 26/11, dado de simulação: `[ocultado]`): `vet1` (dono), `vet2` (veterinário), `recepcao1`, `estetica1` (atendente), `vendas1` (vendedor), `administracao` (admin).
 E-mails completos (11 contas): `vet1@`, `vet2@`, `vet3@`, `recepcao1@`, `recepcao2@`, `recepcao3@`, `estetica1@`, `estetica2@`, `vendas1@`, `vendas2@` e `administracao@`, todos seguidos de `clinica.sentinel.br`.
 PIN de teste do supervisor responsável do setor (simulação, anotado pelo Lucas em 26/11): `estetica1_262096`.
 PIN de teste do supervisor de vendas (simulação, anotado pelo Lucas em 26/11): `Vendas1_865872`.

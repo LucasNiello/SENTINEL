@@ -64,7 +64,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         }
         if (chave === 'pets') {
             if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar pet' }); }
-            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Arquivar pet' });
+            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Inativar pet' });
         }
         if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
         return extras;
@@ -80,8 +80,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         <header className="page-header cad-cabecalho">
             <p className="eyebrow">{titulo === 'Lixeira' ? 'Gestão de registros' : 'Organização'}</p>
             <h1>{titulo}</h1>
-            <p className="intro">{ehCadastro ? 'Consulte e organize seus registros. Toda alteração passa por revisão e confirmação.' :
-                'Consulte os registros removidos. Restaurar ou excluir definitivamente exige revisão e reautenticação.'}</p>
+            <p className="intro">{intro}</p>
             {ehCadastro && entidade.criar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir(entidade.criar)}>
                 <IconeCadastro tipo="novo" />{tipo[0]}</Botao>}
         </header>
@@ -118,7 +117,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             abrirFormulario={(tool, id) => abrir(tool, { id })} />}
         <div id="historico" aria-live="polite">
             {consulta && <TabelaConsulta key={`${chave}-${consulta.exportar ?? ''}-${consulta.resultado.length}`} cadastro={cadastro} consulta={consulta} ocupado={ocupado} abrirFormulario={(tool, id) => abrir(tool, { id })}
-                adicionar={(texto) => setAviso(texto)} prepararPedido={() => {}} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} />}
+                adicionar={(texto) => setAviso(texto)} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} />}
             {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         </div>
     </Workspace>;

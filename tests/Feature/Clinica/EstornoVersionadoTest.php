@@ -36,7 +36,7 @@ class EstornoVersionadoTest extends TestCase
         $c = $s->abrir($this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(['preco_centavos' => 101]))->id, self::T);
         $s->adicionarItem($c->id, $this->produto(['setor' => 'clinica', 'categoria' => 'farmacia', 'preco_centavos' => 103])->id, 3, self::T);
         $s->editarItens($c->id, ['versao' => $s->editor($c->id, self::T)['versao'], 'linhas' => [], 'novos' => [],
-            'desconto_tipo' => 'percentual', 'desconto_valor' => '10', 'desconto_motivo' => 'Teste'], self::T, null, auth()->id());
+            'desconto_tipo' => 'percentual', 'desconto_valor' => '10', 'desconto_motivo' => 'Teste'], self::T, autorizadorId: auth()->id());
         $s->fechar($c->id, self::T);
 
         return $this->receberCobrancaAtual($s, $c->id, 'pix', self::T);
@@ -75,12 +75,11 @@ class EstornoVersionadoTest extends TestCase
         $segundo['plano_ref'] = $forjarReferencia
             ? app(\App\Services\AiAgentService::class)->referenciaDoPlano('estornar_cobranca', ['id' => $c->id, ...$segundo['valores']])
             : null;
-        // 07/12: o estado que mudou entre as duas propostas é pego primeiro pela conferência do Confirmar (AI_STATE_CHANGED); a comparação
-        // do plano sob trava no service (PlanoEstorno::conferir) é a segunda barreira e tem teste próprio abaixo.
-        $this->postJson('/agente/confirmar', $segundo)->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
+        $this->postJson('/agente/confirmar', $segundo)->assertStatus(422)
+            ->assertJsonPath('codigo', 'AI_STATE_CHANGED');
         $this->assertSame($antes, [$c->fresh()->toArray(), $c->itens()->get()->toArray(), Estorno::all()->toArray(), EstornoItem::all()->toArray(),
             DB::table('catalogo_itens')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all(), AuditLog::where('resultado', 'sucesso')->get()->toArray()]);
-        $this->assertSame(1, AuditLog::where('tool', 'estornar_cobranca')->whereIn('resultado', ['recusado', 'revisao_com_erro'])->count());
+        $this->assertSame(1, AuditLog::where('tool', 'estornar_cobranca')->where('resultado', \App\Services\AuditoriaService::REVISAO_COM_ERRO)->count());
         $novo = $this->revisada($c, $caminho, 'R$ 0,93');
         $this->postJson('/agente/confirmar', $novo)->assertOk();
         $this->assertSame([92, 93], Estorno::orderBy('id')->pluck('valor_centavos')->all());

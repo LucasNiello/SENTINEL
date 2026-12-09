@@ -158,6 +158,26 @@ class PropostaPersistenteTest extends TestCase
         $this->telaDoAgente()->assertInertia(fn ($p) => $p->count('historico', 0)->count('propostas', 0));
     }
 
+    public function test_salvar_e_nova_conversa_tem_um_unico_desfecho_em_ambas_as_ordens(): void
+    {
+        $this->cobranca();
+        $abrir = fn () => $this->comando('registrar_venda', [
+            'itens' => [['catalogo_item_id' => $this->produto->id, 'quantidade' => 1]],
+            'forma_pagamento' => 'pix',
+        ])->assertOk()->json('proposta');
+        $cancelada = $abrir();
+        $this->postJson('/agente/nova')->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $cancelada])->assertUnprocessable();
+
+        $concluida = $abrir();
+        $this->postJson('/agente/confirmar', ['proposta' => $concluida, 'valores' => ['forma_pagamento' => 'pix']])->assertOk();
+        $this->postJson('/agente/nova')->assertOk();
+
+        $desfechos = AuditLog::where('tool', 'registrar_venda')->whereIn('resultado', ['cancelado', 'sucesso'])
+            ->orderBy('id')->pluck('resultado')->all();
+        $this->assertSame(['cancelado', 'sucesso'], $desfechos);
+    }
+
     public function test_sair_cancela_e_audita_todas(): void
     {
         $c = $this->cobranca();
@@ -272,7 +292,7 @@ class PropostaPersistenteTest extends TestCase
         $this->assertSame('fechada', $c->fresh()->status);
         $this->assertSame(1, PropostaAberta::count());
 
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => ['forma_pagamento' => 'pix']])->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'revisao_financeira' => $r->json('formulario.revisao_financeira'), 'valores' => ['forma_pagamento' => 'pix']])->assertOk();
         $this->assertSame('paga', $c->fresh()->status);
     }
 

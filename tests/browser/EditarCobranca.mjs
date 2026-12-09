@@ -35,8 +35,8 @@ const errors = []; page.on('pageerror', e => errors.push(e.message));
 const calls = [];
 const card = () => page.getByRole('region', { name: 'Confirmação de ação' }).last();
 const editor = { versao: 'a'.repeat(64), linhas: [
-    { item_id: 1, descricao: 'Consulta', quantidade: 1, clinico: false },
-    { item_id: 2, descricao: 'Vacina aplicada', quantidade: 2, clinico: true },
+    { item_id: 1, descricao: 'Consulta', quantidade: 1, preco_unitario_centavos: 15000, clinico: false },
+    { item_id: 2, descricao: 'Vacina aplicada', quantidade: 2, preco_unitario_centavos: 10000, clinico: true },
 ], catalogo: [{ id: 3, nome_comercial: 'Produto avulso' }] };
 const proposal = { tipo: 'confirmacao_pendente', proposta: '11111111-1111-4111-8111-111111111111', tool: 'editar_cobranca',
     risco: 'escrita', passo_unico: true, segurar: false, formulario: { titulo: 'Editar cobrança #1', campos: [],
@@ -86,7 +86,8 @@ try {
     assert.equal(calls.filter(c => c.action === 'confirmar').length, 2, 'one failed attempt and one confirmation');
     const sent = calls.at(-1).body.valores;
     assert.equal(sent.linhas[0].quantidade, '3');
-    assert.deepEqual(sent.linhas[1], { item_id: 2, quantidade: '2', remover: true, motivo: 'Isenção financeira' });
+    assert.deepEqual(sent.linhas[1], { item_id: 2, quantidade: '2', remover: true, motivo: 'Isenção financeira',
+        preco: '100,00', preco_motivo: '', desc_tipo: 'reais', desc_valor: '', desc_motivo: '' });
     assert.deepEqual(sent.novos, [{ catalogo_item_id: '3', quantidade: '2' }]);
     assert.equal(sent.versao, editor.versao);
     await noOverflow(); assert.deepEqual(errors, []);

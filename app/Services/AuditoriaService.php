@@ -65,7 +65,7 @@ class AuditoriaService
         // tabela da entidade; aqui basta provar que a ação ocorreu e permitir conferência. Vale
         // para todo resultado (sucesso, erro, recusado, negado, cancelado, expirado) e para os
         // dois lados (proposto e confirmado), pois este é o ponto único de gravação.
-        $parametros = self::mascararCamposSensiveis($parametros);
+        $parametros = self::mascararCamposSensiveis($parametros, documentoDaVenda: $tool === 'registrar_venda');
         // Campos que a assinatura não carrega (ver DetalhesAuditoria). Lidos do contêiner, e não
         // recebidos no construtor, para valer em qualquer instância deste service.
         $detalhes = app(DetalhesAuditoria::class)->atuais();
@@ -87,8 +87,8 @@ class AuditoriaService
             // RF03: liga as linhas de um mesmo lote (uma por item); nulo fora de lote.
             'lote_id' => $detalhes['lote_id'] ?? null,
             'parametros' => $parametros,
-            'parametros_propostos' => is_array($propostos) ? self::mascararCamposSensiveis($propostos) : null,
-            'valores_anteriores' => is_array($anteriores) ? self::mascararCamposSensiveis($anteriores) : null,
+            'parametros_propostos' => is_array($propostos) ? self::mascararCamposSensiveis($propostos, documentoDaVenda: $tool === 'registrar_venda') : null,
+            'valores_anteriores' => is_array($anteriores) ? self::mascararCamposSensiveis($anteriores, documentoDaVenda: $tool === 'registrar_venda') : null,
             'tempo_ia_ms' => $detalhes['tempo_ia_ms'] ?? null,
             'resultado' => $resultado,
             'mensagem' => $mensagem === null ? null : Str::limit($mensagem, 250, ''),
@@ -108,9 +108,12 @@ class AuditoriaService
      * @param  array<string|int, mixed>  $parametros
      * @return array<string|int, mixed>
      */
-    public static function mascararCamposSensiveis(array $parametros, array $deixarEmClaro = []): array
+    public static function mascararCamposSensiveis(array $parametros, array $deixarEmClaro = [], bool $documentoDaVenda = false): array
     {
-        return collect($parametros)->map(function ($valor, $campo) use ($deixarEmClaro) {
+        return collect($parametros)->map(function ($valor, $campo) use ($deixarEmClaro, $documentoDaVenda) {
+            if ($documentoDaVenda && $campo === 'documento') {
+                return \App\Support\Documento::mascarar($valor);
+            }
             $metodo = self::MASCARAS[$campo] ?? null;
 
             if ($metodo !== null) {
@@ -118,7 +121,7 @@ class AuditoriaService
             }
 
             // Também dentro das listas e objetos aninhados (ex.: os itens de uma venda): CPF ali não fica em claro.
-            return is_array($valor) ? self::mascararCamposSensiveis($valor, $deixarEmClaro) : $valor;
+            return is_array($valor) ? self::mascararCamposSensiveis($valor, $deixarEmClaro, $documentoDaVenda) : $valor;
         })->all();
     }
 

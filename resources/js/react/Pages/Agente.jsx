@@ -82,7 +82,7 @@ export default function Agente({ historico = [], propostas = [] }) {
     // Tabela de um registro recém-gravado: a frase da consulta (se veio) e a tabela, como na consulta inicial.
     const adicionarTabela = (dados) => setMensagens((atuais) => [...atuais, ...(typeof dados.frase === 'string' && dados.frase ? [{ texto: dados.frase, classe: 'msg--agente' }] : []), { consulta: dados }]);
 
-    async function abrirFormulario(tool, id, tutorId = null) {
+    async function abrirFormulario(tool, id, tutorId) {
         if (requisicao.current) return;
         const controller = new AbortController();
         requisicao.current = controller;

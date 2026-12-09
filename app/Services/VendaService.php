@@ -465,9 +465,9 @@ class VendaService
      *
      * @param  array<int, array{item_id: mixed, quantidade: mixed}>  $itens
      */
-    public function estornar(int $vendaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = []): Venda
+    public function estornar(int $vendaId, string $motivo, int $solicitanteId, int $autorizadorId, int $tenantId, bool $autorizacaoConferida, string $modo = 'tudo', array $itens = [], ?array $planoRevisado = null): Venda
     {
-        return DB::transaction(function () use ($vendaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens) {
+        return DB::transaction(function () use ($vendaId, $motivo, $solicitanteId, $autorizadorId, $tenantId, $autorizacaoConferida, $modo, $itens, $planoRevisado) {
             $venda = Venda::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($vendaId);
 
             if (! $autorizacaoConferida) {
@@ -479,6 +479,7 @@ class VendaService
 
             [$motivo, $solicitante, $autorizador] = $this->conferirQuemEstorna($venda->setor, $motivo, $solicitanteId, $autorizadorId, $tenantId, 'venda');
             $plano = $this->planoDaVenda($venda, $modo, $itens, travar: true);
+            \App\Support\PlanoEstorno::conferir($plano, $planoRevisado);
 
             $estorno = $this->gravarEstorno('venda_id', $venda->id, $plano, $motivo, $solicitante->id, $autorizador->id, $tenantId);
             if ($plano['esgota']) {

@@ -11,6 +11,8 @@ use App\Models\Tutor;
 use App\Models\Venda;
 use App\Exceptions\RegraDeNegocioException;
 use App\Services\AgendaService;
+use App\Services\VendaService;
+use App\Support\Dinheiro;
 use App\Services\AiAgentService;
 use App\Services\AuditoriaService;
 use App\Services\DetalhesAuditoria;
@@ -339,6 +341,46 @@ class ClinicaTelasController extends Controller
 
         return Front::tela('clinica.financeiro', 'NovaVenda', [
             'categorias' => collect($setores)->flatMap(fn (string $s) => \App\Models\CatalogoItem::CATEGORIAS[$s])->unique()->values()->all(),
+        ]);
+    }
+
+    /** Cotação do carrinho sem criar proposta. A prévia do service sempre desfaz a transação. */
+    public function previaVenda(Request $request, VendaService $vendas)
+    {
+        abort_unless($this->contexto->dominio() === 'clinica', 404);
+        abort_unless($this->agente->podeExecutar('consultar_vendas') && $this->agente->podeExecutar('registrar_venda'), 403);
+        $dados = $request->validate([
+            'itens' => 'required|array|list|min:1|max:20',
+            'itens.*' => 'array:catalogo_item_id,quantidade',
+            'itens.*.catalogo_item_id' => 'required|integer|min:1|distinct',
+            'itens.*.quantidade' => 'required|integer|between:1,100000',
+            'ajustes' => 'sometimes|array|list|max:20',
+            'ajustes.*' => 'array:catalogo_item_id,preco,preco_motivo,desc_tipo,desc_valor,desc_motivo',
+            'ajustes.*.catalogo_item_id' => 'required|integer|min:1|distinct',
+            'ajustes.*.preco' => 'nullable|string|max:12',
+            'ajustes.*.preco_motivo' => 'nullable|string|max:200',
+            'ajustes.*.desc_tipo' => 'nullable|in:reais,percentual',
+            'ajustes.*.desc_valor' => 'nullable|string|max:12',
+            'ajustes.*.desc_motivo' => 'nullable|string|max:200',
+            'geral' => 'nullable|array:tipo,valor,motivo',
+            'geral.tipo' => 'nullable|in:reais,percentual',
+            'geral.valor' => 'nullable|string|max:12',
+            'geral.motivo' => 'nullable|string|max:200',
+            'recebido' => ['nullable', 'string', 'regex:/^\d{1,9}([,.]\d{1,2})?$/'],
+        ]);
+        try {
+            $previa = $vendas->previa($dados['itens'], $this->contexto->usuario()->id, null, $this->contexto->tenantId(),
+                ajustes: $dados['ajustes'] ?? [], geral: isset($dados['geral']['valor']) ? $dados['geral'] : null);
+        } catch (RegraDeNegocioException $e) {
+            return response()->json(['mensagem' => $e->getMessage()], 422);
+        }
+
+        $recebido = Dinheiro::paraCentavos($dados['recebido'] ?? null);
+
+        return response()->json([
+            'total_centavos' => $previa['total_centavos'],
+            'linhas' => $previa['linhas'],
+            'saldo_centavos' => $recebido === null ? null : $recebido - $previa['total_centavos'],
         ]);
     }
 

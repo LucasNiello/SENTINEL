@@ -91,7 +91,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
             'catalogo' => [
                 'model' => CatalogoItem::class, 'tipo' => 'CatalogoItem', 'campoNome' => 'nome_comercial',
                 'consultar' => 'consultar_catalogo', 'criar' => 'criar_item_catalogo', 'atualizar' => 'atualizar_item_catalogo',
-                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'alerta'],
+                'colunas' => ['id', 'nome_comercial', 'setor', 'categoria', 'tipo', 'preco_centavos', 'estoque', 'controla_estoque', 'permite_desconto', 'inativado_em', 'alerta'],
                 'criarDados' => fn () => ['tipo' => 'produto', 'setor' => 'petshop', 'categoria' => 'racao', 'nome_comercial' => 'Ração premium 10 kg',
                     'preco_centavos' => 21000, 'cobranca_por' => 'unidade', 'controla_estoque' => 'sim', 'estoque' => 15],
                 'semNada' => ['tipo' => 'servico', 'setor' => 'clinica', 'categoria' => 'consulta', 'nome_comercial' => 'Consulta simples', 'preco_centavos' => 15000,
@@ -107,7 +107,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
                 ],
                 'propriedadesCriar' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque', 'estoque', 'permite_desconto'],
                 'obrigatorios' => ['tipo', 'setor', 'categoria', 'nome_comercial', 'preco_centavos', 'cobranca_por', 'controla_estoque'],
-                'papelSemEscrita' => 'recepcao', // o catálogo (preços) é só do dono
+                'papelSemEscrita' => 'leitura', // papel legado não opera o catálogo
             ],
         };
     }
@@ -264,7 +264,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
     public function test_quem_pode_criar_cria_e_quem_nao_pode_e_negado(string $chave): void
     {
         $f = $this->ficha($chave);
-        $permitido = $f['papelSemEscrita'] === null ? 'veterinario' : 'dono';
+        $permitido = $chave === 'catalogo' ? 'recepcao' : 'veterinario';
 
         $this->logarComo($permitido, self::T);
         $this->confirmar($this->propor($this->valor($f['semNada']), $f['criar']))->assertOk();
@@ -273,10 +273,9 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
         if ($f['papelSemEscrita'] !== null) {
             $this->logarComo($f['papelSemEscrita'], self::T);
             $this->comando($f['criar'], $this->valor($f['semNada']))->assertStatus(403)->assertJsonPath('tipo', 'negado')->assertJsonMissingPath('token');
-            $this->comando($f['consultar'])->assertOk(); // o papel continua consultando
-
             $log = AuditLog::query()->where('resultado', 'negado')->latest('id')->first();
             $this->assertSame([$f['criar'], false, $f['papelSemEscrita']], [$log->tool, $log->permitido, $log->papel]);
+            $this->comando($f['consultar'])->assertForbidden();
             $this->assertSame(1, $f['model']::count());
         }
     }

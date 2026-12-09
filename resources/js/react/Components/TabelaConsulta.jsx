@@ -35,8 +35,8 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
     const acao = selecao ? (ACOES_EM_LOTE[selecao.url] ?? { verbo: 'aplicar a ação em', singular: 'registro', plural: 'registros', botao: selecao.rotulo || 'Confirmar', feito: 'feito' }) : null;
     // Sem cabeçalhos explícitos, usar apenas chaves realmente recebidas.
     const colunas = consulta.colunas?.length ? consulta.colunas
-        : [...new Set(linhas.flatMap((linha) => Object.keys(linha)))].filter((nome) => !['acao', 'destaque', 'bloqueado'].includes(nome));
-    const temAcoes = !!consulta.editar || linhas.some((linha) => linha.acao?.tool || typeof linha.pedido === 'string' || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length);
+        : [...new Set(linhas.flatMap((linha) => Object.keys(linha)))].filter((nome) => !['acao', 'destaque', 'bloqueado', 'sem_acao'].includes(nome));
+    const temAcoes = linhas.some(linha => !linha.sem_acao && (consulta.editar || linha.acao?.tool || (prepararPedido && typeof linha.pedido === 'string') || linkDaLinha?.(linha) || acoesExtras?.(linha)?.length));
 
     // Seleção em lote (25/11): nada é gravado ao marcar. O envio leva só os ids marcados; o servidor só aceita os da lista.
     const [marcados, setMarcados] = useState(() => new Set());
@@ -162,10 +162,10 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
                             </label></td>}
                             {colunas.map((coluna) => <td key={coluna} style={{ whiteSpace: 'pre-wrap' }}>{celula(linha, coluna)}</td>)}
                             {temAcoes && <td className="col-acao">
-                                {tool && <button type="button" className={`btn-editar-linha${tool.startsWith('excluir_definitivo_') ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(tool, linha.id)}>{rotulo}</button>}
-                                {(() => { const l = Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null; return l ? <a className="btn-editar-linha" href={l.href}>{l.rotulo}</a> : null; })()}
-                                {(acoesExtras?.(linha) ?? []).map((a) => <button key={a.tool} type="button" className={`btn-editar-linha${a.perigo ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${a.rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(a.tool, linha.id)}>{a.rotulo}</button>)}
-                                {typeof linha.pedido === 'string' && <button type="button" className="btn-editar-linha" disabled={ocupado} aria-label={`Pedir ao agente o que a mensagem ${linha.id} pede`} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
+                                {!linha.sem_acao && tool && <button type="button" className={`btn-editar-linha${tool.startsWith('excluir_definitivo_') ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(tool, linha.id)}>{rotulo}</button>}
+                                {(() => { const l = !linha.sem_acao && Number.isInteger(linha.id) ? linkDaLinha?.(linha) : null; return l ? <a className="btn-editar-linha" href={l.href}>{l.rotulo}</a> : null; })()}
+                                {!linha.sem_acao && (acoesExtras?.(linha) ?? []).map((a) => <button key={a.tool} type="button" className={`btn-editar-linha${a.perigo ? ' btn-danger' : ''}`} disabled={ocupado} aria-label={`${a.rotulo} registro #${linha.id}`} onClick={() => abrirFormulario(a.tool, linha.id)}>{a.rotulo}</button>)}
+                                {!linha.sem_acao && prepararPedido && typeof linha.pedido === 'string' && <button type="button" className="btn-editar-linha" disabled={ocupado} aria-label={`Pedir ao agente o que a mensagem ${linha.id} pede`} onClick={() => prepararPedido(linha.pedido)}>Pedir ao agente</button>}
                             </td>}
                         </tr>;
                     })}</tbody>

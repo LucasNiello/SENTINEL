@@ -37,7 +37,7 @@ if (! $worker && ! mkdir($scratch)) {
 foreach (['APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(str_repeat('x', 32)),
     'DB_CONNECTION' => 'mysql', 'DB_HOST' => '127.0.0.1', 'DB_PORT' => (string) $port,
     'DB_DATABASE' => $database, 'DB_USERNAME' => 'root', 'DB_PASSWORD' => '', 'DB_URL' => '',
-    'CACHE_STORE' => 'database', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync',
+    'CACHE_STORE' => 'database', 'SESSION_DRIVER' => 'array', 'SESSION_ENCRYPT' => 'false', 'QUEUE_CONNECTION' => 'sync',
     'MAIL_MAILER' => 'array', 'LOG_CHANNEL' => 'stderr', 'BCRYPT_ROUNDS' => '4',
     'APP_CONFIG_CACHE' => $scratch.'/config.php', 'APP_ROUTES_CACHE' => $scratch.'/routes.php',
     'APP_EVENTS_CACHE' => $scratch.'/events.php', 'SENTINEL_FRONT' => 'blade'] as $key => $value) {
@@ -74,7 +74,8 @@ final class MysqlScenario extends TestCase
 
     public function owner(): User
     {
-        $u = $this->comPin($this->usuarioClinica('dono'));
+        $u = $this->usuarioClinica('dono');
+        $u = $this->comPin($u, (string) (482915 + $u->id));
         $this->actingAs($u);
 
         return $u;
@@ -95,7 +96,7 @@ final class MysqlScenario extends TestCase
     {
         $s = app(CobrancaService::class);
         $s->editarItens($c->id, ['versao' => $s->editor($c->id, self::T)['versao'], 'linhas' => [], 'novos' => [],
-            'desconto_tipo' => 'percentual', 'desconto_valor' => $value, 'desconto_motivo' => 'Teste fictício'], self::T);
+            'desconto_tipo' => 'percentual', 'desconto_valor' => $value, 'desconto_motivo' => 'Teste fictício'], self::T, autorizadorId: auth()->id());
     }
 
     public function product(): CatalogoItem
@@ -117,15 +118,21 @@ final class MysqlScenario extends TestCase
         check($r->status() === 200, 'Review failed: '.$r->getContent());
 
         return ['body' => [$path => $path === 'token' ? $r->json('token') : $p, 'valores' => $values,
-            'email_admin' => auth()->user()->email, 'senha_admin' => '482915'],
+            'email_admin' => auth()->user()->email, 'senha_admin' => (string) (482915 + auth()->id())],
             'session' => app('session')->all(), 'user' => auth()->id(), 'summary' => $r->json('formulario.resumo')];
     }
 
     public function confirm(array $request): array
     {
         $this->actingAs(User::findOrFail($request['user']));
-        $this->withSession($request['session']);
-        $r = $this->postJson('/agente/confirmar', $request['body']);
+        if (isset($request['session_id'])) {
+            config(['session.driver' => 'database']);
+            app('session')->forgetDrivers();
+            $this->withCredentials()->withCookie(config('session.cookie'), $request['session_id']);
+        } else {
+            $this->withSession($request['session']);
+        }
+        $r = $this->postJson($request['url'] ?? '/agente/confirmar', $request['body']);
 
         return ['status' => $r->status(), 'body' => $r->json()];
     }
@@ -200,6 +207,87 @@ function parallel(MysqlScenario $test, array $requests, string $table, int $id, 
     return $results;
 }
 
+/** Two tabs share the same persisted session across separate HTTP kernels and DB connections. */
+function conversationRace(MysqlScenario $test, ?string $winner): void
+{
+    global $database, $port, $scratch;
+    $product = $test->product();
+    $items = [['catalogo_item_id' => $product->id, 'quantidade' => 1]];
+    $form = $test->postJson('/agente/formulario', ['tool' => 'registrar_venda', 'itens' => $items, 'chat' => true]);
+    check($form->status() === 200, 'Could not open chat card');
+    $proposal = $form->json('proposta');
+    $manual = $test->postJson('/agente/formulario', ['tool' => 'registrar_venda', 'itens' => $items])->json('proposta');
+    $session = app('session')->all();
+    $user = auth()->id();
+    $sessionId = \Illuminate\Support\Str::random(40);
+    DB::table('sessions')->insert([
+        'id' => $sessionId, 'user_id' => $user, 'payload' => base64_encode(json_encode($session, JSON_THROW_ON_ERROR)), 'last_activity' => time(),
+    ]);
+    $tab = ['session_id' => $sessionId, 'user' => $user];
+    $save = $tab + ['body' => ['proposta' => $proposal, 'valores' => ['forma_pagamento' => 'pix']]];
+    $new = $tab + ['url' => '/agente/nova', 'body' => []];
+    $stock = $product->fresh()->estoque;
+    $sales = DB::table('vendas')->count();
+    $audit = AuditLog::where('tool', 'registrar_venda')->whereIn('resultado', ['sucesso', 'cancelado'])->max('id') ?? 0;
+
+    $tag = bin2hex(random_bytes(4));
+    $workers = [];
+    foreach (['save' => $save, 'new' => $new] as $name => $request) {
+        $file = "$scratch/$tag-$name";
+        $gate = $winner === $name;
+        $timeout = false;
+        file_put_contents($file.'.json', json_encode(compact('database', 'port', 'scratch', 'request', 'file', 'gate', 'timeout'), JSON_THROW_ON_ERROR));
+        $process = proc_open([PHP_BINARY, __FILE__, 'worker', $file.'.json'], [0 => ['pipe', 'r'], 1 => ['file', $file.'.out', 'w'], 2 => ['file', $file.'.err', 'w']], $pipes);
+        check(is_resource($process), 'Cannot start conversation worker');
+        $GLOBALS['activeWorkers'][] = $process;
+        fclose($pipes[0]);
+        $workers[$name] = [$file, $process];
+        until(fn () => is_file($file.'.ready'), 'Missing conversation worker');
+    }
+    $connections = array_map(fn ($worker) => trim(file_get_contents($worker[0].'.ready')), $workers);
+    check(count(array_unique($connections)) === 2, 'Expected distinct MySQL connections');
+    if ($winner !== null) {
+        $first = $workers[$winner][0];
+        $other = $workers[$winner === 'save' ? 'new' : 'save'][0];
+        touch($first.'.go');
+        try {
+            until(fn () => is_file($first.'.claimed'), 'Winner did not reach terminal audit');
+            touch($other.'.go');
+            until(fn () => is_file($other.'.waiting'), 'Second tab did not contend for the same session lock');
+            check(! is_file($first.'.result') && ! is_file($other.'.result'), 'The session lock did not serialize overlapping requests');
+        } finally {
+            touch($first.'.release');
+        }
+    } else {
+        foreach ($workers as [$file]) {
+            touch($file.'.go');
+        }
+    }
+
+    foreach ($workers as $name => [$file, $process]) {
+        until(fn () => is_file($file.'.result'), 'Conversation worker did not finish');
+        check(proc_close($process) === 0, 'Conversation worker failed');
+        $responses[$name] = json_decode(file_get_contents($file.'.result'), true, flags: JSON_THROW_ON_ERROR);
+    }
+    $saved = $responses['save']['status'] === 200;
+    check($responses['new']['status'] === 200, 'Nova conversa failed');
+    check($winner === null || $saved === ($winner === 'save'), 'Unexpected race winner');
+    check(DB::table('vendas')->count() === $sales + (int) $saved, 'Sale count diverged from race outcome');
+    check($product->fresh()->estoque === $stock - (int) $saved, 'Stock diverged from race outcome');
+    check(AuditLog::where('id', '>', $audit)->where('tool', 'registrar_venda')
+        ->whereIn('resultado', ['sucesso', 'cancelado'])->pluck('resultado')->all() === [$saved ? 'sucesso' : 'cancelado'], 'Duplicate or incompatible terminal audit');
+    check(DB::table('propostas_abertas')->where('proposta', $manual)->exists(), 'Manual proposal was consumed');
+    check(! DB::table('propostas_abertas')->where('proposta', $proposal)->exists(), 'Chat proposal survived');
+    $payload = DB::table('sessions')->where('id', $sessionId)->value('payload');
+    $after = json_decode(base64_decode($payload), true, flags: JSON_THROW_ON_ERROR);
+    check(! isset($after['agente_conversa']), 'A stale tab restored the closed conversation');
+    check($test->confirm(['body' => $save['body'], 'session' => $session, 'user' => $user])['status'] !== 200, 'Replay was accepted');
+    echo json_encode(['scenario' => $winner ?? 'both released', 'connections' => $connections, 'saved' => $saved, 'shared_session_lock_observed' => $winner !== null]).PHP_EOL;
+
+    $test->postJson('/agente/cancelar', ['proposta' => $manual]);
+    $test->postJson('/agente/nova');
+}
+
 if ($worker) {
     $test = new MysqlScenario('runTest');
     $test->start();
@@ -212,6 +300,22 @@ if ($worker) {
                 $auditAttempts++;
                 touch($job['file'].'.auditing');
                 DB::table('catalogo_itens')->where('id', $job['audit_lock'])->lockForUpdate()->first();
+            }
+        });
+    }
+    if (isset($job['request']['session_id'])) {
+        DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use ($job) {
+            if (str_contains($query->sql, 'cache_locks') && str_starts_with($query->sql, 'update')
+                && collect($query->bindings)->contains(fn ($value) => is_string($value) && str_ends_with($value, 'session:'.$job['request']['session_id']))) {
+                touch($job['file'].'.waiting');
+            }
+        });
+    }
+    if ($job['gate'] ?? false) {
+        AuditLog::creating(function (AuditLog $log) use ($job) {
+            if ($log->tool === 'registrar_venda' && in_array($log->resultado, ['sucesso', 'cancelado'], true)) {
+                touch($job['file'].'.claimed');
+                until(fn () => is_file($job['file'].'.release'), 'Missing release after claiming the proposal');
             }
         });
     }
@@ -231,6 +335,9 @@ try {
     echo json_encode(['mysql' => DB::selectOne('SELECT VERSION() AS v')->v, 'isolated_database' => DB::selectOne('SELECT DATABASE() AS db')->db]).PHP_EOL;
     check(Artisan::call('migrate', ['--force' => true]) === 0, 'Isolated migrations failed');
     $owner = $test->owner();
+    foreach (['save', 'new', null] as $winner) {
+        conversationRace($test, $winner);
+    }
     $c = $test->bill();
     $a = $test->reviewed('receber_cobranca', ['id' => $c->id], ['forma_pagamento' => 'pix']);
     $b = $test->reviewed('receber_cobranca', ['id' => $c->id], ['forma_pagamento' => 'pix']);
@@ -260,11 +367,11 @@ try {
         $stockBefore = DB::table('catalogo_itens')->where('id', $stockId)->value('estoque');
         $r = parallel($test, [$a, $b], 'cobrancas', $c->id);
         check(count(array_filter($r, fn ($r) => $r['status'] === 200)) === 1, 'Exactly one refund should succeed: '.json_encode($r));
-        check(count(array_filter($r, fn ($r) => $r['status'] === 422 && str_contains($r['body']['mensagem'], 'nova revisão'))) === 1, 'Stale plan must be rejected');
+        check(count(array_filter($r, fn ($r) => $r['status'] === 422 && ($r['body']['codigo'] ?? '') === 'AI_STATE_CHANGED' && ($r['body']['proposta_aberta'] ?? false))) === 1, 'Stale plan must be rejected');
         check(Estorno::count() === $before + 1 && Estorno::latest('id')->first()->valor_centavos === 92, 'Unauthorized refund');
         check(DB::table('catalogo_itens')->where('id', $stockId)->value('estoque') === $stockBefore + 1, 'Rejected refund moved stock');
         $logs = AuditLog::where('tool', 'estornar_cobranca')->where('user_id', $owner->id)->get();
-        check($logs->where('resultado', 'sucesso')->count() === 1 && $logs->where('resultado', 'recusado')->count() === 1, 'Refund audit outcome missing/duplicated');
+        check($logs->where('resultado', 'sucesso')->count() === 1 && $logs->where('resultado', \App\Services\AuditoriaService::REVISAO_COM_ERRO)->count() === 1, 'Refund audit outcome missing/duplicated');
         $log = $logs->firstWhere('resultado', 'sucesso');
         check($log->autorizado_por === $owner->id && $log->tenant_id === 3 && ! empty($log->valores_anteriores), 'Refund audit missing author/tenant/previous values');
         $new = $test->reviewed('estornar_cobranca', ['id' => $c->id], $values, $path);
@@ -277,6 +384,19 @@ try {
         check((int) Estorno::where('cobranca_id', $c->id)->sum('valor_centavos') === 369 && $c->fresh()->status === 'cancelada', 'Refund exceeded or failed to exhaust net paid');
         echo "PASS simultaneous refund $path; new review 93 and replay refusal\n";
     }
+
+    $owner = $test->owner();
+    $item = $test->product();
+    $sale = app(\App\Services\VendaService::class)->registrar([['catalogo_item_id' => $item->id, 'quantidade' => 3]],
+        $owner->id, null, 'pix', 3);
+    $values = ['modo' => 'itens', 'motivo' => 'Devolução parcial', 'linhas' => [['item_id' => $sale->itens()->sole()->id, 'quantidade' => 1]]];
+    $a = $test->reviewed('estornar_venda', ['id' => $sale->id], $values, 'proposta');
+    $b = $test->reviewed('estornar_venda', ['id' => $sale->id], $values, 'proposta');
+    $r = parallel($test, [$a, $b], 'vendas', $sale->id);
+    check(count(array_filter($r, fn ($v) => $v['status'] === 200)) === 1, 'Duplicate sale refund');
+    check(count(array_filter($r, fn ($v) => ($v['body']['codigo'] ?? '') === 'AI_STATE_CHANGED')) === 1, 'Stale sale review accepted');
+    check(Estorno::where('venda_id', $sale->id)->sum('valor_centavos') == $item->preco_centavos && $item->fresh()->estoque === 8, 'Sale refund or stock mismatch');
+    echo "PASS simultaneous partial sale refund\n";
 
     $owner = $test->owner();
     $product = $test->product();

@@ -1015,6 +1015,7 @@
             // Função (não const): o formulario é trocado em preencherFormulario() e o Editar a chama depois.
             // 25/11: card da agenda em UM passo (dados.passo_unico): não há Revisar na tela; o Confirmar manda {proposta, valores}
             // para /agente/confirmar, que revisa e grava na mesma requisição. Conflito volta como 422 com o formulário.
+            let planoRef = dados.plano_ref;
             const passoUnico = dados.passo_unico !== false; // 06/12: todo card é de um passo (Salvar)
             // O segurar (2 s) só vale nas destrutivas (decisão B): cancelar agendamento. Depende do valor atual do campo.
             function segurarAgora() {
@@ -1093,6 +1094,7 @@
                 btnConfirmar.disabled = false;
                 etapa.textContent = textoPrimeiraEtapa();
             }
+            btnRevisar.hidden = passoUnico;
             aplicarPassoUnico();
             form.addEventListener('change', () => { if (passoUnico) { precisaSegurar = segurarAgora(); rotuloParado(); etapa.textContent = textoPrimeiraEtapa(); } });
 
@@ -1173,7 +1175,7 @@
 
             // "Editar": o token morre no servidor (sem auditoria) e o card volta à etapa 1. O Revisar só volta
             // depois da resposta, para um Revisar rápido não disputar a sessão com o Editar.
-            async function voltarAoFormulario() {
+            async function voltarAoFormulario(tokenConsumido = false) {
                 segurando = false;
                 if (rafId) cancelAnimationFrame(rafId);
                 const tokenAntigo = token;
@@ -1197,6 +1199,10 @@
                 if (formulario.reautenticar) anunciar(textosAutorizacao.apagado);
                 const primeiro = form.querySelector('input, select');
                 if (primeiro) primeiro.focus();
+                if (tokenConsumido === true) {
+                    btnRevisar.disabled = false;
+                    return;
+                }
                 const resp = await fetch('/agente/editar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
@@ -1335,7 +1341,7 @@
                     // requisição (vaga, horário, versão e CRMV conferidos na hora, dentro da transação).
                     const credenciais = formulario.reautenticar ? { email_admin: soPin ? '' : adminEmail.value, senha_admin: adminSenha.value } : {};
                     const corpo = passoUnico
-                        ? JSON.stringify({ proposta, valores: coletarValores(form, formulario.campos), ...credenciais })
+                        ? JSON.stringify({ proposta, valores: coletarValores(form, formulario.campos), revisao_financeira: formulario.revisao_financeira, plano_ref: planoRef, ...credenciais })
                         : formulario.reautenticar
                             ? JSON.stringify({ token, ...credenciais })
                             : JSON.stringify({ token });
@@ -1350,9 +1356,27 @@
                         return;
                     }
                     const dados = await resp.json().catch(() => ({}));
+                    if (dados.proposta_aberta && dados.campo === 'senha_admin' && card.isConnected) {
+                        if (dados.token) token = dados.token;
+                        autorizacao.disabled = false;
+                        btnConfirmar.disabled = false;
+                        btnCancelar.disabled = false;
+                        adminErro.textContent = dados.mensagem;
+                        adminErro.hidden = false;
+                        adminSenha.focus();
+                        return;
+                    }
+                    if (!passoUnico && dados.codigo === 'AI_STATE_CHANGED' && dados.formulario && card.isConnected) {
+                        preencherFormulario(dados.formulario);
+                        await voltarAoFormulario(true);
+                        btnCancelar.disabled = false;
+                        anunciar(dados.mensagem);
+                        return;
+                    }
                     // 25/11: conflito (vaga, horário, versão, campo inválido) ANTES de gravar: nada foi gravado, o card continua
                     // aberto e editável, com o motivo no campo e o calendário recarregado. Quem digitou nada perde.
                     if (passoUnico && resp.status === 422 && dados.formulario && card.isConnected) {
+                        planoRef = dados.plano_ref;
                         preencherFormulario(dados.formulario);
                         btnConfirmar.disabled = false;
                         btnCancelar.disabled = false;

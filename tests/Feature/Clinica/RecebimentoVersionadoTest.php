@@ -52,7 +52,7 @@ class RecebimentoVersionadoTest extends TestCase
             $dados['linhas'] = [['item_id' => $c->itens()->sole()->id, 'quantidade' => 1, 'remover' => true, 'motivo' => 'Troca']];
             $dados['novos'] = [['catalogo_item_id' => $this->item()->id, 'quantidade' => 1]];
         }
-        $service->editarItens($c->id, $dados, self::T, null, auth()->id()); // desconto geral exige quem autoriza (regra de 29/11)
+        $service->editarItens($c->id, $dados, self::T, autorizadorId: auth()->id());
     }
 
     public function test_card_antigo_recusa_desconto_quantidade_e_troca_de_item_e_nova_proposta_recebe(): void
@@ -67,12 +67,12 @@ class RecebimentoVersionadoTest extends TestCase
             $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => [
                 'forma_pagamento' => 'pix', 'versao' => app(CobrancaService::class)->versaoParaRecebimento($c->id, self::T),
                 'total_centavos' => 1, 'resumo_recebimento' => [],
-            ]])->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED'); // a conferência de estado vem antes da trava do service (que tem teste próprio)
+            ]])->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
             $this->assertSame('fechada', $c->fresh()->status);
             $this->assertNull($c->fresh()->pago_em);
             $this->assertNull($c->fresh()->forma_pagamento);
             $this->assertSame($sucessos, AuditLog::where('tool', 'receber_cobranca')->where('resultado', 'sucesso')->count());
-            $this->assertNotNull(AuditLog::where('tool', 'receber_cobranca')->whereIn('resultado', ['recusado', 'revisao_com_erro'])->latest('id')->first());
+            $this->assertNotNull(AuditLog::where('tool', 'receber_cobranca')->where('resultado', \App\Services\AuditoriaService::REVISAO_COM_ERRO)->latest('id')->first());
             $nova = $this->proposta($c);
             $body = ['proposta' => $nova, 'valores' => ['forma_pagamento' => 'pix']];
             $this->postJson('/agente/confirmar', $body)->assertOk();
@@ -91,6 +91,25 @@ class RecebimentoVersionadoTest extends TestCase
         $this->editar($c, 'desconto');
         $this->postJson('/agente/confirmar', ['token' => $token])->assertStatus(422);
         $this->assertNull($c->fresh()->pago_em);
+    }
+
+    public function test_versao_ausente_ou_invalida_no_rascunho_nao_e_suprida_pelo_navegador(): void
+    {
+        foreach ([null, 'invalida'] as $incorreta) {
+            $c = $this->fechada();
+            $proposta = $this->proposta($c);
+            $rascunho = $this->rascunhoGuardado($proposta);
+            $versao = $rascunho['argumentos']['versao'];
+            if ($incorreta === null) {
+                unset($rascunho['argumentos']['versao']);
+            } else {
+                $rascunho['argumentos']['versao'] = $incorreta;
+            }
+            $this->substituirRascunho($proposta, $rascunho);
+            $this->postJson('/agente/confirmar', ['proposta' => $proposta,
+                'valores' => ['forma_pagamento' => 'pix', 'versao' => $versao]])->assertStatus(422);
+            $this->assertNull($c->fresh()->pago_em);
+        }
     }
 
     public function test_duas_propostas_do_mesmo_estado_nao_recebem_duas_vezes(): void
@@ -136,13 +155,11 @@ class RecebimentoVersionadoTest extends TestCase
         // Estrutural: pai, itens e pagamento na mesma transação, nesta ordem. Não simula disputa MySQL.
         $this->assertStringContainsString('from "cobrancas"', $queries[0][0]);
         $this->assertStringContainsString('from "cobranca_itens"', $queries[1][0]);
-        // 07/12: entre a leitura dos itens e o pagamento há a leitura travada do catálogo (menor preço, nosso): o UPDATE vem depois, na mesma transação.
-        $iUpdate = array_key_first(array_filter($queries, fn ($q) => str_contains($q[0], 'update "cobrancas"')));
-        $this->assertNotNull($iUpdate);
-        $this->assertGreaterThan(1, $iUpdate);
+        $this->assertTravouLeitura($locks, 'catalogo_itens');
+        $this->assertStringContainsString('update "cobrancas"', $queries[3][0]);
+        $this->assertSame($queries[0][1], $queries[3][1]);
         $this->assertGreaterThan(0, $queries[0][1]);
         $this->assertSame($queries[0][1], $queries[1][1]);
-        $this->assertSame($queries[0][1], $queries[$iUpdate][1]);
         $this->expectException(RegraDeNegocioException::class);
         $service->registrarPagamento($c->id, 'pix', self::T, $versao);
     }

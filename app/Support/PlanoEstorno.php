@@ -14,7 +14,7 @@ final class PlanoEstorno
         ], array_filter($plano['linhas'], fn (array $l) => $l['quantidade'] >= 1)));
         usort($linhas, fn (array $a, array $b) => $a[0] <=> $b[0]);
 
-        return hash('sha256', json_encode([$plano['total_centavos'], $plano['valor_centavos'], $linhas], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([$plano['total_centavos'], $plano['estornado_antes_centavos'], $plano['valor_centavos'], $linhas], JSON_THROW_ON_ERROR));
     }
 
     public static function conferir(array $atual, ?array $revisado): void

@@ -15,6 +15,7 @@ return new class extends Migration
     {
         foreach (['tutores', 'pets', 'catalogo_itens'] as $tabela) {
             DB::table($tabela)
+                ->whereIn('tenant_id', config('sentinel.tenants_clinica', []))
                 ->whereNotNull('deleted_at')
                 ->whereNotNull('arquivado_em')
                 ->update(['arquivado_em' => null, 'deleted_at' => now()]);
