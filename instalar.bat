@@ -787,13 +787,22 @@ try {
     $null=Run $php @('artisan','migrate:status','--no-ansi')
     if (!(Bridge 'laravel-db').ok) { throw 'Laravel nao conseguiu consultar MySQL/tabelas de infraestrutura.' }; Ok 'Migrations e consulta real pelo Laravel'
     Step 'Dados da clinica (seed)'
-    # Banco "plantado" = tem os marcadores do seed atual (contas, cadastros, empresas e movimento). Faltou algum: roda o db:seed,
-    # que e idempotente (conta existente e preservada, cadastro so entra se ainda nao ha). Nada disso apaga dado.
+    # Padrao da equipe (decisao do Lucas, 09/12): toda maquina fica com o MESMO banco plantado pelos seeders do repositorio.
+    # Replanta do zero (migrate:fresh + db:seed) quando: esta maquina nunca plantou com este instalador, os seeders mudaram
+    # desde o ultimo plantio, ou faltam marcadores do seed. Apaga o banco local configurado no .env (so dados de demonstracao).
+    # Migration nova sozinha nao replanta: ja foi aplicada acima, sem apagar nada.
     $status=Bridge 'seed-status'; if (!$status.ok) { throw 'Nao foi possivel conferir se o banco ja esta plantado (seed-status).' }
-    $faltando=@($status.faltando)
-    if (!$faltando.Count) { Ok 'Banco ja plantado (clinica veterinaria e petshop); nada a fazer' }
+    $faltando=@($status.faltando); $seedHash=Fingerprint @('database/seeders')
+    $motivo=$null
+    if (!$state.banco) { $motivo='primeiro plantio por este instalador nesta maquina' }
+    elseif ($state.banco -ne $seedHash) { $motivo='os seeders mudaram desde o ultimo plantio' }
+    elseif ($faltando.Count) { $motivo='faltam no banco: '+($faltando -join '; ') }
+    if (!$motivo) { Ok 'Banco ja plantado com os seeders atuais (clinica veterinaria e petshop); nada a fazer' }
     else {
-        Write-Host ('Faltam no banco: '+($faltando -join '; ')+'. Plantando (idempotente)...')
+        Write-Host ("Replantando o banco $($cfg.DB_DATABASE) do zero ($motivo)...")
+        Log "Replantio: $motivo"
+        $state.Remove('banco'); Save-State
+        $null=Run $php @('artisan','migrate:fresh','--force','--no-interaction','--no-ansi')
         # Preserva a senha configurada. Na primeira instalacao gera uma senha exclusiva para o .env local.
         $demo=$cfg.DEMO_SENHA; if (!$demo) { $demo=$demoAmbiente }; if (!$demo) { $demo=New-Password }
         $secrets.Add($demo)
@@ -804,6 +813,7 @@ try {
         if ($seed.access) { Write-Host $seed.access }
         $depois=@((Bridge 'seed-status').faltando)
         if ($depois.Count) { throw ('Seed terminou mas ainda faltam: '+($depois -join '; ')+'. Consulte storage/logs/laravel.log.') }
+        $state.banco=$seedHash; Save-State
         Ok 'Seed concluido (contas, cadastros, empresas e movimento da clinica)'
     }
     $access=Bridge 'access'; if (!$access.ok) { throw 'Nao foi possivel preparar o acesso local. Execute php artisan sentinel:preparar-acesso para revisar a conta existente.' }
