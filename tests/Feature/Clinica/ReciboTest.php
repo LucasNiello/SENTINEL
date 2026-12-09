@@ -5,6 +5,7 @@ namespace Tests\Feature\Clinica;
 use App\Models\AuditLog;
 use App\Models\Cobranca;
 use App\Models\EmpresaDoTenant;
+use App\Models\Venda;
 use App\Services\CobrancaService;
 use App\Services\EmpresasDoTenant;
 use App\Support\Documento;
@@ -13,7 +14,7 @@ use Tests\Concerns\CenarioClinica;
 use Tests\Concerns\SimulaAgente;
 use Tests\TestCase;
 
-/** 29/11: recibo (sem valor fiscal) de cobrança PAGA, empresa do setor no cabeçalho, documento do cliente só se pedir, regra de setor. */
+/** Recibos de cobranças e vendas pagas, com o documento da operação ou do cadastro. */
 class ReciboTest extends TestCase
 {
     use CenarioClinica, RefreshDatabase, SimulaAgente;
@@ -101,6 +102,35 @@ class ReciboTest extends TestCase
         $this->get("/cobrancas/{$petshop->id}/recibo")->assertOk();
     }
 
+    public function test_cobranca_exibe_documento_do_cadastro_ou_da_operacao_sem_editar_pelo_recibo(): void
+    {
+        $c = $this->paga();
+        $url = "/cobrancas/{$c->id}/recibo";
+        $this->get($url)->assertOk()->assertSee('CPF do cliente: 529.982.247-25', false);
+        $this->assertNull($c->fresh()->documento_recibo);
+        $this->post($url.'/documento', ['documento' => '11222333000181'])->assertNotFound();
+        $this->assertNull($c->fresh()->documento_recibo);
+
+        $c->refresh()->forceFill(['documento_recibo' => '11.222.333/0001-81'])->save();
+        $this->get($url)->assertOk()->assertSee('CNPJ do cliente: 11.222.333/0001-81', false)
+            ->assertDontSee('529.982.247-25', false);
+        $c->forceFill(['documento_recibo' => ''])->save();
+        $this->get($url)->assertOk()->assertDontSee('CPF do cliente')->assertDontSee('CNPJ do cliente');
+        $logs = AuditLog::where('tool', 'ver_recibo')->get();
+        $this->assertCount(3, $logs);
+        $this->assertStringNotContainsString('529.982.247-25', $logs->toJson());
+        $this->assertStringNotContainsString('11.222.333', $logs->toJson());
+    }
+
+    public function test_documento_fora_do_setor_e_negado_e_nao_grava(): void
+    {
+        $this->empresas();
+        $petshop = $this->paga('petshop');
+        $this->logarComo('recepcao', self::T);
+        $this->post("/cobrancas/{$petshop->id}/recibo/documento", ['documento_de' => 'digitado', 'documento' => '52998224725'])->assertNotFound();
+        $this->assertNull($petshop->fresh()->documento_recibo);
+    }
+
     public function test_estorno_aparece_no_recibo_com_o_liquido_final(): void
     {
         $this->empresas();
@@ -164,8 +194,7 @@ class ReciboTest extends TestCase
         $racao = $this->produto();
         $vendedor = $this->usuarioClinica('vendedor');
         $tutor = $this->tutor(self::T, 'Carlos Lima');
-        $venda = app(\App\Services\VendaService::class)->registrar([['catalogo_item_id' => $racao->id, 'quantidade' => 2]], $vendedor->id, $tutor->id, 'pix', self::T,
-            documento: '52998224725');
+        $venda = app(\App\Services\VendaService::class)->registrar([['catalogo_item_id' => $racao->id, 'quantidade' => 2]], $vendedor->id, $tutor->id, 'pix', self::T, documento: '52998224725');
 
         $this->logarComo('vendedor', self::T);
         $r = $this->get("/vendas/{$venda->id}/recibo")->assertOk();
@@ -174,10 +203,85 @@ class ReciboTest extends TestCase
         $this->assertStringNotContainsStringIgnoringCase('sentinel', $r->getContent());
         $this->assertStringNotContainsString('Clínica Vida Animal', $r->getContent());
 
+        $this->post("/vendas/{$venda->id}/recibo/documento", ['documento' => '11222333000181'])->assertNotFound();
+        $this->assertSame('529.982.247-25', $venda->fresh()->documento_recibo);
+
         $this->logarComo('recepcao', self::T);
         $this->get("/vendas/{$venda->id}/recibo")->assertNotFound();
         $this->logarComo('dono', self::T);
-        $this->get("/vendas/{$venda->id}/recibo")->assertOk();
+        $this->get("/vendas/{$venda->id}/recibo")->assertOk()->assertSee('CPF do cliente: 529.982.247-25', false);
+    }
+
+    private function cardVenda(): string
+    {
+        $produto = $this->produto();
+
+        return $this->postJson('/agente/formulario', ['tool' => 'registrar_venda',
+            'itens' => [['catalogo_item_id' => $produto->id, 'quantidade' => 1]]])->assertOk()->json('proposta');
+    }
+
+    private function confirmarVenda(string $proposta, array $valores): Venda
+    {
+        $r = $this->postJson('/agente/revisar', ['proposta' => $proposta,
+            'valores' => ['forma_pagamento' => 'pix', ...$valores]])->assertOk();
+        $this->confirmar($r->json('token'))->assertOk();
+
+        return Venda::latest('id')->firstOrFail();
+    }
+
+    public function test_documento_e_validado_na_venda_e_gravado_no_cliente_selecionado_sem_documento(): void
+    {
+        $this->logarComo('vendedor', self::T);
+        $tutor = $this->tutor();
+        $p = $this->cardVenda();
+        $this->postJson('/agente/revisar', ['proposta' => $p, 'valores' => [
+            'forma_pagamento' => 'pix', 'tutor_id' => $tutor->id, 'documento' => '11222333000182',
+        ]])->assertStatus(422);
+        $this->assertNull($tutor->fresh()->documento);
+        $this->assertSame(0, Venda::count());
+
+        $venda = $this->confirmarVenda($p, ['tutor_id' => $tutor->id, 'documento' => '11222333000181']);
+        $this->assertEquals($tutor->id, $venda->tutor_id);
+        $this->assertSame('11.222.333/0001-81', $venda->documento_recibo);
+        $tutor->refresh();
+        $this->assertSame('juridica', $tutor->tipo_pessoa);
+        $this->assertSame($venda->documento_recibo, $tutor->documento);
+        $this->get("/vendas/{$venda->id}/recibo")->assertOk()->assertSee('CNPJ do cliente: 11.222.333/0001-81', false);
+        $logs = AuditLog::where('tool', 'registrar_venda')->get();
+        $this->assertNotNull($logs->firstWhere('resultado', 'sucesso'));
+        foreach (['11222333000181', '11.222.333/0001-81', '11222333000182'] as $documento) {
+            $this->assertStringNotContainsString($documento, $logs->toJson());
+        }
+    }
+
+    public function test_documento_da_nota_nao_substitui_documento_existente_do_cliente(): void
+    {
+        $this->logarComo('vendedor', self::T);
+        $tutor = $this->tutor();
+        $tutor->forceFill(['documento' => '529.982.247-25'])->save();
+        $venda = $this->confirmarVenda($this->cardVenda(), ['tutor_id' => $tutor->id, 'documento' => '11222333000181']);
+        $this->assertSame('529.982.247-25', $tutor->fresh()->documento);
+        $this->assertSame('11.222.333/0001-81', $venda->documento_recibo);
+        $this->get("/vendas/{$venda->id}/recibo")->assertOk()->assertSee($venda->documento_recibo)->assertDontSee($tutor->documento);
+    }
+
+    public function test_documento_avulso_nao_vincula_nem_revela_cliente_por_coincidencia_no_mesmo_ou_em_outro_tenant(): void
+    {
+        $this->logarComo('vendedor', self::T);
+        foreach ([self::T, self::OUTRO_TENANT] as $tenant) {
+            $this->tutor($tenant, 'Cliente sigiloso')->forceFill(['documento' => '529.982.247-25'])->save();
+        }
+        $venda = $this->confirmarVenda($this->cardVenda(), ['documento' => '52998224725']);
+        $this->assertNull($venda->tutor_id);
+        $this->assertSame('529.982.247-25', $venda->documento_recibo);
+        $url = "/vendas/{$venda->id}/recibo";
+        $this->get($url)->assertOk()->assertSee('CPF do cliente: 529.982.247-25', false)
+            ->assertDontSee('Cliente sigiloso')->assertDontSee('CPF/CNPJ na nota?');
+        $this->post($url.'/documento', ['documento_de' => 'vincular'])->assertNotFound();
+        $this->assertNull($venda->fresh()->tutor_id);
+        config(['sentinel.tenants_clinica' => [self::T, self::OUTRO_TENANT]]);
+        $this->logarComo('dono', self::OUTRO_TENANT);
+        $this->get($url)->assertNotFound()->assertDontSee('529.982.247-25');
     }
 
     public function test_tela_cheia_de_nova_venda_abre_para_quem_vende_e_a_venda_nao_exige_cliente(): void

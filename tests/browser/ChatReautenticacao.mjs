@@ -1,6 +1,4 @@
-// DEFASADO desde 06/12/2026: este roteiro simula o fluxo de DOIS passos (botões Revisar e Confirmar, token). O card agora tem um botão só,
-// Salvar, que confirma em um passo (POST /agente/confirmar com {proposta, valores}). Reescrever o roteiro para esse fluxo antes de usar
-// (precisa de Playwright, que não está instalado nesta máquina). Ver .claude/decisoes/2026-12-06.md e 2026-12-07.md.
+// Exercita cards legados de dois passos e a confirmação por token.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +21,7 @@ const proposta = '11111111-1111-4111-8111-111111111111';
 const token = '22222222-2222-4222-8222-222222222222';
 const secret = 'somente-fixture-qa';
 let formulario, modo, release, confirms = 0, reviews = 0, validBody = false;
-const fixture = () => ({ tipo: 'confirmacao_pendente', proposta, risco: 'escrita', formulario });
+const fixture = () => ({ tipo: 'confirmacao_pendente', passo_unico: false, proposta, risco: 'escrita', formulario });
 await page.route('**/login', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Login</h1>' }));
 await page.route('**/agente/*', async (route) => {
     const acao = route.request().url().split('/').at(-1);
@@ -40,7 +38,7 @@ await page.route('**/agente/*', async (route) => {
     assert.equal(acao, 'confirmar');
     confirms++;
     validBody = body.token === token && body.senha_admin === secret
-        && body.email_admin === (formulario.tipo_autorizacao === 'crmv' ? 'CRMV-QA' : 'qa@example.test')
+        && body.email_admin === (formulario.tipo_autorizacao === 'crmv' ? 'CRMV-QA' : formulario.tipo_autorizacao === 'estorno' ? '' : 'qa@example.test')
         && Object.keys(body).sort().join(',') === 'email_admin,senha_admin,token';
     await new Promise((resolve) => { release = resolve; });
     if (modo === 'rede') return route.abort('failed');
@@ -65,6 +63,14 @@ async function abrir(tipo = 'admin', scenario = 'sucesso', exigida = true) {
 async function confirmar() {
     const antes = confirms;
     await page.getByRole('button', { name: 'Confirmar', exact: true }).evaluate((b) => { b.click(); b.click(); });
+    if (formulario.tipo_autorizacao === 'estorno') {
+        const modal = page.getByRole('dialog');
+        await modal.waitFor();
+        await modal.getByRole('button', { name: 'Autorizar e confirmar' }).click();
+        assert.equal(confirms, antes);
+        await modal.getByLabel('PIN de quem autoriza').fill(secret);
+        await modal.getByRole('button', { name: 'Autorizar e confirmar' }).evaluate(b => { b.click(); b.click(); });
+    }
     await until(() => !!release);
     assert.equal(confirms, antes + 1);
     assert.ok(validBody, 'contrato de confirmação com credencial');
@@ -84,9 +90,13 @@ try {
         await abrir(tipo);
         assert.equal(await page.getByRole('button', { name: 'Confirmar', exact: true }).isDisabled(), true);
         const antes = reviews;
-        await page.getByRole('button', { name: 'Revisar', exact: true }).click();
-        assert.equal(reviews, antes, 'credenciais obrigatórias');
-        await preencher();
+        if (tipo === 'estorno') {
+            assert.equal(await senha().count(), 0, 'PIN pedido apenas na confirmação');
+        } else {
+            await page.getByRole('button', { name: 'Revisar', exact: true }).click();
+            assert.equal(reviews, antes, 'credenciais obrigatórias');
+            await preencher();
+        }
         await page.getByRole('button', { name: 'Revisar', exact: true }).click();
         await until(async () => !await page.getByRole('button', { name: 'Confirmar', exact: true }).isDisabled());
         assert.equal(release, null, 'revisão nunca confirma automaticamente');

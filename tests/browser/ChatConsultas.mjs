@@ -83,7 +83,7 @@ try {
     assert.equal(calls.length, count, 'request shortcut only fills input');
     await page.getByRole('button', { name: 'Editar registro #7', exact: true }).click();
     await page.getByText('Formulário recebido', { exact: true }).waitFor();
-    assert.deepEqual(calls.at(-1), { action: 'formulario', body: { tool: 'atualizar_cliente', id: 7 } });
+    assert.deepEqual(calls.at(-1), { action: 'formulario', body: { tool: 'atualizar_cliente', id: 7, chat: true } });
     await until(async () => !await page.locator('#botao-enviar').isDisabled());
     await page.getByRole('button', { name: 'Restaurar registro #8', exact: true }).click();
     await until(() => calls.at(-1).body.tool === 'restaurar_cliente');

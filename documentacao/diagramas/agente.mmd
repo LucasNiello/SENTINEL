@@ -1,0 +1,12 @@
+flowchart TD
+    n0["Pedido em linguagem natural"]
+    n1["AiAgentService e catálogo"]
+    n2["Anthropic"]
+    n3["Consulta apresentada"]
+    n4["Tool de leitura autorizada"]
+    n5["Interpretação e validação"]
+    n0 --> n1
+    n1 --> n2
+    n2 --> n5
+    n5 --> n4
+    n4 --> n3

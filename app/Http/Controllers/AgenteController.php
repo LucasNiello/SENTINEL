@@ -127,7 +127,7 @@ class AgenteController extends Controller
      * estornar) tem de ser o da proposta. Mudou: 422 AI_STATE_CHANGED, nada gravado, a proposta SEGUE ABERTA com o card refeito
      * (e a fotografia nova), para o humano revisar de novo. Roda antes do PIN: estado velho não gasta tentativa de PIN.
      */
-    private function estadoMudou(Request $request, string $proposta, array $rascunho): ?JsonResponse
+    private function estadoMudou(Request $request, string $proposta, array $rascunho, ?string $revisaoDoToken): ?JsonResponse
     {
         $esperada = $rascunho['referencia'] ?? null;
         if (! is_string($esperada) || $esperada === '') {
@@ -136,24 +136,32 @@ class AgenteController extends Controller
         $tool = $rascunho['tool'];
         $atual = $this->aiAgentService->fotografiaDoEstado($tool, $rascunho['argumentos']);
         if ($atual === null || hash_equals($esperada, $atual)) {
-            return null;
+            $revisao = $rascunho['argumentos']['revisao_financeira'] ?? null;
+            if ($revisao === null || $revisao === $request->input('revisao_financeira') || $revisao === $revisaoDoToken || $revisao === $request->input('plano_ref')) {
+                return null;
+            }
+
+            return response()->json(['tipo' => 'erro', 'codigo' => 'AI_STATE_CHANGED', 'proposta_aberta' => true,
+                'mensagem' => 'Revise os valores atualizados e confirme novamente.',
+                'formulario' => $this->aiAgentService->formulario($tool, $rascunho['argumentos'])], 422);
         }
 
         // O card reabre com o estado de hoje: a versão que a proposta carregava (receber) é trocada; a da edição vem do editor refeito.
         $argumentos = $rascunho['argumentos'];
         unset($argumentos['versao']);
-        // 07/12 (merge com o malaman-react): o plano de estorno do card refeito é o de hoje, e é ESTE que fica guardado: o Confirmar
-        // seguinte o compara sob trava, então um plano velho guardado faria a nova tentativa ser recusada ("não foi revisado").
-        $argumentos = $this->aiAgentService->prepararPlanoEstorno($tool, $argumentos);
-        if ($tool === 'receber_cobranca') {
-            $argumentos['versao'] = app(\App\Services\CobrancaService::class)->versaoFinanceira((int) ($argumentos['id'] ?? 0), app(\App\Services\ContextoUsuario::class)->tenantId());
-        }
-        $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $argumentos);
-        $this->pendentes->guardarReferencia($proposta, $this->aiAgentService->fotografiaDoEstado($tool, $argumentos));
-
         $mensagem = 'Algo mudou desde que esta proposta foi criada (preço, estoque ou o estado da cobrança ou da venda). Confira o card de novo e confirme. Nada foi gravado.';
         try {
+            if ($tool === 'receber_cobranca') {
+                $argumentos = $this->aiAgentService->prepararRecebimento($argumentos, app(\App\Services\ContextoUsuario::class)->tenantId());
+            } else {
+                $argumentos = $this->aiAgentService->prepararPlanoEstorno($tool, $argumentos);
+            }
+            if (in_array($tool, ['receber_cobranca', 'estornar_cobranca', 'estornar_venda'], true)) {
+                $argumentos['revisao_financeira'] = (string) \Illuminate\Support\Str::uuid();
+            }
             $formulario = $this->aiAgentService->formulario($tool, $argumentos, [], ConfirmacoesPendentes::loteIds($rascunho));
+            $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $argumentos);
+            $this->pendentes->guardarReferencia($proposta, $atual);
         } catch (\App\Exceptions\RegraDeNegocioException $e) {
             // O alvo já não aceita esta ação (ex.: a cobrança foi paga ou cancelada): a frase de negócio, sem card refeito; a proposta segue aberta para Cancelar.
             $mensagem = $e->getMessage().' Nada foi gravado. Cancele esta proposta.';
@@ -530,7 +538,7 @@ class AgenteController extends Controller
             // T2: o plano do estorno que o card vai mostrar fica congelado em linhas explícitas (o Confirmar não recalcula "tudo").
             if ($recusa === null) {
                 try {
-                    if ($renovarPlano || $tool !== 'estornar_cobranca') {
+                    if ($renovarPlano) {
                         $revisados = $this->aiAgentService->congelarEstorno($tool, $revisados);
                     }
                 } catch (\App\Exceptions\RegraDeNegocioException $e) {
@@ -607,7 +615,7 @@ class AgenteController extends Controller
             $revisados = $this->aiAgentService->limparLinhasDoEstorno($tool, $this->aiAgentService->aplicarValores($tool, $rascunho['argumentos'], $valores));
             $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
             $formulario = $this->aiAgentService->formulario($tool, $revisados, [], ConfirmacoesPendentes::loteIds($rascunho));
-            if ($tool === 'estornar_cobranca') {
+            if (in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
                 // Guarda exatamente o plano devolvido à tela; confirmar nunca o renova silenciosamente.
                 $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
             }
@@ -658,7 +666,13 @@ class AgenteController extends Controller
             return $resposta;
         }
 
-        // plano_ref continua auxiliando a tela; a proteção obrigatória usa o plano da sessão sob trava no service.
+        // Antes de reapresentar um plano, recuse tentativas que ainda carregam a revisão anterior.
+        if ((! $request->filled('plano_ref') || isset($rascunho['argumentos']['revisao_financeira']))
+            && $this->aiAgentService->podeExecutar($rascunho['tool'])
+            && ($resposta = $this->estadoMudou($request, $proposta, $rascunho, null))) {
+            return $resposta;
+        }
+
         $mudou = $this->planoMudou($request, $proposta, $rascunho, $preparo['revisados']);
 
         if ($mudou !== null) {
@@ -694,7 +708,14 @@ class AgenteController extends Controller
         $tool = $rascunho['tool'];
 
         if ($enviada === null || $enviada === '') {
-            return null;
+            $versao = $rascunho['argumentos']['plano_estorno']['versao'] ?? null;
+            if ($versao === null) {
+                return null;
+            }
+            $candidato = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
+            if (($candidato['plano_estorno']['versao'] ?? null) === $versao) {
+                return null;
+            }
         }
 
         $atual = $this->aiAgentService->referenciaDoPlano($tool, $revisados);
@@ -703,8 +724,9 @@ class AgenteController extends Controller
             return null;
         }
 
-        if ($tool === 'estornar_cobranca') {
+        if (in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
             $revisados = $this->aiAgentService->prepararPlanoEstorno($tool, $revisados);
+            $revisados['revisao_financeira'] = $atual;
             $this->pendentes->atualizarRascunho($request->session(), $proposta, $rascunho, $revisados);
         }
 
@@ -713,7 +735,7 @@ class AgenteController extends Controller
         $this->aiAgentService->auditarDesfecho($tool, ConfirmacoesPendentes::propostos($rascunho), AuditoriaService::REVISAO_COM_ERRO, $mensagem,
             ConfirmacoesPendentes::origem($rascunho), entidadeId: ConfirmacoesPendentes::entidadeId($rascunho), tempoIaMs: ConfirmacoesPendentes::tempoIa($rascunho));
 
-        return response()->json(['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_PLAN_CHANGED', 'http_status' => 422,
+        return response()->json(['tipo' => 'erro', 'categoria' => 'validation_error', 'codigo' => 'AI_PLAN_CHANGED', 'http_status' => 422, 'proposta_aberta' => true,
             'mensagem' => $mensagem, 'proposta' => $proposta, 'risco' => $this->aiAgentService->risco($tool),
             'segurar' => $this->aiAgentService->exigeSegurar($tool, $revisados), 'segurar_quando' => $this->aiAgentService->condicaoSegurar($tool),
             'plano_ref' => $atual,
@@ -773,6 +795,30 @@ class AgenteController extends Controller
      */
     private function executarPendente(Request $request, string $proposta, array $pendente)
     {
+        $tool = $pendente['tool'];
+        if (in_array($tool, ['receber_cobranca', 'estornar_cobranca', 'estornar_venda'], true)
+            && $this->aiAgentService->podeExecutar($tool)) {
+            // Serializa a fotografia, o desfecho da proposta e a gravação no mesmo registro.
+            // A segunda confirmação vê a primeira antes de consumir a proposta ou conferir o PIN.
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $proposta, $pendente, $tool) {
+                $tenantId = app(\App\Services\ContextoUsuario::class)->tenantId();
+                $id = (int) ($pendente['argumentos']['id'] ?? 0);
+                if ($tool === 'receber_cobranca') {
+                    app(\App\Services\CobrancaService::class)->projecaoDoCard($id, $tenantId);
+                } else {
+                    $model = $tool === 'estornar_venda' ? \App\Models\Venda::class : \App\Models\Cobranca::class;
+                    $model::where('tenant_id', $tenantId)->whereKey($id)->lockForUpdate()->first();
+                }
+
+                return $this->concluirPendente($request, $proposta, $pendente);
+            });
+        }
+
+        return $this->concluirPendente($request, $proposta, $pendente);
+    }
+
+    private function concluirPendente(Request $request, string $proposta, array $pendente)
+    {
         // 29/11 (decisão do Lucas): PIN errado, PIN de outro setor, PIN em falta ou bloqueio NÃO encerram a proposta. A conferência do PIN
         // vem ANTES do desfecho único: recusada, nada é consumido (a proposta segue aberta, com o card pedindo o PIN de novo), a tentativa
         // continua contada no bloqueio crescente e a recusa continua auditada como "negado". Vale só para o PIN (estorno, preço, desconto).
@@ -781,7 +827,7 @@ class AgenteController extends Controller
         // (passo único e {token}), antes do PIN e do desfecho, e só para quem pode executar a ação (sem permissão, o RBAC abaixo nega). No {token}
         // o token já foi gasto: a tela volta a pedir o Revisar (recusa de estado não reemite token; só a de PIN).
         $pode = $this->aiAgentService->podeExecutar($tool);
-        if ($pode && ($rascunho = $this->pendentes->rascunho($request->session(), $proposta)) !== null && $resposta = $this->estadoMudou($request, $proposta, $rascunho)) {
+        if ($pode && ($rascunho = $this->pendentes->rascunho($request->session(), $proposta)) !== null && $resposta = $this->estadoMudou($request, $proposta, $rascunho, $request->has('token') ? ($pendente['argumentos']['revisao_financeira'] ?? null) : null)) {
             return $resposta;
         }
         $reautentica = $pode && $this->aiAgentService->exigeReautenticacao($tool);

@@ -1,6 +1,4 @@
-// DEFASADO desde 06/12/2026: este roteiro simula o fluxo de DOIS passos (botões Revisar e Confirmar, token). O card agora tem um botão só,
-// Salvar, que confirma em um passo (POST /agente/confirmar com {proposta, valores}). Reescrever o roteiro para esse fluxo antes de usar
-// (precisa de Playwright, que não está instalado nesta máquina). Ver .claude/decisoes/2026-12-06.md e 2026-12-07.md.
+// Exercita cards legados de dois passos e a confirmação por token.
 // Backend simulado; somente credenciais sintéticas, nunca credenciais locais.
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -35,7 +33,7 @@ await page.route('**/login', (route) => route.fulfill({ contentType: 'text/html'
 await page.route('**/agente/*', async (route) => {
     const action = route.request().url().split('/').at(-1);
     const body = route.request().postDataJSON();
-    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', proposta, tool: 'estornar_cobranca', risco: 'exclusao', formulario } });
+    if (action === 'comando') return route.fulfill({ json: { tipo: 'confirmacao_pendente', passo_unico: false, proposta, tool: 'estornar_cobranca', risco: 'exclusao', formulario } });
     if (action === 'revisar') {
         reviews++; ultimoPedido = body;
         assert.ok(!JSON.stringify(body).includes('fixture-pin'));
@@ -48,7 +46,7 @@ await page.route('**/agente/*', async (route) => {
     if (action === 'editar') { assert.deepEqual(body, { token }); return route.fulfill({ json: { tipo: 'rascunho', proposta } }); }
     if (action === 'cancelar') return route.fulfill({ json: { tipo: 'cancelado', mensagem: 'Proposta cancelada.' } });
     assert.equal(action, 'confirmar'); confirms++;
-    assert.ok(body.token === token && body.email_admin === 'qa@example.test' && body.senha_admin === 'fixture-pin');
+    assert.ok(body.token === token && body.email_admin === '' && body.senha_admin === 'fixture-pin');
     assert.deepEqual(Object.keys(body).sort(), ['email_admin', 'senha_admin', 'token']);
     await new Promise((resolve) => { release = resolve; });
     if (scenario === 'rede') return route.abort('failed');
@@ -60,7 +58,7 @@ await page.route('**/agente/*', async (route) => {
 });
 async function until(check) { for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('Condição não concluída'); }
 const quantidade = (nome) => page.getByRole('textbox', { name: new RegExp(`Estornar quantos de ${nome}`) });
-async function credenciais() { await page.getByLabel('E-mail de quem autoriza').fill('qa@example.test'); await page.getByLabel('PIN de quem autoriza').fill('fixture-pin'); }
+async function semPin() { assert.equal(await page.getByLabel('PIN de quem autoriza').count(), 0); }
 async function abrir(modo = 'sucesso') {
     scenario = modo; release = null;
     formulario = { titulo: 'Estornar cobrança #7', campos: campos(), itens_estorno: itens, resumo: [{ rotulo: 'Valor do estorno', valor: 'R$ 220,00' }], avisos: ['O valor é calculado pelo servidor.'], reautenticar: true, tipo_autorizacao: 'estorno' };
@@ -75,9 +73,17 @@ async function confirmar() {
     const botao = page.getByRole('button', { name: 'Confirmar', exact: true });
     await botao.evaluate((b) => { b.click(); b.click(); });
     await new Promise((r) => setTimeout(r, 300)); assert.equal(confirms, antes, 'clique não confirma ação de segurar');
+    await botao.scrollIntoViewIfNeeded();
     const caixa = await botao.boundingBox();
     await page.mouse.move(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2);
     await page.mouse.down(); await new Promise((r) => setTimeout(r, 2300)); await page.mouse.up();
+    const modal = page.getByRole('dialog');
+    await modal.waitFor();
+    assert.equal(confirms, antes);
+    await modal.getByRole('button', { name: 'Autorizar e confirmar' }).click();
+    assert.equal(confirms, antes, 'sem PIN não envia');
+    await modal.getByLabel('PIN de quem autoriza').fill('fixture-pin');
+    await modal.getByRole('button', { name: 'Autorizar e confirmar' }).evaluate(b => { b.click(); b.click(); });
     await until(() => !!release); assert.equal(confirms, antes + 1);
     assert.equal(await page.getByLabel('PIN de quem autoriza').inputValue(), ''); release();
 }
@@ -95,7 +101,7 @@ try {
     assert.equal(await quantidade('Consulta').inputValue(), '1');
     await quantidade('Consulta').fill('0'); await quantidade('Medicamento').fill('1');
     assert.equal(await page.getByLabel('Modo', { exact: false }).inputValue(), 'itens');
-    await credenciais();
+    await semPin();
     const antes = reviews;
     await page.getByLabel('Motivo', { exact: false }).fill('');
     await page.getByRole('button', { name: 'Revisar', exact: true }).click(); assert.equal(reviews, antes);
@@ -111,11 +117,11 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Confirmar', exact: true }).isDisabled(), true);
     assert.equal(await page.getByLabel('Modo', { exact: false }).inputValue(), 'itens');
     assert.equal(await quantidade('Medicamento').inputValue(), '1');
-    await credenciais(); await revisar(); await confirmar();
+    await semPin(); await revisar(); await confirmar();
     await page.getByText('Estorno realizado (simulado).', { exact: true }).first().waitFor();
     assert.ok((await page.locator('#historico').innerText()).includes('Estornar a cobrança'));
     assert.ok(!(await page.locator('#historico').innerText()).includes('fixture-pin'));
-    await abrir('validacao'); await quantidade('Medicamento').fill('3'); await credenciais();
+    await abrir('validacao'); await quantidade('Medicamento').fill('3'); await semPin();
     await page.getByRole('button', { name: 'Revisar', exact: true }).click();
     await page.getByText('Quantidade inválida.', { exact: true }).waitFor();
     assert.equal(await quantidade('Medicamento').inputValue(), '3');
@@ -123,7 +129,7 @@ try {
     scenario = 'sucesso'; await quantidade('Consulta').fill('0'); await quantidade('Medicamento').fill('1'); await revisar();
     await page.getByRole('button', { name: 'Cancelar', exact: true }).click(); await page.getByText('Proposta cancelada.', { exact: true }).first().waitFor();
     for (const falha of ['pin', 'recusa', 'rede', 'mudou', 'sessao']) {
-        await abrir(falha); await credenciais(); await revisar(); await confirmar();
+        await abrir(falha); await semPin(); await revisar(); await confirmar();
         if (falha === 'sessao') { await page.waitForURL('**/login'); continue; }
         await page.getByRole('alert').waitFor();
         assert.ok(!(await page.locator('#historico').innerText()).includes('fixture-pin'));

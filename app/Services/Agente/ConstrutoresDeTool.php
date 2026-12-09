@@ -195,7 +195,7 @@ trait ConstrutoresDeTool
                     $dados['versao'] = is_string($a['versao'] ?? null) ? $a['versao'] : '';
                 }
 
-                if ($nome === 'estornar_cobranca') {
+                if (in_array($nome, ['estornar_cobranca', 'estornar_venda'], true)) {
                     // Metadado da proposta no servidor; não é campo editável nem argumento da IA.
                     $dados['plano_estorno'] = $a['plano_estorno'] ?? null;
                 }

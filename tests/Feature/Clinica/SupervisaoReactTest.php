@@ -30,5 +30,6 @@ class SupervisaoReactTest extends TestCase
         config(['sentinel.front' => 'react']);
         $this->logarComo('recepcao', self::T);
         $this->get('/supervisao')->assertForbidden();
+        $this->get('/colaboradores')->assertForbidden();
     }
 }

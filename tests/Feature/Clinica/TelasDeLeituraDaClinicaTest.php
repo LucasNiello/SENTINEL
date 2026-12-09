@@ -134,7 +134,7 @@ class TelasDeLeituraDaClinicaTest extends TestCase
         $this->get("/pets/{$pet->id}")->assertOk()->assertDontSee('id="titulo-agenda"', false)->assertDontSee('Banho porte grande');
     }
 
-    public function test_veterinario_ve_e_recebe_as_cobrancas_mas_nao_cancela_nem_estorna(): void
+    public function test_veterinario_ve_e_recebe_as_cobrancas_da_clinica_sem_cancelar_nem_estornar(): void
     {
         $this->cobranca('Thor', 'fechada', 12000);
         $this->cobranca('Luna', 'paga', 30000);

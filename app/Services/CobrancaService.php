@@ -95,9 +95,14 @@ class CobrancaService
     {
         $itens = $cobranca->itens()->orderBy('id');
 
+        return $this->estadoComItens($cobranca, ($travar ? $itens->lockForUpdate() : $itens)->get());
+    }
+
+    private function estadoComItens(Cobranca $cobranca, \Illuminate\Support\Collection $itens): array
+    {
         return ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
             ...$this->descontoDoEstado($cobranca),
-            'itens' => ($travar ? $itens->lockForUpdate() : $itens)->get()->map(fn ($l) => $l->only([
+            'itens' => $itens->map(fn ($l) => $l->only([
                 'id', 'catalogo_item_id', 'prontuario_item_id', 'quantidade', 'preco_unitario_centavos',
                 'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente', 'ajuste', 'aceita_desconto_geral', 'desconto_centavos', 'desconto_tipo', 'desconto_percentual_bp',
                 'preco_original_centavos', 'preco_motivo', 'preco_autorizado_por', 'desconto_motivo', 'desconto_autorizado_por',
@@ -156,11 +161,7 @@ class CobrancaService
             }
             $linhas = $cobranca->itens()->orderBy('catalogo_item_id')->orderBy('id')->lockForUpdate()->get();
             // Calcular a versão com as linhas da leitura travada (não com um snapshot antigo do InnoDB).
-            $antes = ['status' => $cobranca->status, 'total_centavos' => $cobranca->total_centavos,
-                ...$this->descontoDoEstado($cobranca),
-                'itens' => $linhas->sortBy('id')->map(fn ($l) => $l->only(['id', 'catalogo_item_id', 'prontuario_item_id',
-                    'quantidade', 'preco_unitario_centavos', 'subtotal_centavos', 'baixou_estoque', 'excluido_financeiramente', 'ajuste', 'aceita_desconto_geral', 'desconto_centavos', 'desconto_tipo', 'desconto_percentual_bp',
-                    'preco_original_centavos', 'preco_motivo', 'preco_autorizado_por', 'desconto_motivo', 'desconto_autorizado_por']))->values()->all()];
+            $antes = $this->estadoComItens($cobranca, $linhas->sortBy('id')->values());
             if (! hash_equals(hash('sha256', json_encode($antes)), (string) ($dados['versao'] ?? ''))) {
                 throw new RegraDeNegocioException('A cobrança mudou. Abra novamente o editor antes de confirmar.');
             }
@@ -540,128 +541,68 @@ class CobrancaService
         });
     }
 
-    /**
-     * Versão do estado financeiro (status, linhas, preços, desconto e total). O card de receber a leva no rascunho e o
-     * pagamento a confere sob a trava: se a cobrança mudou depois que o card abriu (editada em outra aba), não se cobra
-     * um valor que ninguém viu. '' quando a cobrança não existe no tenant.
-     */
-    public function versaoFinanceira(int $id, int $tenantId): string
-    {
-        return $this->lerVersao($id, $tenantId, falhar: false);
-    }
-
-    /**
-     * 07/12 (merge com o malaman-react): o mesmo cálculo da versaoFinanceira, no contrato do recebimento versionado: a leitura é
-     * feita sob trava, numa transação, e uma cobrança que não existe no tenant lança ModelNotFoundException (não devolve '').
-     * Não usa updated_at: duas edições podem ocorrer no mesmo segundo.
-     */
     public function versaoParaRecebimento(int $id, int $tenantId): string
     {
-        return $this->lerVersao($id, $tenantId, falhar: true);
+        $projecao = $this->projecaoDoCard($id, $tenantId);
+        if (! isset($projecao['versao'])) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(Cobranca::class, [$id]);
+        }
+
+        return $projecao['versao'];
     }
 
-    private function lerVersao(int $id, int $tenantId, bool $falhar): string
+    public function versaoFinanceira(int $id, int $tenantId): string
     {
-        return DB::transaction(function () use ($id, $tenantId, $falhar) {
-            $consulta = Cobranca::where('tenant_id', $tenantId)->lockForUpdate();
-            $cobranca = $falhar ? $consulta->findOrFail($id) : $consulta->find($id);
-            if ($cobranca === null) {
-                return '';
-            }
+        return $this->projecaoDoCard($id, $tenantId)['versao'] ?? '';
+    }
 
-            return $this->hashDoEstado($cobranca, $this->rebaixamentos($cobranca, travar: true), travar: true);
+    public function projecaoDoCard(int $id, int $tenantId, ?array $setores = null): array
+    {
+        return DB::transaction(function () use ($id, $tenantId, $setores) {
+            $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->find($id);
+            if ($cobranca === null) {
+                return ['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []];
+            }
+            $this->exigirSetor($cobranca, $setores);
+
+            return $this->projetarRecebimento($cobranca);
         });
     }
 
-    /**
-     * A versão é a do estado PROJETADO (já com o menor preço): o que o card mostra é exatamente o que será pago.
-     * $travar: as linhas da cobrança são lidas sob trava (também no REPEATABLE READ do MySQL).
-     */
-    private function hashDoEstado(Cobranca $cobranca, ?array $mudancas = null, bool $travar = false): string
+    /** Pai já travado. Linhas e preços de catálogo são leituras atuais, inclusive em REPEATABLE READ. */
+    private function projetarRecebimento(Cobranca $cobranca): array
     {
-        return hash('sha256', json_encode($this->estadoProjetado($cobranca, $mudancas, $travar)));
-    }
-
-    /**
-     * 29/11 (C): menor preço. Linhas ativas cujo preço copiado é MAIOR que o do catálogo agora: [linha_id => novo
-     * preço unitário]. Linha com preço editado por PIN (travada) não entra — ver $travada.
-     *
-     * @return array<int, int>
-     */
-    private function rebaixamentos(Cobranca $cobranca, bool $travar = false): array
-    {
-        $linhas = $cobranca->itens()->where('excluido_financeiramente', false)->orderBy('id')->get();
-        $catalogo = CatalogoItem::withTrashed()->where('tenant_id', $cobranca->tenant_id)->when($travar, fn ($q) => $q->orderBy('id')->lockForUpdate())
-            ->whereIn('id', $linhas->pluck('catalogo_item_id')->unique())->pluck('preco_centavos', 'id');
-        $mudancas = [];
-        foreach ($linhas as $l) {
-            if ($this->linhaTravada($l)) {
+        $itens = $cobranca->itens()->orderBy('id')->lockForUpdate()->get();
+        $precos = CatalogoItem::withTrashed()->where('tenant_id', $cobranca->tenant_id)
+            ->whereIn('id', $itens->pluck('catalogo_item_id'))->orderBy('id')->lockForUpdate()->pluck('preco_centavos', 'id');
+        $linhas = [];
+        $base = $baseProjetada = $subtotal = 0;
+        foreach ($itens as $item) {
+            if ($item->excluido_financeiramente) {
                 continue;
             }
-            $atual = $catalogo[$l->catalogo_item_id] ?? null;
-            if ($atual !== null && (int) $atual < (int) $l->preco_unitario_centavos) {
-                $mudancas[(int) $l->id] = (int) $atual;
+            $original = (int) $item->preco_unitario_centavos;
+            $preco = $original;
+            if (! $item->ajuste || $item->ajuste === 'nenhum') {
+                $preco = min($original, (int) ($precos[$item->catalogo_item_id] ?? $original));
+            }
+            $valor = $preco < $original ? $preco * $item->quantidade : (int) $item->subtotal_centavos;
+            $linhas[$item->id] = ['preco' => $preco, 'subtotal' => $valor, 'de' => $preco < $original ? $original : null];
+            $subtotal += $valor;
+            if ($item->elegivelAoDescontoGeral()) {
+                $base += $item->subtotal_centavos;
+                $baseProjetada += $valor;
             }
         }
-
-        return $mudancas;
-    }
-
-    /** Linha com ajuste (preço editado por PIN ou desconto individual) não é rebaixada sozinha. */
-    private function linhaTravada(CobrancaItem $linha): bool
-    {
-        // Um ajuste por linha: preço editado ou desconto individual já foi decidido por alguém; o menor preço não mexe.
-        return (string) $linha->ajuste !== '' && $linha->ajuste !== 'nenhum';
-    }
-
-    /**
-     * Para o card de receber mostrar o que será pago: preço e subtotal por linha com o menor preço já aplicado (em
-     * memória) e o total projetado. 'de' só nas linhas rebaixadas.
-     *
-     * @return array{total_centavos:int, desconto_centavos:int, linhas:array<int, array{preco:int, subtotal:int, de:?int}>}
-     */
-    public function projecaoDoCard(int $id, int $tenantId): array
-    {
-        $cobranca = Cobranca::where('tenant_id', $tenantId)->find($id);
-        if ($cobranca === null) {
-            return ['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []];
+        $desconto = (int) $cobranca->desconto_centavos;
+        if ($baseProjetada < $base) {
+            $desconto = \App\Support\RateioCobranca::proporcao($desconto, $baseProjetada, $base);
         }
-        $mudancas = $this->rebaixamentos($cobranca);
-        $linhas = [];
-        foreach ($cobranca->itens()->where('excluido_financeiramente', false)->orderBy('id')->get() as $l) {
-            $novo = $mudancas[(int) $l->id] ?? null;
-            $linhas[(int) $l->id] = ['preco' => $novo ?? (int) $l->preco_unitario_centavos,
-                'subtotal' => $novo === null ? (int) $l->subtotal_centavos : $novo * (int) $l->quantidade, // já líquido do desconto individual
-                'de' => $novo === null ? null : (int) $l->preco_unitario_centavos];
-        }
+        $projecao = ['total_centavos' => $subtotal - $desconto, 'desconto_centavos' => $desconto, 'linhas' => $linhas];
+        $estado = $this->estadoComItens($cobranca, $itens);
+        $estado['descricoes'] = $itens->pluck('descricao', 'id')->all();
 
-        $subtotal = (int) collect($linhas)->sum('subtotal');
-        $desconto = $this->descontoRebaixado($cobranca, $mudancas);
-
-        return ['total_centavos' => $subtotal - $desconto, 'desconto_centavos' => $desconto, 'linhas' => $linhas];
-    }
-
-    /** O estado financeiro como ficará depois do menor preço (em memória; nada é gravado). */
-    private function estadoProjetado(Cobranca $cobranca, ?array $mudancas = null, bool $travar = false): array
-    {
-        $estado = $this->estadoFinanceiro($cobranca, $travar);
-        $mudancas ??= $this->rebaixamentos($cobranca);
-        if ($mudancas === []) {
-            return $estado;
-        }
-        $estado['itens'] = array_map(function (array $l) use ($mudancas) {
-            if (isset($mudancas[$l['id']])) {
-                $l['preco_unitario_centavos'] = $mudancas[$l['id']];
-                $l['subtotal_centavos'] = $mudancas[$l['id']] * (int) $l['quantidade'];
-            }
-
-            return $l;
-        }, $estado['itens']);
-        $subtotal = (int) collect($estado['itens'])->where('excluido_financeiramente', false)->sum('subtotal_centavos');
-        $estado['desconto_centavos'] = $this->descontoRebaixado($cobranca, $mudancas);
-        $estado['total_centavos'] = $subtotal - $estado['desconto_centavos'];
-
-        return $estado;
+        return [...$projecao, 'versao' => hash('sha256', json_encode([$cobranca->id, $cobranca->setor, $estado, $projecao], JSON_THROW_ON_ERROR))];
     }
 
     /**
@@ -669,53 +610,28 @@ class CobrancaService
      *
      * @return array<int, array{item_id:int, descricao:string, de_centavos:int, para_centavos:int}>
      */
-    private function aplicarMenorPreco(Cobranca $cobranca, array $mudancas): array
+    private function aplicarMenorPreco(Cobranca $cobranca, array $projecao): array
     {
         $feitas = [];
-        $novoDesconto = $this->descontoRebaixado($cobranca, $mudancas); // antes de gravar as linhas
-        foreach ($mudancas as $linhaId => $preco) {
+        foreach ($projecao['linhas'] as $linhaId => $projetada) {
+            if ($projetada['de'] === null) {
+                continue;
+            }
+            $preco = $projetada['preco'];
             $linha = CobrancaItem::where('cobranca_id', $cobranca->id)->lockForUpdate()->findOrFail($linhaId);
             $feitas[] = ['item_id' => $linhaId, 'descricao' => (string) $linha->descricao,
                 'de_centavos' => (int) $linha->preco_unitario_centavos, 'para_centavos' => $preco];
             $linha->update(['preco_unitario_centavos' => $preco, 'subtotal_centavos' => $preco * (int) $linha->quantidade]);
         }
         if ($feitas !== []) {
-            $cobranca->desconto_centavos = $novoDesconto;
-            $this->recalcular($cobranca);
+            $cobranca->desconto_centavos = $projecao['desconto_centavos'];
+            $cobranca->total_centavos = $projecao['total_centavos'];
         }
 
         return $feitas;
     }
 
-    /**
-     * Desconto geral depois do menor preço: mantém a MESMA proporção da base elegível (arredonda para baixo), para o
-     * limite da base continuar valendo e a cobrança nunca ficar impossível de receber. Decisão tomada em 29/11 (revisão).
-     */
-    private function descontoRebaixado(Cobranca $cobranca, array $mudancas): int
-    {
-        $desconto = (int) $cobranca->desconto_centavos;
-        if ($desconto <= 0 || $mudancas === []) {
-            return $desconto;
-        }
-        $antes = $depois = 0; // só as linhas que aceitam o desconto geral entram na base
-        foreach ($cobranca->itens()->where('excluido_financeiramente', false)->get() as $l) {
-            if ($l->elegivelAoDescontoGeral()) {
-                $antes += (int) $l->subtotal_centavos;
-                $depois += isset($mudancas[(int) $l->id]) ? $mudancas[(int) $l->id] * (int) $l->quantidade : (int) $l->subtotal_centavos;
-            }
-        }
-        if ($antes <= 0 || $depois >= $antes) {
-            return $desconto;
-        }
-
-        return intdiv($desconto * $depois, $antes);
-    }
-
-    /**
-     * @param  ?string  $versao  a versão que o card mostrou (ver versaoParaRecebimento). 07/12 (merge com o malaman-react): sem versão
-     *                           (null ou '') o recebimento é recusado, também numa chamada direta do service: falha fechada.
-     */
-    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, ?string $versao = null, ?array $setores = null): Cobranca
+    public function registrarPagamento(int $id, string $formaPagamento, int $tenantId, string $versao = '', ?array $setores = null): Cobranca
     {
         return DB::transaction(function () use ($id, $formaPagamento, $tenantId, $versao, $setores) {
             $cobranca = Cobranca::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($id);
@@ -728,14 +644,14 @@ class CobrancaService
                 throw new RegraDeNegocioException('A forma de pagamento deve ser dinheiro, pix ou cartao.');
             }
             // O catálogo é lido UMA vez, com as linhas travadas: o que se confere é exatamente o que se grava (card = pago).
-            $mudancas = $this->rebaixamentos($cobranca, travar: true);
-            if (! hash_equals($this->hashDoEstado($cobranca, $mudancas, travar: true), (string) $versao)) {
-                throw new RegraDeNegocioException('A cobrança foi alterada. Abra uma nova proposta de recebimento e revise os valores antes de confirmar.');
+            $projecao = $this->projetarRecebimento($cobranca);
+            if (! hash_equals($projecao['versao'], $versao)) {
+                throw new RegraDeNegocioException('A cobrança foi alterada ou a versão é inválida. Confira se o valor mudou depois que o card foi aberto e revise uma nova proposta.');
             }
 
             // Cobrar só depois de atualizar o preço: rebaixa, recalcula e só então paga (a versão conferida já era a projetada).
             $antes = $cobranca->only(['total_centavos', 'desconto_centavos']);
-            $rebaixadas = $this->aplicarMenorPreco($cobranca, $mudancas);
+            $rebaixadas = $this->aplicarMenorPreco($cobranca, $projecao);
             if ($rebaixadas !== []) {
                 app(DetalhesAuditoria::class)->anotar('valores_anteriores', ['total_centavos' => (int) $antes['total_centavos'], 'desconto_centavos' => (int) $antes['desconto_centavos'], 'menor_preco' => $rebaixadas]);
             }

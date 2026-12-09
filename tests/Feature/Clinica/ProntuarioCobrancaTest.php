@@ -174,7 +174,7 @@ class ProntuarioCobrancaTest extends TestCase
         $this->assertSame('Vacina antiga está arquivado: escolha um serviço ativo.', $motivo);
     }
 
-    public function test_emergencia_vincula_ao_encaixe_pela_tela_e_passa_a_ser_cobravel(): void
+    public function test_emergencia_vincula_ao_encaixe_pela_tela_e_gera_cobranca_a_receber(): void
     {
         [$vet] = $this->cenario();
         $pet = $this->pet();
@@ -190,9 +190,9 @@ class ProntuarioCobrancaTest extends TestCase
         $this->postJson('/prontuarios/'.$p->id.'/vincular', ['agendamento_id' => $encaixe->id])->assertOk();
 
         $this->assertSame('realizado', $encaixe->fresh()->status);
-        // 08/12: vincular o assinado já deixa a cobrança a receber.
-        $cobranca = Cobranca::where('agendamento_id', $encaixe->id)->sole();
-        $this->assertSame(['fechada', 15000], [$cobranca->status, $cobranca->total_centavos]);
+        $cobranca = Cobranca::where('tenant_id', self::T)->where('agendamento_id', $encaixe->id)->sole();
+        $this->assertSame('fechada', $cobranca->status);
+        $this->assertSame(15000, $cobranca->total_centavos);
     }
 
     public function test_migracao_transforma_o_servico_de_vacina_em_produto_uma_unica_vez(): void

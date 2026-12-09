@@ -238,10 +238,10 @@ class ClinicaSeeder extends Seeder
         }
     }
 
-    /** Consultas do último mês: agendamento realizado, prontuário assinado, cobrança paga, a receber ou aberta. */
+    /** Consultas do último mês: agendamento realizado, prontuário assinado, cobrança paga ou a receber. */
     private function historicoDaClinica(): void
     {
-        // [dias atrás, hora, pet, veterinário, tipo, itens do prontuário, pagamento: forma | 'a_receber' | 'aberta']
+        // [dias atrás, hora, pet, veterinário, tipo, itens do prontuário, pagamento: forma | 'a_receber']
         $atendimentos = [
             [28, '09:00', 'thor', 'dono', 'vacinacao', [['v10', 1]], 'pix'],
             [26, '10:00', 'bidu', 'veterinario', 'consulta', [['hemograma', 1]], 'cartao'],
@@ -253,7 +253,7 @@ class ClinicaSeeder extends Seeder
             [9, '16:00', 'nina', 'veterinario', 'retorno', [], 'cartao'],
             [6, '09:00', 'nina', 'dono', 'consulta', [['vermifugo', 1]], 'a_receber'],
             [3, '13:00', 'bidu', 'veterinario', 'vacinacao', [['v10', 1]], 'pix'],
-            [2, '10:00', 'thor', 'veterinario', 'consulta', [['hemograma', 1]], 'aberta'],
+            [2, '10:00', 'thor', 'veterinario', 'consulta', [['hemograma', 1]], 'a_receber'],
         ];
 
         foreach ($atendimentos as [$dias, $hora, $pet, $vet, $tipo, $itens, $pagamento]) {
@@ -303,7 +303,7 @@ class ClinicaSeeder extends Seeder
             $cobrancas = app(CobrancaService::class);
             // 08/12: como na assinatura pela tela, a cobrança da clínica nasce "a receber".
             $cobranca = $cobrancas->cobrarAtendimento($agendamento->id, self::TENANT);
-            if (! in_array($pagamento, ['a_receber', 'aberta'], true)) {
+            if ($pagamento !== 'a_receber') {
                 $cobrancas->registrarPagamento($cobranca->id, $pagamento, self::TENANT, $cobrancas->versaoParaRecebimento($cobranca->id, self::TENANT));
             }
         });

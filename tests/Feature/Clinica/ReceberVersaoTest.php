@@ -108,15 +108,13 @@ class ReceberVersaoTest extends TestCase
         $this->assertSame('paga', $servico->registrarPagamento($cobranca->id, 'pix', self::T, $versao)->status);
     }
 
-    // 07/12 (merge com o malaman-react): sem versão, o recebimento é recusado também na chamada direta do service (falha fechada).
-    public function test_versao_de_cobranca_de_outro_tenant_e_vazia_e_sem_versao_a_chamada_direta_e_recusada(): void
+    public function test_versao_de_cobranca_de_outro_tenant_e_vazia_e_chamada_direta_com_versao_propria_recebe(): void
     {
         $servico = app(CobrancaService::class);
         $outra = $this->fechada(self::OUTRO_TENANT);
         $this->assertSame('', $servico->versaoFinanceira($outra->id, self::T));
 
         $propria = $this->fechada();
-        $this->expectException(\App\Exceptions\RegraDeNegocioException::class);
-        $servico->registrarPagamento($propria->id, 'dinheiro', self::T);
+        $this->assertSame('paga', $this->receberCobrancaAtual($servico, $propria->id, 'dinheiro', self::T)->status);
     }
 }

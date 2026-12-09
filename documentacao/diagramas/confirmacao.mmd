@@ -1,0 +1,14 @@
+flowchart TD
+    n0["Proposta aberta"]
+    n1["Revisão visível"]
+    n2["Salvar / Confirmar"]
+    n3["Cancelar / Nova conversa"]
+    n4["Estado mudou: nova revisão"]
+    n5["Gravação com versão sob trava"]
+    n0 --> n1
+    n1 --> n2
+    n0 --> n3
+    n2 --> n4
+    n4 --> n1
+    n2 --> n5
+    n1 -. "revisão exibida no primeiro card em passo único" .-> n2

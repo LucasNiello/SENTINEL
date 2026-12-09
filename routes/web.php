@@ -76,6 +76,7 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/cobrancas', [ClinicaTelasController::class, 'cobrancas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/vendas', [ClinicaTelasController::class, 'vendas'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
         Route::get('/vendas/nova', [ClinicaTelasController::class, 'novaVenda'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        Route::post('/vendas/previa', [ClinicaTelasController::class, 'previaVenda'])->middleware('throttle:agente-sem-ia');
         // 29/11: recibo (comprovante sem valor fiscal) de cobrança e venda PAGAS; documento do cliente só se ele pedir. O controller
         // confere domínio, tenant, papel e setor; o recibo lê tudo do servidor.
         Route::get('/cobrancas/{id}/recibo', [\App\Http\Controllers\ReciboController::class, 'cobranca'])->where('id', '[0-9]{1,18}')->middleware('throttle:60,1,telas-clinica');
@@ -117,10 +118,11 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/agenda/disponibilidade', [ClinicaTelasController::class, 'disponibilidade'])->middleware('throttle:120,1,agenda-calendario');
 
         Route::post('/agente/comando', [AgenteController::class, 'processar'])->middleware('throttle:agente');
-        Route::post('/agente/confirmar', [AgenteController::class, 'confirmar'])->middleware('throttle:agente-confirmar');
+        // Salvar e Nova conversa escrevem na mesma sessão. Serializar evita que uma aba restaure o histórico encerrado.
+        Route::post('/agente/confirmar', [AgenteController::class, 'confirmar'])->middleware('throttle:agente-confirmar')->block(120, 30);
         Route::post('/agente/revisar', [AgenteController::class, 'revisar'])->middleware('throttle:agente-sem-ia');
         Route::post('/agente/cancelar', [AgenteController::class, 'cancelar'])->middleware('throttle:agente-sem-ia');
-        Route::post('/agente/nova', [AgenteController::class, 'nova'])->middleware('throttle:agente-sem-ia');
+        Route::post('/agente/nova', [AgenteController::class, 'nova'])->middleware('throttle:agente-sem-ia')->block(120, 30);
         // 25/11: cancelar agendamentos em lote, só com os ids MARCADOS numa lista que o usuário viu (nunca às cegas).
         Route::post('/agente/agenda/cancelar-lote', [AgendaLoteController::class, 'cancelar'])->middleware('throttle:agente-sem-ia');
         Route::post('/agente/agenda/remarcar-lote', [AgendaLoteController::class, 'remarcar'])->middleware('throttle:agente-sem-ia');

@@ -34,9 +34,6 @@ $secrets=New-Object 'Collections.Generic.List[string]'
 $tmp=$null; $lockHandle=$null; $exitCode=1; $state=@{}
 $avisos=New-Object 'Collections.Generic.List[string]'
 $script:etapa=0; $inicio=Get-Date
-# Senha das contas da clinica na DEMO DA BANCA (decisao do Lucas, 30/11): so vale se o .env e a variavel DEMO_SENHA estiverem vazios.
-# Producao real nunca usa senha fixa em arquivo versionado.
-$senhaDemoPadrao='Sentinel@2026'
 function Write-Utf8($path,$value) { [IO.File]::WriteAllText($path,$value,$utf8) }
 function Protect-Directory($path) {
     $acl=New-Object Security.AccessControl.DirectorySecurity
@@ -699,7 +696,7 @@ powershell.exe -NoProfile -Command "for ($i=0; $i -lt 12; $i++) { $l=[double](((
 "%ADB%" shell am start -a android.intent.action.VIEW -d %URL% -n com.android.chrome/com.google.android.apps.chrome.Main >nul 2>&1
 echo  [OK] Abrindo %URL% no Chrome do emulador.
 echo.
-echo  Login: vet1@clinica.sentinel.br   Senha: Sentinel@2026
+echo  Login: vet1@clinica.sentinel.br   Senha: consulte DEMO_SENHA no .env local.
 echo.
 endlocal
 '@
@@ -774,6 +771,7 @@ try {
         if (!$key) { throw 'Anthropic API key nao informada.' }; Set-Env @{ANTHROPIC_API_KEY=$key}
     }
     # Inherited application variables must not redirect migrations to another database.
+    $demoAmbiente=$env:DEMO_SENHA
     foreach ($key in $cfg.Keys) { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
     if (!$cfg.APP_KEY) { $null=Run $php @('artisan','config:clear','--no-ansi'); $null=Run $php @('artisan','key:generate','--force','--no-ansi'); Load-Env }
     if (!(Bridge 'key-check').ok) { throw 'APP_KEY existente invalida. Restaure a chave original; ela nao foi substituida.' }; Ok '.env e APP_KEY'
@@ -796,8 +794,8 @@ try {
     if (!$faltando.Count) { Ok 'Banco ja plantado (clinica veterinaria e petshop); nada a fazer' }
     else {
         Write-Host ('Faltam no banco: '+($faltando -join '; ')+'. Plantando (idempotente)...')
-        # DEMO_SENHA (senha das contas da clinica): .env > variavel de ambiente > padrao da demo da banca. Gravada so no .env local.
-        $demo=$cfg.DEMO_SENHA; if (!$demo) { $demo=$env:DEMO_SENHA }; if (!$demo) { $demo=$senhaDemoPadrao }
+        # Preserva a senha configurada. Na primeira instalacao gera uma senha exclusiva para o .env local.
+        $demo=$cfg.DEMO_SENHA; if (!$demo) { $demo=$demoAmbiente }; if (!$demo) { $demo=New-Password }
         $secrets.Add($demo)
         if ($demo.Trim().Length -lt 12 -or $demo.Trim().ToLower() -in @('sentinel123','password','12345678','123456789','admin123','senha123')) { throw 'DEMO_SENHA fraca (minimo 12 caracteres e fora da lista de senhas conhecidas). Corrija no .env.' }
         if ($cfg.DEMO_SENHA -ne $demo) { Set-Env @{DEMO_SENHA=$demo} }
@@ -840,6 +838,12 @@ try {
     }
     Step 'Validacao'
     $null=Run $php @('artisan','optimize:clear','--no-ansi'); $null=Run $php @('artisan','--version'); $null=Run $php @('artisan','about','--no-ansi')
+    $testHash=Fingerprint @('artisan','app','bootstrap/app.php','bootstrap/providers.php','config','database/migrations','database/seeders','database/factories','routes','resources','tests','phpunit.xml','composer.json','composer.lock','instalar.bat')
+    if ($state.tests -ne $testHash -or $env:SENTINEL_FORCE_TESTS -eq '1') {
+        $state.Remove('tests'); Save-State
+        $tests=Run $php @('artisan','test','--no-ansi','-d','memory_limit=256M'); Write-Host (Redact (($tests.Text -split '\r?\n' | Select-String 'Tests:|Duration:|"assertions"') -join "`n"))
+        $state.tests=$testHash; Save-State
+    } else { Ok 'Testes ja aprovados para estes arquivos' }
     # Teste de TLS ate a Anthropic (sem chave: o esperado e HTTP 401/400; erro de certificado/rede aparece como erro curl).
     $tls=Join-Path $tmp 'tls.php'
     Write-Utf8 $tls "<?php `$c=curl_init('https://api.anthropic.com/v1/messages'); curl_setopt_array(`$c,[CURLOPT_RETURNTRANSFER=>1,CURLOPT_TIMEOUT=>20,CURLOPT_POST=>1,CURLOPT_POSTFIELDS=>'{}',CURLOPT_HTTPHEADER=>['content-type: application/json']]); curl_exec(`$c); echo curl_errno(`$c)===0?'OK '.curl_getinfo(`$c,CURLINFO_HTTP_CODE):'ERRO '.curl_errno(`$c).' '.curl_error(`$c);"
@@ -883,8 +887,6 @@ try {
     }
     Ok 'Health check /up: HTTP 200'
     $exitCode=0
-    $senhaMostrada=$cfg.DEMO_SENHA; if ($demo) { $senhaMostrada=$demo }
-    $senhaTexto='a DEMO_SENHA do seu .env'; if ($senhaMostrada -eq $senhaDemoPadrao) { $senhaTexto=$senhaDemoPadrao }
     $iaOk=[bool]($cfg.ANTHROPIC_API_KEY -or $key)
     $iaTexto='chave da Anthropic configurada'; $iaCor='Green'
     if (!$iaOk) { $iaTexto='chave da Anthropic AUSENTE (o agente nao vai responder)'; $iaCor='Yellow' }
@@ -898,7 +900,7 @@ try {
     Write-Host "   Endereco   $url"
     Write-Host '   Contas     vet1, vet2, vet3, recepcao1-3, estetica1-2, vendas1-2, administracao'
     Write-Host '              login: <conta>@clinica.sentinel.br'
-    Write-Host "              senha: $senhaTexto"
+    Write-Host '              senha: a DEMO_SENHA do seu .env'
     Write-Host "   IA         $iaTexto" -ForegroundColor $iaCor
     if ($script:emuInfo) { Write-Host "   Emulador   $($script:emuInfo)" }
     if ($pidServidor) {
@@ -917,6 +919,7 @@ try {
     Log 'SENTINEL pronto'
     if ($avisos.Count) { Write-Host "`nAvisos ($($avisos.Count)):" -ForegroundColor Yellow; foreach ($aviso in $avisos) { Write-Host " - $aviso" -ForegroundColor Yellow } }
 } catch {
+        $exitCode=1
         $message=Redact $_.Exception.Message
         Write-Host "`nERRO na etapa: $stage`nCausa: $message`nSugestao: consulte $log e execute instalar.bat novamente." -ForegroundColor Red
         if (Test-Path -LiteralPath (Split-Path $log)) { Log ($message+' (linha '+$_.InvocationInfo.ScriptLineNumber+')') }
@@ -977,7 +980,7 @@ try {
         // "Plantado" = marcadores do seed atual presentes (a clinica veterinaria + petshop e o unico tenant do projeto).
         appBoot(); $falta=[]; $db=Illuminate\Support\Facades\DB::class; $schema=Illuminate\Support\Facades\Schema::class;
         $tenant=Database\Seeders\ClinicaSeeder::TENANT;
-        $contas=$schema::hasTable('users')?$db::table('users')->where('email','like','%@'.Database\Seeders\ClinicaSeeder::DOMINIO_EMAIL)->count():0;
+        $contas=$schema::hasTable('users')?$db::table('users')->where('tenant_id',$tenant)->where('email','like','%@'.Database\Seeders\ClinicaSeeder::DOMINIO_EMAIL)->count():0;
         if ($contas<11) { $falta[]='contas da clinica ('.$contas.' de 11)'; }
         $temTutores=$schema::hasTable('tutores')&&$db::table('tutores')->where('tenant_id',$tenant)->exists();
         if (!$temTutores) { $falta[]='cadastros da clinica (tutores, pets, catalogo, agenda)'; }

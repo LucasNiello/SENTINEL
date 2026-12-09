@@ -88,7 +88,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         }
         if (chave === 'pets') {
             if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar pet' }); }
-            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Arquivar pet' });
+            else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Inativar pet' });
         }
         // 08/12: cliente e pet saem direto, segurando; o item do catálogo pede PIN e continua no card.
         if (entidade.excluir && ['tutores', 'pets'].includes(chave)) {
@@ -146,7 +146,7 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             abrirFormulario={(tool, id) => abrir(tool, { id })} />}
         <div id="historico" aria-live="polite">
             {consulta && <TabelaConsulta key={`${chave}-${consulta.exportar ?? ''}-${consulta.resultado.length}`} cadastro={cadastro} consulta={consulta} ocupado={ocupado} abrirFormulario={(tool, id) => abrir(tool, { id })}
-                adicionar={(texto) => setAviso(texto)} prepararPedido={() => {}} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} acoesProprias={acoesProprias} />}
+                adicionar={(texto) => setAviso(texto)} linkDaLinha={linkDaLinha} acoesExtras={acoesExtras} acoesProprias={acoesProprias} />}
             {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         </div>
     </Workspace>;

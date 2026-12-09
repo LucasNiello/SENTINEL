@@ -264,7 +264,7 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
     public function test_quem_pode_criar_cria_e_quem_nao_pode_e_negado(string $chave): void
     {
         $f = $this->ficha($chave);
-        $permitido = $f['papelSemEscrita'] === null ? 'veterinario' : 'dono';
+        $permitido = $chave === 'catalogo' ? 'recepcao' : 'veterinario';
 
         $this->logarComo($permitido, self::T);
         $this->confirmar($this->propor($this->valor($f['semNada']), $f['criar']))->assertOk();
@@ -273,10 +273,9 @@ class ToolsDeCadastroDaClinicaTest extends TestCase
         if ($f['papelSemEscrita'] !== null) {
             $this->logarComo($f['papelSemEscrita'], self::T);
             $this->comando($f['criar'], $this->valor($f['semNada']))->assertStatus(403)->assertJsonPath('tipo', 'negado')->assertJsonMissingPath('token');
-            $this->comando($f['consultar'])->assertOk(); // o papel continua consultando
-
             $log = AuditLog::query()->where('resultado', 'negado')->latest('id')->first();
             $this->assertSame([$f['criar'], false, $f['papelSemEscrita']], [$log->tool, $log->permitido, $log->papel]);
+            $this->comando($f['consultar'])->assertForbidden();
             $this->assertSame(1, $f['model']::count());
         }
     }

@@ -27,7 +27,7 @@ async function enviar(url, metodo, corpo) {
     }).catch(() => null);
     if (resp && (resp.status === 401 || resp.status === 419)) { window.location.assign('/login'); }
     const dados = resp ? await resp.json().catch(() => ({})) : {};
-    return { ok: !!resp && resp.ok, dados };
+    return { ok: !!resp && resp.ok, status: resp?.status, dados };
 }
 
 const FALHA = 'Não consegui concluir. Nada foi gravado.';
@@ -366,14 +366,22 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
 
     async function carregar(qual = situacao) {
         const meu = ++pedido.current;
-        const { ok, dados } = await enviar(`/supervisao/supervisores?situacao=${qual}`, 'GET');
+        setErro('');
+        const { ok, status, dados } = await enviar(`/supervisao/supervisores?situacao=${qual}`, 'GET');
         if (meu !== pedido.current) return;
-        if (!ok) { setErro(dados.mensagem || 'Não consegui carregar a equipe. Tente novamente.'); return; }
+        if (!ok || !Array.isArray(dados.usuarios)) {
+            setUsuarios(null);
+            setAberta(null);
+            setNovo(null);
+            setPapeis([]);
+            setErro(status === 403 ? 'Seu perfil não tem acesso à equipe.' : dados.mensagem || 'Não consegui carregar a equipe.');
+            return;
+        }
         setErro('');
         setUsuarios(dados.usuarios || []);
         setPapeis(dados.papeis_cadastraveis || []);
     }
-    useEffect(() => { setUsuarios(null); setAberta(null); sujo.current = false; carregar(situacao); }, [situacao]);
+    useEffect(() => { setUsuarios(null); setAberta(null); sujo.current = false; carregar(situacao); return () => { pedido.current++; }; }, [situacao]);
 
     // Uma ficha por vez; com alteração não salva, pergunta antes de fechar. A ficha aberta rola até ficar visível.
     function alternar(id) {
@@ -394,7 +402,7 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
             <p className="eyebrow">Gestão da equipe</p>
             <h1>Colaboradores</h1>
             <p className="intro">Abra uma pessoa para editar os dados, a supervisão, o PIN e o acesso.</p>
-            <Botao variante="primario" className="cad-novo" aria-expanded={aberta === 'novo'} onClick={() => alternar('novo')}><IconeCadastro tipo="novo" />Novo colaborador</Botao>
+            <Botao variante="primario" className="cad-novo" disabled={usuarios === null || !papeis.length} aria-expanded={aberta === 'novo'} onClick={() => alternar('novo')}><IconeCadastro tipo="novo" />Novo colaborador</Botao>
         </header>
 
         {aberta === 'novo' && <div className="ficha-colaborador ficha-colaborador--nova" id="linha-novo">
@@ -415,7 +423,7 @@ export default function Colaboradores({ ehAdmin, rotulosPapeis }) {
                 <select id="situacao-col" value={situacao} onChange={(e) => setSituacao(e.target.value)}>{SITUACOES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></div>
         </form>
 
-        {erro && <Aviso tipo="erro">{erro}</Aviso>}
+        {erro && <Aviso tipo="erro" role="alert">{erro} <Botao onClick={() => carregar()}>Tentar novamente</Botao></Aviso>}
         {usuarios === null
             ? !erro && <CaixaCarregando texto="Consultando…" />
             : lista.length === 0 ? <div className="cad-vazio" role="status"><p>Ninguém nesta lista.</p></div>

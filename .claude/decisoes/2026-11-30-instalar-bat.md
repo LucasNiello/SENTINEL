@@ -17,7 +17,7 @@ Só a clínica veterinária + petshop (um tenant); o resto da contabilidade foi 
 - **Banco plantado**: marcadores (11 contas @clinica.sentinel.br, tutores do tenant da clínica, "Larissa Campos", 2 empresas).
   Faltou algum → `db:seed` (idempotente). O guard antigo (users/lancamentos/clientes/...: tabelas da contabilidade) e o
   `state.seedPending` saíram. Descartado: manter "só planta em banco vazio" (deixava banco antigo sem empresas e sem movimento).
-- **DEMO_SENHA**: .env > variável de ambiente > padrão da demo da banca (`Sentinel@2026`, decisão do Lucas, constante no .bat versionado).
+- **DEMO_SENHA**: .env > variável de ambiente > padrão da demo da banca (`[ocultado]`, decisão do Lucas, constante no .bat versionado).
   Validação (12+ caracteres, fora da lista de fracas) antes de gravar. Produção real nunca usa senha fixa em arquivo. O prompt de
   senha antes do MySQL saiu: a senha só é resolvida depois do `migrate`, se for preciso plantar.
 - **Senha do MySQL em outra máquina**: sem MySQL → instala/gerencia um próprio (já existia); Laragon root vazio → já funcionava.

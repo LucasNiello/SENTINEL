@@ -1786,7 +1786,7 @@ class AiAgentService
     /** Tools cujo Revisar devolve o card refeito com os avisos do que foi revisado (agendar/remarcar: quantos já ocupam o horário). */
     public function avisaNoRevisar(string $tool): bool
     {
-        return in_array($tool, ['agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento'], true);
+        return in_array($tool, ['agendar_atendimento', 'remarcar_agendamento', 'alterar_servico_agendamento', 'alterar_status_agendamento', 'registrar_venda'], true);
     }
 
     /**
@@ -1813,6 +1813,10 @@ class AiAgentService
 
         $formulario = $this->formularios->montar($titulo, $definicao['regras'], $valores, $erros, self::ROTULOS_CAMPOS,
             $this->contexto->tenantId(), $revelados);
+
+        if (isset($valores['revisao_financeira'])) {
+            $formulario['revisao_financeira'] = $valores['revisao_financeira'];
+        }
 
         // Bloco 4 (lixeira): o card mostra o registro, só para leitura, e pode pedir a senha de um admin.
         // A senha não é campo do formulário: não vai no Revisar nem fica na sessão (ver /agente/confirmar).

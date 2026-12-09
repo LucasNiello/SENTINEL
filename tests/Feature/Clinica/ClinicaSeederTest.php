@@ -56,6 +56,22 @@ class ClinicaSeederTest extends TestCase
         putenv("DEMO_SENHA={$senha}");
     }
 
+    public function test_migration_completa_apenas_os_campos_ausentes_dos_itens_semeados(): void
+    {
+        $item = CatalogoItem::where('tenant_id', self::T)->firstOrFail();
+        $item->forceFill(['codigo' => 'CODIGO-LOCAL', 'busca' => null])->saveQuietly();
+        $outro = CatalogoItem::where('tenant_id', self::T)->where('id', '!=', $item->id)->firstOrFail();
+        $outro->forceFill(['codigo' => null, 'busca' => 'busca existente'])->saveQuietly();
+
+        $migration = require database_path('migrations/2026_12_06_100000_completa_codigo_e_busca_do_catalogo_semeado.php');
+        $migration->up();
+        $migration->up();
+        $this->assertSame('CODIGO-LOCAL', $item->fresh()->codigo);
+        $this->assertSame(CatalogoItem::normalizarBusca($item->nome_comercial), $item->fresh()->busca);
+        $this->assertSame(str_pad((string) $outro->id, 4, '0', STR_PAD_LEFT), $outro->fresh()->codigo);
+        $this->assertSame('busca existente', $outro->fresh()->busca);
+    }
+
     public function test_todas_as_contas_usam_a_demo_senha_guardada_so_como_hash(): void
     {
         $usuarios = User::where('tenant_id', self::T)->get();

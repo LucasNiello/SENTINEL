@@ -232,6 +232,28 @@ class EstornoPorItensNoCardTest extends TestCase
         $this->assertSame(['R$ 0,00', '—'], [$linhaAberta['estornado'], $linhaAberta['liquido']]);
     }
 
+    public function test_venda_reapresenta_o_saldo_apos_estorno_parcial_e_so_confirma_a_revisao_apresentada(): void
+    {
+        $produto = $this->produto();
+        $service = app(VendaService::class);
+        $venda = $service->registrar([['catalogo_item_id' => $produto->id, 'quantidade' => 2]],
+            $this->usuarioClinica('vendedor')->id, null, 'pix', self::T);
+        $this->logarComo('atendente', self::T);
+        $p = $this->comando('estornar_venda', ['id' => $venda->id, 'motivo' => 'Devolução.', 'modo' => 'tudo'])->assertOk();
+        $this->assertSame('R$ 420,00', $this->resumo($p)['Valor do estorno']);
+        $this->estornarVendaAtual($service, $venda->id, 'Parcial', auth()->id(), $this->dono->id, self::T, true, 'itens',
+            [['item_id' => $venda->itens()->sole()->id, 'quantidade' => 1]]);
+        $pedido = ['proposta' => $p->json('proposta'), 'senha_admin' => self::PIN];
+        $novo = $this->postJson('/agente/confirmar', $pedido)->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
+        $this->assertSame('R$ 210,00', $this->resumo($novo)['Valor do estorno']);
+        $this->postJson('/agente/confirmar', $pedido)->assertStatus(422);
+        $pedido['revisao_financeira'] = $novo->json('formulario.revisao_financeira');
+        $this->postJson('/agente/confirmar', $pedido)->assertOk();
+        $this->assertContains($this->postJson('/agente/confirmar', $pedido)->status(), [409, 422]);
+        $this->assertSame([21000, 21000], Estorno::orderBy('id')->pluck('valor_centavos')->all());
+        $this->assertSame(10, $produto->fresh()->estoque);
+    }
+
     public function test_venda_paga_se_estorna_pelo_card_e_aparece_na_consulta_de_vendas(): void
     {
         $racao = $this->produto();

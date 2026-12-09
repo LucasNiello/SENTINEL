@@ -454,9 +454,10 @@ class ConfirmarEmUmPassoTest extends TestCase
         $this->outroEstornaUmVermifugo($cobranca, $supervisor);
 
         // 29/11: o estado de que a proposta depende mudou: o servidor recusa (sem plano_ref também) e a proposta segue aberta.
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
+        $refeito = $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
         $this->assertSame(1, Estorno::count());
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN])->assertStatus(422);
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'senha_admin' => self::PIN, 'revisao_financeira' => $refeito->json('formulario.revisao_financeira')])->assertOk();
         $this->assertSame(2, Estorno::count());
     }
 
@@ -473,9 +474,9 @@ class ConfirmarEmUmPassoTest extends TestCase
         $this->outroEstornaUmVermifugo($cobranca, $supervisor); // outra linha: o plano das linhas escolhidas não muda
 
         // 29/11: o plano das linhas escolhidas é o mesmo (sem AI_PLAN_CHANGED), mas a cobrança mudou: o estado conferido recusa uma vez.
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'senha_admin' => self::PIN])
+        $refeito = $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'senha_admin' => self::PIN])
             ->assertStatus(422)->assertJsonPath('codigo', 'AI_STATE_CHANGED');
-        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'senha_admin' => self::PIN])->assertOk();
+        $this->postJson('/agente/confirmar', ['proposta' => $proposta, 'valores' => $valores, 'plano_ref' => $ref, 'revisao_financeira' => $refeito->json('formulario.revisao_financeira'), 'senha_admin' => self::PIN])->assertOk();
         $this->assertSame(2, Estorno::count());
     }
 

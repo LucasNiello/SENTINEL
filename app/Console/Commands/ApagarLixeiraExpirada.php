@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\EquipeService;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -42,28 +43,30 @@ class ApagarLixeiraExpirada extends Command
         $apagados = 0;
         $pulados = [];
 
+        $tenants = config('sentinel.tenants_clinica', []);
         foreach (self::MODELOS as $modelo) {
-            $vencidos = $modelo::onlyTrashed()->where('deleted_at', '<=', $limite)
-                // Lançamento é despesa só nos tenants da clínica; o resto da tabela não é tocado.
-                ->when($modelo === Lancamento::class, fn ($q) => $q->whereIn('tenant_id', (array) config('sentinel.tenants_clinica')));
-            foreach ($vencidos->pluck('id') as $id) {
-                // Funcionário que aparece na auditoria (quem fez ou quem autorizou) não é apagado: as FKs da audit_logs são
-                // nullOnDelete e o nome sumiria da prova (RF06/RF07). Vale como vínculo.
-                if ($modelo === User::class) {
-                    $usuario = User::onlyTrashed()->find($id);
-                    if ($usuario === null) {
-                        continue; // restaurado ou apagado entre a lista e agora
-                    }
-                    if (EquipeService::temHistorico($usuario)) {
-                        $pulados[] = class_basename($modelo).' #'.$id;
-
-                        continue;
-                    }
-                }
-
+            $vencidos = $modelo::onlyTrashed()->whereIn('tenant_id', $tenants)->where('deleted_at', '<=', $limite);
+            foreach ((clone $vencidos)->pluck('id') as $id) {
+                $alvo = (clone $vencidos)->whereKey($id);
                 try {
-                    // Condicional no próprio DELETE: um registro restaurado depois da lista acima não é apagado.
-                    $apagados += $modelo::onlyTrashed()->whereKey($id)->where('deleted_at', '<=', $limite)->forceDelete();
+                    if ($modelo === User::class) {
+                        // As FKs da auditoria aceitam NULL. Trave o usuário antes de conferir sua autoria.
+                        $apagados += DB::transaction(function () use ($alvo, &$pulados, $id) {
+                            $usuario = (clone $alvo)->lockForUpdate()->first();
+                            if ($usuario === null) {
+                                return 0;
+                            }
+                            if (EquipeService::temHistorico($usuario)) {
+                                $pulados[] = 'User #'.$id;
+
+                                return 0;
+                            }
+
+                            return $alvo->forceDelete();
+                        });
+                    } else {
+                        $apagados += $alvo->forceDelete();
+                    }
                 } catch (QueryException) {
                     $pulados[] = class_basename($modelo).' #'.$id;
                 }

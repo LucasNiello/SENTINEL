@@ -917,18 +917,9 @@ trait CatalogoDaClinica
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Receber',
                 campos: ['forma_pagamento'],
-                preparar: function (array $a, array $propostos, int $tenantId) use ($cobrancas): array {
-                    // 07/12: versão (estado projetado com o menor preço, sob trava) e resumo da MESMA leitura: o card mostra o que a versão protege.
-                    // Revisar/confirmar não renovam esta versão.
-                    return \Illuminate\Support\Facades\DB::transaction(function () use ($a, $tenantId, $cobrancas) {
-                        $versao = $cobrancas->versaoParaRecebimento((int) $a['id'], $tenantId);
-
-                        return [...$a, 'versao' => $versao,
-                            'resumo_recebimento' => $this->resumoDaCobranca((int) $a['id'], $tenantId)];
-                    });
-                },
+                preparar: fn (array $a, array $propostos, int $tenantId) => $this->prepararRecebimento($a, $tenantId),
                 resumir: fn (array $v, int $tenantId) => $v['resumo_recebimento'] ?? [],
-                comVersao: true, // a execução recebe a 'versao' guardada na proposta (falha fechada se faltar)
+                comVersao: true,
             ),
             $this->definirAcao(
                 nome: 'cancelar_cobranca',
@@ -1051,6 +1042,7 @@ trait CatalogoDaClinica
                             'desconto_centavos' => $previa['desconto_geral_centavos'], 'total_centavos' => $previa['total_centavos'],
                         ], 'linhas' => array_map(fn (array $l) => [
                             'catalogo_item_id' => (int) $l['catalogo_item_id'], 'descricao' => $l['descricao'], 'quantidade' => (int) $l['quantidade'],
+                            'preco_unitario_centavos' => (int) $l['preco_unitario_centavos'], 'subtotal_centavos' => (int) $l['subtotal_centavos'],
                             'preco_catalogo_centavos' => (int) ($catalogo[$l['catalogo_item_id']]->preco_centavos ?? $l['preco_unitario_centavos']),
                             'aceita_desconto' => (bool) ($catalogo[$l['catalogo_item_id']]->permite_desconto ?? true),
                         ], $previa['linhas'])]];
@@ -1107,7 +1099,7 @@ trait CatalogoDaClinica
                 obrigatorios: [],
                 formRequest: EstornarVendaRequest::class,
                 executar: fn (array $d, int $tenantId, User $ator) => $vendas->estornar($d['id'], (string) $d['motivo'], $ator->id,
-                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? [])),
+                    $this->autorizadoPor() ?? 0, $tenantId, $this->autorizadoPor() !== null, (string) $d['modo'], $this->itensDoEstorno($d['linhas'] ?? []), $d['plano_estorno'] ?? null),
                 mensagemErro: 'Não consegui estornar a venda. Nada foi gravado.',
                 titulo: 'Estornar a venda',
                 sucesso: 'Estorno registrado',
@@ -1121,6 +1113,7 @@ trait CatalogoDaClinica
                 colunaRotulo: 'tutor',
                 rotuloAcao: 'Estornar',
                 colunasLista: ['id', 'data', 'tutor', 'pet', 'total'], // 24/11: idem
+                preparar: fn (array $a) => $this->prepararPlanoEstorno('estornar_venda', $a),
                 campos: ['modo', 'motivo', 'linhas'],
                 resumir: fn (array $v, int $tenantId) => $this->resumoDoEstorno(
                     $this->resumoDaVenda((int) ($v['id'] ?? 0), $tenantId),
@@ -1650,10 +1643,27 @@ trait CatalogoDaClinica
         return $prefixo === '' ? $linhas : array_map(fn (array $l) => [...$l, 'rotulo' => $prefixo.': '.mb_strtolower($l['rotulo'])], $linhas);
     }
 
-    /** A cobrança no card: pet, serviço, cada linha (cópia do preço da época), total e situação. Sem $comLinhas (estorno): só o cabeçalho. */
-    private function resumoDaCobranca(int $id, int $tenantId, bool $comLinhas = true): array
+    public function prepararRecebimento(array $argumentos, int $tenantId): array
     {
-        $cobranca = Cobranca::query()->where('tenant_id', $tenantId)->with(['agendamento.pet', 'agendamento.servico', 'itens'])->find($id);
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($argumentos, $tenantId) {
+            $id = (int) $argumentos['id'];
+            $projecao = app(CobrancaService::class)->projecaoDoCard($id, $tenantId, $this->setoresDeEdicao());
+
+            return [...$argumentos, 'versao' => $projecao['versao'] ?? '',
+                'resumo_recebimento' => $this->resumoDaCobranca($id, $tenantId, projecao: $projecao)];
+        });
+    }
+
+    /** A cobrança no card: pet, serviço, cada linha (cópia do preço da época), total e situação. Sem $comLinhas (estorno): só o cabeçalho. */
+    private function resumoDaCobranca(int $id, int $tenantId, bool $comLinhas = true, ?array $projecao = null): array
+    {
+        $consulta = Cobranca::where('tenant_id', $tenantId)->with(['agendamento.pet', 'agendamento.servico']);
+        if ($projecao !== null) {
+            $consulta->lockForUpdate()->with(['itens' => fn ($q) => $q->orderBy('id')->lockForUpdate()]);
+        } else {
+            $consulta->with('itens');
+        }
+        $cobranca = $consulta->find($id);
 
         if ($cobranca === null) {
             return [];
@@ -1668,7 +1678,7 @@ trait CatalogoDaClinica
         }
 
         // 29/11 (C): cobrança a receber mostra o menor preço já aplicado, o mesmo valor que o pagamento vai gravar.
-        $projecao = $cobranca->status === 'fechada' ? app(\App\Services\CobrancaService::class)->projecaoDoCard((int) $cobranca->id, $tenantId) : null;
+        $projecao ??= $cobranca->status === 'fechada' ? app(\App\Services\CobrancaService::class)->projecaoDoCard((int) $cobranca->id, $tenantId) : null;
         $total = $projecao['total_centavos'] ?? (int) $cobranca->total_centavos;
         $desconto = $projecao['desconto_centavos'] ?? (int) $cobranca->desconto_centavos;
         $descLinhas = (int) $cobranca->itens->where('excluido_financeiramente', false)->sum('desconto_centavos');
@@ -1749,7 +1759,7 @@ trait CatalogoDaClinica
         $plano = $servico->planoDoEstorno((int) ($revisados['id'] ?? 0), (string) ($revisados['modo'] ?? ''),
             $this->itensDoEstorno($revisados['linhas'] ?? []), $this->contexto->tenantId());
 
-        return [...$revisados, ...($tool === 'estornar_cobranca' ? ['plano_estorno' => [...$plano, 'versao' => \App\Support\PlanoEstorno::versao($plano)]] : []),
+        return [...$revisados, 'plano_estorno' => [...$plano, 'versao' => \App\Support\PlanoEstorno::versao($plano)],
             'modo' => 'itens', 'linhas' => array_values(array_map(
             fn (array $l) => ['item_id' => $l['item_id'], 'quantidade' => $l['quantidade']],
             array_filter($plano['linhas'], fn (array $l) => $l['quantidade'] >= 1),
@@ -1759,7 +1769,7 @@ trait CatalogoDaClinica
     /** Proposta/prévia podem estar incompletas: só guardar um plano que foi calculado pelo servidor. */
     public function prepararPlanoEstorno(string $tool, array $valores): array
     {
-        if ($tool !== 'estornar_cobranca') {
+        if (! in_array($tool, ['estornar_cobranca', 'estornar_venda'], true)) {
             return $valores;
         }
         unset($valores['plano_estorno']);

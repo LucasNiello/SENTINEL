@@ -82,6 +82,20 @@ class ApagarLixeiraExpiradaTest extends TestCase
         $this->assertNull(Tutor::withTrashed()->find($tutor->id), 'sem o pet, o tutor também pode cair');
     }
 
+    public function test_conversao_e_expiracao_preservam_outro_tenant(): void
+    {
+        config(['sentinel.tenants_clinica' => [self::T]]);
+        $outro = Tutor::create(['nome' => 'Outro', 'tenant_id' => self::T + 1]);
+        $this->naLixeira($outro, 200);
+        $outro->forceFill(['arquivado_em' => now()->subDays(100)])->save();
+        $antes = $outro->fresh()->getAttributes();
+
+        (require base_path('database/migrations/2026_12_01_100000_converte_arquivados_da_lixeira_em_lixeira.php'))->up();
+        $this->assertSame($antes, $outro->fresh()->getAttributes());
+        $this->artisan('sentinel:apagar-lixeira-expirada')->assertSuccessful();
+        $this->assertSame($antes, $outro->fresh()?->getAttributes());
+    }
+
     public function test_o_nome_antigo_do_comando_continua_valendo(): void
     {
         $vencido = $this->naLixeira($this->item(), 95);
