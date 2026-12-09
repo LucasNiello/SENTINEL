@@ -325,13 +325,17 @@ class CobrancaService
      * os itens do prontuário ASSINADO, se houver prontuário (com prontuário em rascunho, recusa: o veterinário assina
      * antes), e fecha. A cobrança fica "a receber"; receber é outra tool. Itens avulsos entram e saem pela tela.
      */
-    public function cobrarAtendimento(int $agendamentoId, int $tenantId, ?array $setores = null): Cobranca
+    public function cobrarAtendimento(int $agendamentoId, int $tenantId, ?array $setores = null): Cobranca|\App\Models\Venda
     {
         return DB::transaction(function () use ($agendamentoId, $tenantId, $setores) {
             $agendamento = Agendamento::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($agendamentoId);
             // 08/12: o veterinário só cobra atendimento da clínica (null = sem restrição, como antes).
             if ($setores !== null && ! in_array((string) $agendamento->setor, $setores, true)) {
                 throw new RegraDeNegocioException('Este atendimento é de outro setor.');
+            }
+            // 09/12 (Lucas): banho e tosa não gera Cobrança: vira Venda do petshop, a receber.
+            if ($agendamento->setor === 'petshop') {
+                return app(VendaService::class)->registrarDoAtendimento($agendamentoId, $tenantId);
             }
             $prontuario = Prontuario::where('tenant_id', $tenantId)->where('agendamento_id', $agendamentoId)->first();
 
@@ -372,6 +376,15 @@ class CobrancaService
 
         try {
             $cobranca = $this->cobrarAtendimento($agendamentoId, $tenantId, $setores);
+
+            if ($cobranca instanceof \App\Models\Venda) {
+                return [
+                    'linhas' => $cobranca->itens()->orderBy('id')->get()
+                        ->map(fn ($l) => ['descricao' => $l->descricao, 'quantidade' => $l->quantidade, 'subtotal_centavos' => $l->subtotal_centavos])->all(),
+                    'total_centavos' => $cobranca->total_centavos,
+                    'avisos' => $this->catalogo->avisosDeSaldoNegativo($cobranca->itens()->pluck('catalogo_item_id')->all(), $tenantId),
+                ];
+            }
 
             return [
                 'linhas' => $cobranca->itens()->where('excluido_financeiramente', false)->orderBy('id')->get()
@@ -447,6 +460,8 @@ class CobrancaService
             ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('cobrancas')
                 ->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')->where('cobrancas.status', '!=', 'cancelada'))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('vendas')
+                ->whereColumn('vendas.agendamento_id', 'agendamentos.id')->where('vendas.status', '!=', 'cancelada'))
             ->when($id, fn ($query) => $query->where('agendamentos.id', $id), fn ($query) => $this->nomeContem($query, (string) $busca, 'pets.nome'))
             ->orderByDesc('agendamentos.inicio')
             ->limit(6)
@@ -470,6 +485,8 @@ class CobrancaService
             ->whereIn('agendamentos.setor', $setores)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cobrancas')
                 ->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')->where('cobrancas.status', '!=', 'cancelada'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('vendas')
+                ->whereColumn('vendas.agendamento_id', 'agendamentos.id')->where('vendas.status', '!=', 'cancelada'))
             ->where(fn ($q) => $q->where('agendamentos.setor', '!=', 'clinica')->orWhereExists(fn ($p) => $p->selectRaw('1')->from('prontuarios')
                 ->whereColumn('prontuarios.agendamento_id', 'agendamentos.id')->where('prontuarios.tenant_id', $tenantId)->whereNotNull('prontuarios.assinado_em')
                 ->where(fn ($c) => $c->where('prontuarios.cobrar_servico', true)->orWhereExists(fn ($i) => $i->selectRaw('1')->from('prontuario_itens')

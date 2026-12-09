@@ -189,7 +189,7 @@ class ClinicaTelasController extends Controller
     private const POR_PAGINA = 20;
 
     /** @return array{total: int, linhas: array<int, array<string, mixed>>}|null */
-    private function semCobranca(): ?array
+    private function semCobranca(string $setorDaTela = 'clinica'): ?array
     {
         if (! Front::react() || ! $this->agente->podeExecutar('cobrar_atendimento')) {
             return null;
@@ -200,6 +200,8 @@ class ClinicaTelasController extends Controller
             'dono' => ['clinica', 'petshop'],
             default => [],
         };
+        // 09/12 (Lucas): Cobranças é da clínica; o banho e tosa realizado sem venda aparece em Vendas.
+        $setores = array_values(array_intersect($setores, [$setorDaTela]));
 
         return app(\App\Services\CobrancaService::class)->semCobranca($this->contexto->tenantId(), $setores);
     }
@@ -241,7 +243,7 @@ class ClinicaTelasController extends Controller
 
         $filtros = $this->filtros($request, ['status' => 'nullable|in:'.implode(',', Cobranca::STATUS), 'setor' => 'nullable|in:clinica,petshop']);
         $recorte = $this->recorte($request);
-        $resposta = app(\App\Services\RecorteDaTela::class)->com($recorte, fn () => $this->consultar('consultar_cobrancas', $filtros));
+        $resposta = app(\App\Services\RecorteDaTela::class)->com($recorte, fn () => $this->consultar('consultar_cobrancas', [...$filtros, 'setor' => 'clinica']));
 
         return $this->financeiro([
             'titulo' => 'Cobranças',
@@ -301,7 +303,12 @@ class ClinicaTelasController extends Controller
             'de' => $recorte['de'] ?? '',
             'ate' => $recorte['ate'] ?? '',
             'opcoesStatus' => ['aberta' => 'Aberta', 'paga' => 'Paga', 'cancelada' => 'Cancelada'],
+            'semCobranca' => $this->semCobranca('petshop'),
             'acoes' => array_filter([
+                'aberta' => array_filter([
+                    $this->agente->podeExecutar('receber_venda') ? ['tool' => 'receber_venda', 'rotulo' => 'Receber'] : null,
+                    $this->agente->podeExecutar('cancelar_venda') ? ['tool' => 'cancelar_venda', 'rotulo' => 'Cancelar'] : null,
+                ]),
                 'paga' => array_filter([$this->agente->podeExecutar('estornar_venda') ? ['tool' => 'estornar_venda', 'rotulo' => 'Estornar'] : null]),
             ]),
             // 01/12: "Nova venda" na tela (só React); o servidor confere papel, setor e tenant de novo no /agente/formulario.
@@ -346,7 +353,9 @@ class ClinicaTelasController extends Controller
         };
 
         return Front::tela('clinica.financeiro', 'NovaVenda', [
-            'categorias' => collect($setores)->flatMap(fn (string $s) => \App\Models\CatalogoItem::CATEGORIAS[$s])->unique()->values()->all(),
+            // 09/12 (Lucas): serviço da clínica é cobrado no atendimento (Cobranças); a venda é de produto e do petshop.
+            'categorias' => collect($setores)->flatMap(fn (string $s) => \App\Models\CatalogoItem::CATEGORIAS[$s])
+                ->reject(fn (string $c) => in_array($c, ['consulta', 'cirurgia', 'internacao', 'exame', 'microchipagem'], true))->unique()->values()->all(),
         ]);
     }
 

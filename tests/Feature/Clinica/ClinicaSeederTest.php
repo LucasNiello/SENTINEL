@@ -183,14 +183,17 @@ class ClinicaSeederTest extends TestCase
     public function test_cobrancas_e_vendas_pagas_e_em_aberto_espalhadas_no_ultimo_mes(): void
     {
         $pagas = Cobranca::where('tenant_id', self::T)->where('status', 'paga')->get();
-        $this->assertGreaterThanOrEqual(10, $pagas->count());
+        $this->assertGreaterThanOrEqual(8, $pagas->count());
         $this->assertTrue($pagas->every(fn ($c) => $c->pago_em->between(now()->subDays(31), now())));
         $this->assertGreaterThan(5, $pagas->map(fn ($c) => $c->pago_em->toDateString())->unique()->count(), 'pagamentos em dias diferentes');
-        $this->assertEqualsCanonicalizing(['clinica', 'petshop'], $pagas->pluck('setor')->unique()->values()->all());
+        // 09/12 (Lucas): cobrança é só da clínica; o banho e tosa é venda do petshop (paga ou a receber).
+        $this->assertSame(['clinica'], $pagas->pluck('setor')->unique()->values()->all());
+        $this->assertSame(0, Cobranca::where('tenant_id', self::T)->where('setor', 'petshop')->count());
+        $this->assertGreaterThanOrEqual(5, Venda::where('tenant_id', self::T)->whereNotNull('agendamento_id')->where('setor', 'petshop')->count(), 'banho e tosa como venda');
 
         $this->assertGreaterThanOrEqual(2, Cobranca::where('tenant_id', self::T)->where('status', 'fechada')->count(), 'a receber');
         $this->assertSame(0, Cobranca::where('tenant_id', self::T)->where('status', 'aberta')->count(), '08/12: a cobrança nasce a receber');
-        $this->assertSame(2, Venda::where('tenant_id', self::T)->where('status', 'aberta')->count());
+        $this->assertSame(3, Venda::where('tenant_id', self::T)->where('status', 'aberta')->count(), 'duas do balcão e o banho do Rex a receber');
         $this->assertGreaterThanOrEqual(8, Venda::where('tenant_id', self::T)->where('status', 'paga')->count());
 
         // Internação: 3 diárias de R$ 180,00 copiadas para a cobrança.

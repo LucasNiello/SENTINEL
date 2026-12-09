@@ -1221,6 +1221,7 @@ class AgenteController extends Controller
         'arquivar_item_catalogo' => 'consultar_catalogo', 'reativar_item_catalogo' => 'consultar_catalogo',
         'cobrar_atendimento' => 'consultar_cobrancas', 'receber_cobranca' => 'consultar_cobrancas', 'cancelar_cobranca' => 'consultar_cobrancas', 'estornar_cobranca' => 'consultar_cobrancas', 'editar_cobranca' => 'consultar_cobrancas',
         'registrar_venda' => 'consultar_vendas', 'estornar_venda' => 'consultar_vendas',
+        'receber_venda' => 'consultar_vendas', 'cancelar_venda' => 'consultar_vendas',
     ];
 
     /** O registro que acabou de ser gravado, como a tabela de consulta o mostra (com Exportar). Falha ou ação sem consulta: nada. */

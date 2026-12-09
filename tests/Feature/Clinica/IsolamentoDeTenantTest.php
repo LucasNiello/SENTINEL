@@ -71,7 +71,7 @@ class IsolamentoDeTenantTest extends TestCase
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
             'CobrancaService::atendimentosParaCobrar', 'CobrancaService::semCobranca', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
             'CobrancaService::editor', 'CobrancaService::editarItens', 'CobrancaService::previaEdicao', 'CobrancaService::versaoFinanceira', 'CobrancaService::projecaoDoCard', 'CobrancaService::exigePinNaEdicao',
-            'VendaService::registrar', 'VendaService::exigePinNaVenda', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
+            'VendaService::registrar', 'VendaService::exigePinNaVenda', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::registrarDoAtendimento', 'VendaService::previa',
             'VendaService::estornar', 'VendaService::planoDoEstorno', 'VendaService::linhasParaEstornar', 'VendaService::buscarPorFiltro', 'VendaService::localizar',
             'MensagemService::buscarPorFiltro', 'MensagemService::localizar', 'MensagemService::marcarTratada',
             'SupervisaoService::marcarSupervisor', 'SupervisaoService::gerarPin', 'SupervisaoService::revogarPin', 'SupervisaoService::definirAtivo',
@@ -570,6 +570,12 @@ class IsolamentoDeTenantTest extends TestCase
                 $venda = $this->vendaAberta();
                 $this->inexistente(fn () => $vendas->cancelar($venda->id, self::B));
                 $this->assertSame('aberta', $venda->fresh()->status);
+            },
+            'VendaService::registrarDoAtendimento' => function () use ($vendas) {
+                $banho = $this->item(['setor' => 'petshop', 'categoria' => 'banho', 'nome_comercial' => 'Banho', 'preco_centavos' => 5000]);
+                $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('atendente'), $banho);
+                $this->inexistente(fn () => $vendas->registrarDoAtendimento($agendamento->id, self::B));
+                $this->assertSame(0, Venda::where('agendamento_id', $agendamento->id)->count());
             },
 
             // T2: estorno por itens da venda paga e as leituras novas.

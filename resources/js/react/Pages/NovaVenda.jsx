@@ -31,7 +31,8 @@ async function consultar(filtros) {
     const dados = await pedir('/agente/consultar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf() },
         body: JSON.stringify({ tool: 'consultar_catalogo', filtros }) });
     if (dados?.tipo !== 'resultado_leitura' || !Array.isArray(dados.resultado)) throw new Error(dados?.mensagem || 'Não consegui consultar o catálogo.');
-    return dados.resultado;
+    // 09/12 (Lucas): serviço da clínica (consulta, exame, cirurgia...) é cobrado no atendimento, em Cobranças; a venda é de produto e do petshop.
+    return dados.resultado.filter((i) => !(i.setor === 'clinica' && i.tipo === 'servico'));
 }
 
 // POST que devolve também as respostas de recusa (o fluxo precisa do corpo delas), sem lançar erro por status.
