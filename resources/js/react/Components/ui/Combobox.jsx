@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 // Combobox único: abre a lista, o digitado dentro dela filtra (ignora acento e maiúscula) e só aceita valor da lista.
+// Digitando, o item marcado é o primeiro achado (o Enter não pega a opção vazia).
 // O próprio <input> é o campo do formulário: required e setCustomValidity funcionam no reportValidity() do card.
 const limpar = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -81,7 +82,7 @@ export default function Combobox({ id, name, value, opcoes, aoMudar, required = 
             aria-invalid={invalido ? true : undefined} aria-describedby={descrito}
             required={required} disabled={disabled} value={texto} placeholder={escolhido ? undefined : placeholder}
             onFocus={abrir} onClick={abrir}
-            onChange={(e) => { if (!aberto) setAberto(true); setBusca(e.target.value); setIndice(0); }}
+            onChange={(e) => { if (!aberto) setAberto(true); setBusca(e.target.value); setIndice(!required && e.target.value.trim() ? 1 : 0); }}
             onKeyDown={tecla} />
         <span className="combo-seta" aria-hidden="true" />
         {aberto && <ul ref={painel} id={lista} role="listbox" className="combo-lista" aria-label="Opções">

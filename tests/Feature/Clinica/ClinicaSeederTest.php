@@ -189,7 +189,7 @@ class ClinicaSeederTest extends TestCase
         $this->assertEqualsCanonicalizing(['clinica', 'petshop'], $pagas->pluck('setor')->unique()->values()->all());
 
         $this->assertGreaterThanOrEqual(2, Cobranca::where('tenant_id', self::T)->where('status', 'fechada')->count(), 'a receber');
-        $this->assertSame(1, Cobranca::where('tenant_id', self::T)->where('status', 'aberta')->count());
+        $this->assertSame(0, Cobranca::where('tenant_id', self::T)->where('status', 'aberta')->count(), 'a cobrança clínica nasce fechada');
         $this->assertSame(2, Venda::where('tenant_id', self::T)->where('status', 'aberta')->count());
         $this->assertGreaterThanOrEqual(8, Venda::where('tenant_id', self::T)->where('status', 'paga')->count());
 

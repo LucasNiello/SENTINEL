@@ -94,7 +94,8 @@ class ReciboTest extends TestCase
         $this->get("/cobrancas/{$clinica->id}/recibo")->assertNotFound();
 
         $this->logarComo('veterinario', self::T);
-        $this->get("/cobrancas/{$clinica->id}/recibo")->assertNotFound();
+        $this->get("/cobrancas/{$clinica->id}/recibo")->assertOk();
+        $this->get("/cobrancas/{$petshop->id}/recibo")->assertNotFound();
 
         $this->logarComo('dono', self::T);
         $this->get("/cobrancas/{$clinica->id}/recibo")->assertOk();

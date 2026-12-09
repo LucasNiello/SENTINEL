@@ -595,7 +595,7 @@ trait CatalogoDaClinica
             ),
             $this->definirAcao(
                 nome: 'alterar_status_agendamento',
-                descricao: 'Muda o status de um agendamento em aberto (agendado ou confirmado) para confirmado, realizado, cancelado ou faltou. Achado pelo id ou pelo nome do pet.',
+                descricao: 'Muda o status de um agendamento em aberto (agendado ou confirmado) para confirmado, realizado, cancelado ou faltou. Achado pelo id ou pelo que o usuário disse (nome do pet ou do tutor, serviço ou profissional), no campo busca; se o usuário disser o dia e a hora em que está marcado, ponha junto, só o que ele disse.',
                 acao: 'atualizar',
                 entidade: 'Agendamento',
                 papeis: self::PAPEIS_DA_AGENDA,
@@ -633,7 +633,7 @@ trait CatalogoDaClinica
             // que já existe. Nunca cria agendamento novo; o fim recalcula. "Abrir a ficha do agendamento" também abre esta.
             $this->definirAcao(
                 nome: 'remarcar_agendamento',
-                descricao: 'Remarca um agendamento que já existe (em aberto): muda o início (e, se o usuário pedir, o profissional do mesmo setor); o servidor recalcula o fim; pet, tutor e serviço continuam. Também é a tool para "ver", "abrir" ou "mostrar a ficha" de um agendamento. Achado pelo número, pela linha da última tabela (posicao) ou pelo que o usuário disse (nome do pet, do tutor, do serviço ou do profissional). Para "o último agendamento" ou "o mais recente" (o último CRIADO na clínica, por qualquer pessoa, sem tabela mostrada antes), mande busca = "último" (ou "último" mais o nome do pet, se o usuário disse); nunca posicao nesse caso. Nunca cria um agendamento novo. Novo início no formato AAAA-MM-DD HH:MM (horário de São Paulo); sem horário dito, deixe em branco: a ficha abre com o calendário.',
+                descricao: 'Remarca um agendamento que já existe (em aberto): muda o início (e, se o usuário pedir, o profissional do mesmo setor); o servidor recalcula o fim; pet, tutor e serviço continuam. Também é a tool para "ver", "abrir" ou "mostrar a ficha" de um agendamento. Achado pelo número, pela linha da última tabela (posicao) ou pelo que o usuário disse (nome do pet, do tutor, do serviço ou do profissional). Para "o último agendamento" ou "o mais recente" (o último CRIADO na clínica, por qualquer pessoa, sem tabela mostrada antes), mande busca = "último" (ou "último" mais o nome do pet, se o usuário disse); nunca posicao nesse caso. O dia e a hora em que o agendamento ESTÁ marcado hoje vão no campo busca, junto do nome (pet, serviço, dia/mês e hora); eles identificam qual é, não são o novo horário. Ponha só o que o usuário disse: se ele não disse a hora, nunca acrescente uma. Para adiantar para outro dia sem hora dita, use dias_a_partir_de_hoje (ou dia) com primeiro_horario_livre, sem inicio nem hora. Nunca cria um agendamento novo. Novo início no formato AAAA-MM-DD HH:MM (horário de São Paulo); sem horário dito, deixe em branco: a ficha abre com o calendário.',
                 acao: 'atualizar',
                 entidade: 'Agendamento',
                 papeis: self::PAPEIS_DA_AGENDA,
@@ -649,6 +649,7 @@ trait CatalogoDaClinica
                     'hora_minima' => ['type' => 'string', 'description' => 'HH:MM. "Depois das 12h", "à tarde" (12:00), "não pode de manhã" (12:00): o servidor escolhe o primeiro horário livre a partir dessa hora. Vale sozinho (sem primeiro_horario_livre).'],
                     'hora_maxima' => ['type' => 'string', 'description' => 'HH:MM. "Antes das 10h", "de manhã" (12:00): o primeiro horário livre que COMEÇA até essa hora. Pode vir com hora_minima.'],
                     'primeiro_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o primeiro horário disponível/livre" (de amanhã, do dia 5): o servidor acha o horário (sem dia dito, procura a partir do dia do próprio agendamento, ou de hoje se ele já passou); use junto com dia (ou somar_dias) e NUNCA invente a hora. Não use hora nesse caso.'],
+                    'ultimo_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o último horário" (de quinta, do dia 5, da tarde): o servidor acha o último horário livre daquele dia; use junto com dia (ou dias_a_partir_de_hoje/somar_dias), nunca invente a hora e não ponha "último" na busca, que é só para achar o agendamento. Para "último horário da manhã", mande também hora_maxima 12:00.'],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Só se o usuário pedir outro profissional (do mesmo setor).'],
                 ],
                 obrigatorios: [],
@@ -689,7 +690,7 @@ trait CatalogoDaClinica
             // em branco e a ficha abre com a lista do setor novo e o calendário.
             $this->definirAcao(
                 nome: 'alterar_servico_agendamento',
-                descricao: 'Troca o serviço de um agendamento que já existe (em aberto), quando foi marcado errado ("não era banho, era consulta", "troca o banho do Thor por tosa"). Altera o mesmo agendamento, nunca cria outro. Achado pelo número, pela linha da última tabela (posicao) ou pelo que o usuário disse (nome do pet, do tutor, do serviço ou do profissional) no campo busca. Para "o último agendamento" ou "o mais recente" (o último CRIADO na clínica, por qualquer pessoa, sem tabela mostrada antes), mande busca = "último"; nunca posicao nesse caso. Informeem catalogo_item_id o número do serviço novo, escolhido na lista de serviços; sem certeza, deixe em branco: a ficha mostra a lista.',
+                descricao: 'Troca o serviço de um agendamento que já existe (em aberto), quando foi marcado errado ("não era banho, era consulta", "troca o banho do Thor por tosa"). Altera o mesmo agendamento, nunca cria outro. Achado pelo número, pela linha da última tabela (posicao) ou pelo que o usuário disse (nome do pet, do tutor, do serviço ou do profissional) no campo busca. Para "o último agendamento" ou "o mais recente" (o último CRIADO na clínica, por qualquer pessoa, sem tabela mostrada antes), mande busca = "último"; nunca posicao nesse caso. O dia e a hora em que o agendamento ESTÁ marcado hoje vão no campo busca, junto do nome (pet, serviço, dia/mês e hora); eles identificam qual é, não são o novo horário. Ponha só o que o usuário disse: se ele não disse a hora, nunca acrescente uma. Informeem catalogo_item_id o número do serviço novo, escolhido na lista de serviços; sem certeza, deixe em branco: a ficha mostra a lista.',
                 acao: 'atualizar',
                 entidade: 'Agendamento',
                 papeis: self::PAPEIS_DA_AGENDA,
@@ -748,6 +749,11 @@ trait CatalogoDaClinica
                     'catalogo_item_id' => ['type' => 'integer', 'description' => 'Id do serviço do catálogo (não produto).'.$this->numerosDosServicos()],
                     'profissional_id' => ['type' => 'integer', 'description' => 'Id do veterinário (clínica) ou do atendente (banho e tosa). Em branco se o usuário não disse quem ("qualquer veterinário").'],
                     'inicio' => ['type' => 'string', 'description' => 'AAAA-MM-DD HH:MM'],
+                    // 08/12: só no agendar normal (o encaixe é do que já aconteceu).
+                    ...($t['origem'] === 'normal' ? [
+                        'dia' => ['type' => 'string', 'format' => 'date', 'description' => 'O dia (AAAA-MM-DD), junto de ultimo_horario_livre, quando o usuário disser o dia sem a hora.'],
+                        'ultimo_horario_livre' => ['type' => 'boolean', 'description' => 'true quando o usuário pedir "o último horário" de um dia: mande o dia, deixe inicio em branco e nunca invente a hora; o servidor acha o último horário livre.'],
+                    ] : []),
                 ],
                 // profissional_id é opcional (25/11): em branco = "qualquer", e o servidor escolhe o de menos atendimentos no dia.
                 obrigatorios: ['pet_id', 'catalogo_item_id', 'inicio'],
@@ -772,7 +778,7 @@ trait CatalogoDaClinica
                 },
                 // Só o agendar normal usa a ficha com o calendário; o encaixe (já aconteceu) segue o card comum.
                 resumir: $t['origem'] === 'normal' ? fn (array $v, int $tenantId) => $this->fichaDoAgendamento('agendar', $v, $tenantId) : null,
-                preparar: fn (array $argumentos, array $propostos, int $tenantId) => $this->prepararPetPeloNome($argumentos, $tenantId),
+                preparar: fn (array $argumentos, array $propostos, int $tenantId) => $this->prepararUltimoHorario($this->prepararPetPeloNome($argumentos, $tenantId), $tenantId),
                 exigeCrmv: $t['origem'] === 'normal' ? fn (array $v, int $tenantId) => $agenda->exigeCrmv(null, $v['catalogo_item_id'] ?? null, $tenantId) : null,
             ), [
                 ['nome' => 'agendar_atendimento', 'origem' => 'normal', 'papeis' => self::PAPEIS_DA_AGENDA,
@@ -799,11 +805,13 @@ trait CatalogoDaClinica
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
                 obrigatorios: [],
-                executar: fn (array $a) => $cobrancas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                executar: fn (array $a) => $cobrancas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, app(\App\Services\RecorteDaTela::class)->ler())
                     ->map(fn (Cobranca $c) => [
                         'id' => (int) $c->id,
                         'pet' => $c->getAttribute('pet'),
                         'servico' => $c->getAttribute('servico'),
+                        // 08/12: o tutor só vai para a tela (painel da cobrança); o chat continua como estava.
+                        ...(app(\App\Services\RecorteDaTela::class)->ler() !== null ? ['tutor' => $c->getAttribute('tutor')] : []),
                         'atendimento' => \Carbon\CarbonImmutable::parse($c->getAttribute('atendimento_em'), (string) config('app.timezone'))->format('d/m/Y H:i'),
                         // 29/11: bruto, desconto (geral + das linhas), % e líquido: nada escondido.
                         'bruto' => $this->reais($bruto = (int) $c->total_centavos + (int) $c->desconto_centavos + (int) $c->getAttribute('desconto_linhas_centavos')),
@@ -829,22 +837,23 @@ trait CatalogoDaClinica
                 descricao: 'Cobra um atendimento já realizado: abre a cobrança com o serviço do agendamento, inclui o que o veterinário registrou no prontuário assinado e deixa a cobrança a receber. Na clínica só depois que o veterinário assina o prontuário; antes disso o servidor responde que o atendimento ainda não acabou. Achado pelo id do agendamento ou pelo nome do pet. Os preços vêm do catálogo: nunca informe valor.',
                 acao: 'cobrar',
                 entidade: 'Cobranca',
-                papeis: $quemCobra,
+                // 08/12 (Lucas): na falta da recepção o veterinário cobra e recebe, só da clínica; editar e cancelar, não.
+                papeis: [...$quemCobra, 'veterinario'],
                 propriedades: [],
                 obrigatorios: [],
                 formRequest: RegistroIdRequest::class,
-                executar: fn (array $d, int $tenantId) => $cobrancas->cobrarAtendimento($d['id'], $tenantId),
+                executar: fn (array $d, int $tenantId) => $cobrancas->cobrarAtendimento($d['id'], $tenantId, $this->setoresDeCobranca()),
                 mensagemErro: 'Não consegui cobrar o atendimento. Nada foi gravado.',
                 titulo: 'Cobrar o atendimento',
                 sucesso: 'Atendimento cobrado: a cobrança está a receber',
-                conferir: fn (array $a) => $this->recusaDe(fn () => $cobrancas->previaDaCobranca((int) ($a['id'] ?? 0), (int) $a['tenant_id']), 'o atendimento'),
-                localizar: $cobrancas->atendimentosParaCobrar(...),
+                conferir: fn (array $a) => $this->recusaDe(fn () => $cobrancas->previaDaCobranca((int) ($a['id'] ?? 0), (int) $a['tenant_id'], $this->setoresDeCobranca()), 'o atendimento'),
+                localizar: fn (?int $id, ?string $busca, int $tenantId) => $cobrancas->atendimentosParaCobrar($id, $busca, $tenantId, $this->setoresDeCobranca()),
                 rotulo: 'o atendimento',
                 colunaRotulo: 'pet',
                 rotuloAcao: 'Cobrar',
                 campos: [],
                 resumir: function (array $v, int $tenantId) use ($cobrancas): array {
-                    $previa = $cobrancas->previaDaCobranca((int) ($v['id'] ?? 0), $tenantId);
+                    $previa = $cobrancas->previaDaCobranca((int) ($v['id'] ?? 0), $tenantId, $this->setoresDeCobranca());
 
                     return ['resumo' => [...$this->resumoDoAgendamento((int) ($v['id'] ?? 0), $tenantId), ...$this->linhasDoResumo($previa['linhas'], $previa['total_centavos'])],
                         'avisos' => $previa['avisos']];
@@ -889,7 +898,7 @@ trait CatalogoDaClinica
                 descricao: 'Registra o pagamento de uma cobrança a receber (fechada): dinheiro, pix ou cartao. Achada pelo id da cobrança ou pelo nome do pet.',
                 acao: 'receber',
                 entidade: 'Cobranca',
-                papeis: $quemCobra,
+                papeis: [...$quemCobra, 'veterinario'],
                 propriedades: ['forma_pagamento' => ['type' => 'string', 'enum' => Cobranca::FORMAS_PAGAMENTO]],
                 obrigatorios: ['forma_pagamento'],
                 formRequest: ReceberCobrancaRequest::class,
@@ -1051,7 +1060,7 @@ trait CatalogoDaClinica
                     'id' => ['type' => 'integer', 'description' => 'Número de um registro específico.'],
                 ],
                 obrigatorios: [],
-                executar: fn (array $a) => $vendas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null)
+                executar: fn (array $a) => $vendas->buscarPorFiltro($a['status'] ?? null, $a['setor'] ?? null, $a['tenant_id'], isset($a['id']) ? (int) $a['id'] : null, app(\App\Services\RecorteDaTela::class)->ler())
                     ->map(fn (Venda $venda) => [
                         'id' => (int) $venda->id,
                         'data' => ($venda->pago_em ?? $venda->created_at)?->format('d/m/Y H:i'),
@@ -1322,7 +1331,9 @@ trait CatalogoDaClinica
         $faixa = fn (string $chave) => is_string($propostos[$chave] ?? null) && preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', trim($propostos[$chave])) === 1 ? str_pad(trim($propostos[$chave]), 5, '0', STR_PAD_LEFT) : null;
         $horaMinima = $faixa('hora_minima');
         $horaMaxima = $faixa('hora_maxima');
-        $primeiroLivre = $hora === null && (filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
+        // 08/12: "no último horário": a mesma procura, de trás para frente.
+        $ultimoLivre = $hora === null && filter_var($propostos['ultimo_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $primeiroLivre = $hora === null && ($ultimoLivre || filter_var($propostos['primeiro_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN) || $horaMinima !== null || $horaMaxima !== null);
         // 29/11: "dia 5 às 14h, depois do almoço": a IA manda o "inicio" completo junto com a faixa. O dia dele vale; a hora, não (a faixa manda).
         if ($primeiroLivre && $dia === null && $deHoje === false && $diaDoMes === false && ! $relativo
             && is_string($argumentos['inicio'] ?? null) && preg_match('/^(\d{4}-\d{2}-\d{2})\b/', trim($argumentos['inicio']), $m) === 1) {
@@ -1372,7 +1383,7 @@ trait CatalogoDaClinica
                 } catch (\App\Exceptions\RegraDeNegocioException) {
                     continue;
                 }
-                foreach ($disp['horarios'] as $h) {
+                foreach ($ultimoLivre ? array_reverse($disp['horarios']) : $disp['horarios'] as $h) {
                     if ($h['vagas'] > 0 && ($horaMinima === null || $h['hora'] >= $horaMinima) && ($horaMaxima === null || $h['hora'] <= $horaMaxima)) {
                         return [...$argumentos, 'inicio' => $h['inicio']];
                     }
@@ -1431,6 +1442,31 @@ trait CatalogoDaClinica
             $um = $iguais->count() === 1 ? $iguais->first() : ($pets->count() === 1 ? $pets->first() : null);
             if ($um !== null) {
                 $argumentos['pet_id'] = (int) $um->id;
+            }
+        }
+
+        return $argumentos;
+    }
+
+    /** Agendar "no último horário" (08/12): o servidor acha o último horário livre do dia; sem vaga ou sem serviço, a ficha pede. */
+    private function prepararUltimoHorario(array $argumentos, int $tenantId): array
+    {
+        $pediu = filter_var($argumentos['ultimo_horario_livre'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $dia = (string) ($argumentos['dia'] ?? $argumentos['inicio'] ?? '');
+        unset($argumentos['ultimo_horario_livre'], $argumentos['dia']);
+        if (! $pediu) {
+            return $argumentos;
+        }
+
+        $argumentos['inicio'] = null;
+        try {
+            $disp = app(AgendaService::class)->disponibilidadeDoDia($argumentos['catalogo_item_id'] ?? null, substr($dia, 0, 10), $argumentos['profissional_id'] ?? null, null, $this->setoresDaAgenda(), $tenantId);
+        } catch (\App\Exceptions\RegraDeNegocioException) {
+            return $argumentos;
+        }
+        foreach (array_reverse($disp['horarios']) as $h) {
+            if ($h['vagas'] > 0) {
+                return [...$argumentos, 'inicio' => $h['inicio']];
             }
         }
 
@@ -1508,6 +1544,7 @@ trait CatalogoDaClinica
     }
 
     /**
+     * 08/12: o veterinário entra aqui (clínica) porque passou a RECEBER; editar e cancelar continuam fora dos papéis dele.
      * 29/11 (B): setores cujas cobranças o papel logado edita na tool editar_cobranca — recepção a clínica; atendente
      * o petshop; o dono os dois. Outro papel não está nos papéis da tool: o RBAC já o nega (403) antes de qualquer
      * execução, então aqui não filtra (null) e a negativa continua sendo a do RBAC. O vendedor edita a venda (2.5).
@@ -1517,11 +1554,17 @@ trait CatalogoDaClinica
     public function setoresDeEdicao(): ?array
     {
         return match ($this->contexto->papel()) {
-            'recepcao' => ['clinica'],
+            'recepcao', 'veterinario' => ['clinica'],
             'atendente' => ['petshop'],
             'dono' => ['clinica', 'petshop'],
             default => null,
         };
+    }
+
+    /** 08/12: restrição de setor ao COBRAR atendimento: só o veterinário é preso à clínica; os outros seguem como antes. */
+    private function setoresDeCobranca(): ?array
+    {
+        return $this->contexto->papel() === 'veterinario' ? ['clinica'] : null;
     }
 
     /**

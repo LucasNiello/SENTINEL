@@ -19,7 +19,7 @@
     .remarcacao-calendario caption {text-align:left;font-weight:600;margin-bottom:8px}
     .remarcacao-calendario :is(th,td) {text-align:center;padding:6px 0;font:inherit;border:0}
     .remarcacao-calendario td:not(:empty) {border:1px solid var(--sentinel-border);border-radius:4px;background:var(--sentinel-paper)}
-    .remarcacao-calendario td.lotado {background:#e4e5e6;color:var(--sentinel-ink);cursor:not-allowed;text-decoration:line-through}
+    .remarcacao-calendario td.lotado {background:#e4e5e6;color:var(--sentinel-ink);cursor:default;text-decoration:line-through}
     .remarcacao-calendario td.selecionado {background:var(--sentinel-blue);color:var(--sentinel-paper);font-weight:700}
     .remarcacao-legenda {display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px}
     .remarcacao-legenda span::before {content:'';display:inline-block;width:.85em;height:.85em;border:1px solid var(--sentinel-ink-muted);border-radius:3px;margin-right:5px;background:var(--sentinel-paper)}

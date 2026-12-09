@@ -227,7 +227,7 @@ html[data-tema] .botao--perigo {background: var(--cor-erro); border: 1px solid v
 html[data-tema] .botao--perigo:hover:not(:disabled) {background: var(--cor-erro); filter: brightness(1.06)}
 html[data-tema] .botao--fantasma {background: transparent; border: 1px solid transparent; color: var(--cor-texto-suave)}
 html[data-tema] .botao--fantasma:hover:not(:disabled) {background: var(--cor-superficie-suave); color: var(--cor-texto)}
-html[data-tema] .botao:disabled {box-shadow: none; cursor: not-allowed}
+html[data-tema] .botao:disabled {box-shadow: none; cursor: default}
 /* Segurar: a barra enche por baixo do rótulo; a cor é a do botão, mais escura. */
 html[data-tema] .botao__barra {position: absolute; inset: auto 0 0 0; height: 100%; width: 0%; background: color-mix(in srgb, var(--cor-sombra) 22%, transparent); pointer-events: none}
 html[data-tema="escuro"] .botao--perigo .botao__barra {background: color-mix(in srgb, var(--cor-sombra) 30%, transparent)}
@@ -448,8 +448,6 @@ html[data-tema] .agenda-petshop li {padding: 16px; border: 1px solid var(--cor-b
 html[data-tema] .agenda-petshop h3 {margin: 0 0 8px; overflow-wrap: anywhere}
 html[data-tema] .agenda-petshop button {margin-top: 8px}
 html[data-tema] :is(.agenda-mobile, .financeiro-mobile, .resultados-mobile) td {overflow-wrap: anywhere; min-width: 0}
-html[data-tema] .fin-filtros {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 16px}
-html[data-tema] .fin-filtros .campo {min-width: 0}
 html[data-tema] .fin-indicadores {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px}
 .fin-indicadores dd, .fin-tabela .num {font-variant-numeric: tabular-nums}
 html[data-tema] .fin-indicadores dd {overflow-wrap: anywhere}
@@ -461,12 +459,40 @@ html[data-tema] .fin-tabela tbody td:first-child {font-weight: 600}
     html[data-tema] .fin-tabela .cad-col-acoes {text-align: right}
 }
 @media (max-width: 599px) {
-    html[data-tema] .fin-filtros {grid-template-columns: minmax(0, 1fr); gap: 12px}
     html[data-tema] .fin-indicadores {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}
     html[data-tema] .fin-indicadores .kpi {min-width: 0; padding: 12px}
     html[data-tema] .fin-indicadores .kpi--destaque {grid-column: 1 / -1}
     html[data-tema] .fin-indicadores dd {font-size: 1.125rem}
 }
+/* 08/12: componentes de lista (Filtros, Paginacao, PainelDetalhe). */
+html[data-tema] .lista-filtros {display: flex; flex-wrap: wrap; align-items: end; gap: 12px}
+html[data-tema] .lista-filtros .campo {flex: 1 1 140px; min-width: 0; margin: 0}
+html[data-tema] .lista-filtros .lista-filtros__busca {flex: 2 1 240px}
+html[data-tema] .lista-filtros__acoes {display: flex; gap: 8px}
+html[data-tema] .lista-paginas {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; color: var(--cor-texto-suave)}
+html[data-tema] .lista-paginas > div {display: flex; flex-wrap: wrap; align-items: center; gap: 6px}
+html[data-tema] .lista-paginas button {min-width: 40px; padding-inline: 8px}
+html[data-tema] .lista-com-painel {display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start}
+@media (min-width: 900px) {
+    html[data-tema] .lista-com-painel--aberto {grid-template-columns: minmax(0, 1fr) 300px}
+    html[data-tema] .painel-detalhe {position: sticky; top: 16px}
+}
+html[data-tema] .painel-detalhe {display: grid; gap: 12px; padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
+html[data-tema] .painel-detalhe header {display: flex; align-items: center; justify-content: space-between; gap: 8px}
+html[data-tema] .painel-detalhe :is(h3, p, dl, dd) {margin: 0}
+html[data-tema] .painel-detalhe .cad-selo {justify-self: start}
+html[data-tema] .painel-detalhe dl {display: grid; gap: 6px}
+html[data-tema] .painel-detalhe dl > div {display: flex; justify-content: space-between; gap: 12px}
+html[data-tema] .painel-detalhe dt {color: var(--cor-texto-suave)}
+html[data-tema] .painel-detalhe dd {text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums}
+html[data-tema] .painel-detalhe__acoes {display: grid; gap: 8px}
+html[data-tema] .painel-detalhe__acoes .botao {text-align: center}
+html[data-tema] .fin-linha {cursor: pointer}
+html[data-tema] .fin-pendentes h2 {margin: 0 0 8px; font-size: 1rem}
+html[data-tema] .fin-pendentes ul {list-style: none; margin: 0; padding: 0; display: grid; gap: 8px}
+html[data-tema] .fin-pendentes li {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px}
+html[data-tema] .fin-linha:is(:hover, [aria-selected="true"]) td {background: color-mix(in srgb, var(--cor-marca) 10%, transparent)}
+html[data-tema] .fin-abrir {border: 0; background: none; padding: 4px; min-height: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer}
 html[data-tema] .pets-do-tutor {list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px}
 html[data-tema] .pets-do-tutor li {padding: 16px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie)}
 @media (min-width: 768px) {html[data-tema] .pets-do-tutor {grid-template-columns: repeat(2, minmax(0, 1fr))}}
@@ -593,14 +619,23 @@ html[data-tema] .farol-facho--dir {transform-origin: 68px 28px; animation: facho
 /* No chat: farolzinho no lugar da próxima mensagem. */
 html[data-tema] .agent-workspace #historico .chat-carregando {display: flex; align-items: center; min-height: 36px}
 html[data-tema] .chat-carregando .farol-carregando {width: 32px; height: 32px}
-/* Botão enquanto algo carrega: bloqueado contra duplo clique, mas sem o cursor de proibido. */
-html[data-tema] .botao:disabled {cursor: progress}
+/* 08/12 (Lucas): o ponteiro nunca troca. O carregamento do Salvar é o farol que sai de trás do botão; o recorte esconde a parte "dentro" dele. */
+html[data-tema] .farol-botao {position: fixed; z-index: 60; width: 44px; height: 44px; pointer-events: none; clip-path: inset(-44px -60px 5px -60px)}
+html[data-tema] .farol-botao--baixo {transform: rotate(180deg)}
+html[data-tema] .farol-botao__corpo {animation: farol-sobe .25s ease-out both}
+html[data-tema] .farol-botao--saindo .farol-botao__corpo {animation: farol-desce .2s ease-in both}
+html[data-tema] .farol-botao .farol-carregando {display: block; width: 44px; height: 44px}
+@keyframes farol-sobe {from {transform: translateY(100%)} to {transform: translateY(0)}}
+@keyframes farol-desce {from {transform: translateY(0)} to {transform: translateY(100%)}}
+@media (prefers-reduced-motion: reduce) {
+    html[data-tema] .farol-botao__corpo, html[data-tema] .farol-botao--saindo .farol-botao__corpo {animation: none}
+}
 /* Nova conversa (rodapé do chat) */
 html[data-tema] .composer-note {flex-wrap: wrap; gap: 4px 12px}
 html[data-tema] .nova-conversa {display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--cor-texto)}
 html[data-tema] .nova-conversa__btn {min-height: 32px; padding: 2px 10px; border: 1px solid var(--cor-borda); border-radius: 8px; background: transparent; color: var(--cor-texto-suave); font: inherit; font-size: 14px; cursor: pointer}
 html[data-tema] .nova-conversa__btn:hover:not(:disabled) {background: var(--cor-superficie-suave); color: var(--cor-texto)}
-html[data-tema] .nova-conversa__btn:disabled {cursor: progress; opacity: .6}
+html[data-tema] .nova-conversa__btn:disabled {cursor: default; opacity: .6}
 /* Prontuário na ficha do pet (só leitura) */
 html[data-tema] .prontuarios {list-style: none; margin: 0; padding: 0; display: grid; gap: 16px}
 html[data-tema] .prontuario {display: grid; gap: 12px; padding: 16px 20px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-marca-forte); border-radius: var(--raio); background: var(--cor-superficie)}
@@ -618,9 +653,32 @@ html[data-tema] .crmv-tag {color: var(--cor-texto-suave); letter-spacing: .06em;
 html[data-tema] .prontuario-form {display: grid; gap: 16px; max-width: 880px; margin: 0 0 24px}
 html[data-tema] .prontuario-form__linha {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px}
 @media (max-width: 599px) {html[data-tema] .prontuario-form__linha {grid-template-columns: minmax(0, 1fr)}}
-html[data-tema] .prontuario-form textarea, html[data-tema] .prontuario-conferencia textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
+html[data-tema] .prontuario-form textarea, html[data-tema] .modal-assinatura textarea {width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--cor-borda-campo); border-radius: 8px; background: var(--cor-superficie); color: var(--cor-texto); font: inherit; line-height: 1.5; resize: vertical}
 html[data-tema] .prontuario-form textarea:disabled, html[data-tema] .prontuario-form select:disabled, html[data-tema] .prontuario-form input:disabled {background: var(--cor-superficie-suave); color: var(--cor-texto); opacity: 1; cursor: default}
-html[data-tema] .prontuario-conferencia {display: grid; gap: 12px; max-width: 520px; padding: 16px 20px; margin: 0 0 24px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-atencao); border-radius: var(--raio); background: var(--cor-superficie)}
+/* 08/12: janela de assinatura e adendo. Borda de risco de escrita à esquerda; sem animação (bancada). */
+html[data-tema] .modal-assinatura {width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-bottom: 200px; border: 1px solid var(--cor-borda); border-left: 4px solid var(--cor-atencao); border-radius: var(--raio); background: var(--cor-superficie); color: var(--cor-texto)}
+html[data-tema] .modal-assinatura::backdrop {background: rgba(0, 0, 0, .65)}
+html:has(.modal-assinatura[open]) {overflow: hidden}
+html[data-tema] .modal-assinatura form {display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px 24px 24px}
+html[data-tema] .modal-assinatura :is(h2, p, dl, dd, .campo, .aviso) {margin: 0}
+html[data-tema] .modal-assinatura h2 {font-size: 1.35rem; line-height: 1.3}
+.modal-assinatura__topo {display: grid; gap: 8px}
+.modal-assinatura__resumo {display: grid; gap: 2px; font-size: 15px}
+.modal-assinatura__resumo > div {display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px}
+html[data-tema] .modal-assinatura__resumo dt {color: var(--cor-texto-suave)}
+.modal-assinatura__resumo dd {overflow-wrap: anywhere}
+html[data-tema] .modal-assinatura__assinante {display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 12px; padding: 8px 14px; border: 1px solid var(--cor-borda); border-radius: 8px; background: var(--cor-superficie-suave); overflow-wrap: anywhere}
+html[data-tema] .modal-assinatura__assinante > span:first-child {grid-column: 1 / -1; font: 12px var(--fonte-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--cor-texto-suave)}
+html[data-tema] .modal-assinatura .campo input {width: 100%; box-sizing: border-box; min-height: 44px}
+html[data-tema] .modal-assinatura__rodape {position: sticky; bottom: 0; display: grid; gap: 8px; margin: 0 -24px -24px; padding: 12px 24px 16px; border-top: 1px solid var(--cor-borda); background: var(--cor-superficie)}
+.modal-assinatura__acoes {display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px}
+html[data-tema] .modal-assinatura__acoes .botao {min-height: 44px; justify-content: center}
+@media (max-width: 479px) {
+    html[data-tema] .modal-assinatura form {gap: 12px; padding: 16px}
+    html[data-tema] .modal-assinatura__rodape {gap: 8px; margin: 0 -16px -16px; padding: 10px 16px 14px}
+    .modal-assinatura__acoes .botao--primario {flex: 1}
+    html[data-tema] .modal-assinatura__acoes .botao {min-width: 0; padding-inline: 12px}
+}
 html[data-tema] .prontuario__adendos-lista {list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px}
 html[data-tema] .prontuario__abrir {margin-left: auto; min-height: 36px; padding: 4px 12px; font-size: 14px}
 
@@ -709,18 +767,21 @@ html[data-tema] .cad-acoes .cad-icone:hover {background: var(--cor-marca-suave);
 .agenda-filtros {padding: 0 16px; margin: 0 0 20px; border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-superficie); box-shadow: var(--sombra-suave)}
 .agenda-filtros summary {cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600}
 .agenda-filtros summary span {margin-inline-start: 8px; color: var(--cor-texto-suave); font-weight: 400}
-.agenda-filtros form {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px; padding-bottom: 16px}
-.agenda-filtros .campo {min-width: 0}
+.agenda-abas {display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px}
+html[data-tema] .agenda-abas a.botao {min-height: 44px; justify-content: center}
+html[data-tema] .agenda-abas a[aria-current] {background: var(--cor-marca-forte); color: var(--cor-sobre-primario); font-weight: 600}
+.agenda-filtros form {display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding-bottom: 16px}
+.agenda-filtros .campo {flex: 1 1 180px; min-width: 0}
 .agenda-periodo nav, .agenda-acoes {display: flex; gap: 6px; align-items: center}
 html[data-tema] .agenda-periodo nav a.botao {min-width: 44px; min-height: 44px; justify-content: center}
 .agenda-confirmado {color: var(--cor-info); background: var(--cor-info-faixa)}
-.agenda-mobile tbody td:first-child {font-family: var(--fonte-mono); font-weight: 600}
+.agenda-mobile tbody td:nth-child(2) {font-family: var(--fonte-mono); font-weight: 600}
 .dia-agenda h3 {margin: 0 0 12px}
 .dia-agenda h3 .cad-conta {margin-inline-start: 6px}
 .agenda-dado {display: contents}
 .agenda-petshop h4 {margin: 0 0 8px}
 @media (max-width: 599px) {
-    .agenda-filtros form {grid-template-columns: repeat(2, minmax(0, 1fr))}
+    .agenda-filtros .campo {flex-basis: 100%}
     .agenda-periodo {gap: 8px}
     .agenda-acoes {flex-wrap: wrap; justify-content: flex-end}
     .agenda-filtros input[type="date"] {min-width: 0; width: 100%}

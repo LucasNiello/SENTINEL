@@ -58,16 +58,16 @@ class IsolamentoDeTenantTest extends TestCase
             'CatalogoService::restaurarDaLixeira', 'CatalogoService::excluirDefinitivo',
             'AgendaService::agendar', 'AgendaService::motivoParaNaoAgendar', 'AgendaService::alterarStatus',
             'AgendaService::motivoParaNaoAlterarStatus', 'AgendaService::buscarPorFiltro', 'AgendaService::buscarAvancado', 'AgendaService::sanearFiltros', 'AgendaService::sentidoEfetivo', 'AgendaService::localizarEmAberto',
-            'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar',
+            'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar', 'AgendaService::buscaSoPeloDia',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
             'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
-            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote',
+            'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote', 'AgendaService::profissionaisDosSetores',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
             'CobrancaService::abrir', 'CobrancaService::adicionarItem', 'CobrancaService::removerItem', 'CobrancaService::importarDoProntuario',
             'CobrancaService::versaoParaRecebimento', 'CobrancaService::fechar', 'CobrancaService::registrarPagamento', 'CobrancaService::cancelar', 'CobrancaService::estornar',
             'CobrancaService::cobrarAtendimento', 'CobrancaService::previaDaCobranca', 'CobrancaService::buscarPorFiltro', 'CobrancaService::localizar',
-            'CobrancaService::atendimentosParaCobrar', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
+            'CobrancaService::atendimentosParaCobrar', 'CobrancaService::semCobranca', 'CobrancaService::planoDoEstorno', 'CobrancaService::linhasParaEstornar',
             'CobrancaService::editor', 'CobrancaService::editarItens', 'CobrancaService::previaEdicao', 'CobrancaService::versaoFinanceira', 'CobrancaService::projecaoDoCard', 'CobrancaService::exigePinNaEdicao',
             'VendaService::registrar', 'VendaService::exigePinNaVenda', 'VendaService::registrarPagamento', 'VendaService::cancelar', 'VendaService::previa',
             'VendaService::estornar', 'VendaService::planoDoEstorno', 'VendaService::linhasParaEstornar', 'VendaService::buscarPorFiltro', 'VendaService::localizar',
@@ -242,6 +242,11 @@ class IsolamentoDeTenantTest extends TestCase
                 fn (int $t) => $agenda->buscarPorFiltro(null, null, null, null, null, null, $t)),
             // Função pura (sem tenant nem banco): só limpa o tipo dos filtros; tenant_id nunca sobrevive a ela.
             'AgendaService::sanearFiltros' => fn () => $this->assertSame(['id' => 5], AgendaService::sanearFiltros(['id' => '5', 'tenant_id' => 9, 'limite' => [1], 'ordenar' => ['x']])),
+            'AgendaService::profissionaisDosSetores' => function () use ($agenda) {
+                $this->usuarioClinica('veterinario');
+                $this->assertNotEmpty($agenda->profissionaisDosSetores(['clinica'], self::T));
+                $this->assertSame([], $agenda->profissionaisDosSetores(['clinica', 'petshop'], self::B));
+            },
             'AgendaService::sentidoEfetivo' => fn () => $this->assertSame('desc', AgendaService::sentidoEfetivo(['status' => 'realizado'])),
             'AgendaService::buscarAvancado' => fn () => $this->soNoProprioTenant(
                 fn () => $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['inicio' => now()->addHour(), 'fim' => now()->addHours(2), 'status' => 'agendado']),
@@ -267,6 +272,12 @@ class IsolamentoDeTenantTest extends TestCase
                 $agendamento = $this->agendado();
                 $this->assertStringStartsWith('Não encontrei', (string) $agenda->motivoParaNaoRemarcar($agendamento->id, '2030-01-10 10:00', self::B));
                 $this->assertNull($agenda->motivoParaNaoRemarcar($agendamento->id, '2030-01-10 10:00', self::T), 'no tenant dono, a remarcação vale');
+            },
+            'AgendaService::buscaSoPeloDia' => function () use ($agenda) {
+                $agendamento = $this->agendado();
+                $busca = 'thor banho '.$agendamento->inicio->format('d/m').' 23h';
+                $this->assertSame('thor '.$agendamento->inicio->format('d/m'), $agenda->buscaSoPeloDia($busca, self::T));
+                $this->assertSame('', $agenda->buscaSoPeloDia($busca, self::B));
             },
             'AgendaService::localizarParaRemarcar' => function () use ($agenda) {
                 $agendamento = $this->agendado();
@@ -484,6 +495,14 @@ class IsolamentoDeTenantTest extends TestCase
                 $cobranca = $this->cobrancaAberta();
                 $this->assertNotEmpty($cobrancas->projecaoDoCard($cobranca->id, self::T)['linhas']);
                 $this->assertSame(['total_centavos' => 0, 'desconto_centavos' => 0, 'linhas' => []], $cobrancas->projecaoDoCard($cobranca->id, self::B), 'outro tenant: vazia');
+            },
+            'CobrancaService::semCobranca' => function () use ($cobrancas) {
+                $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(), ['setor' => 'petshop', 'status' => 'realizado']);
+                $proprio = $cobrancas->semCobranca(self::T, ['petshop']);
+                $this->assertSame(1, $proprio['total']);
+                $this->assertSame($agendamento->id, $proprio['linhas'][0]['id']);
+                $this->assertSame(['total' => 0, 'linhas' => []], $cobrancas->semCobranca(self::B, ['petshop']));
+                $this->assertSame(['total' => 0, 'linhas' => []], $cobrancas->semCobranca(self::T, ['clinica']));
             },
             'CobrancaService::atendimentosParaCobrar' => function () use ($cobrancas) {
                 $agendamento = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item());

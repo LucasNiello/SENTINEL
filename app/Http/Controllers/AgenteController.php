@@ -1045,6 +1045,22 @@ class AgenteController extends Controller
      *
      * Contrato: { "tool": "atualizar_cliente", "id"?: 12 }.
      */
+    /**
+     * O que a pessoa pediu no chat antes de escolher a linha: só vale para a mesma tool e uma linha daquela tabela, e
+     * vem da sessão do servidor, nunca do navegador.
+     *
+     * @return array<string, mixed>
+     */
+    private function pedidoDaEscolha(Request $request, array $dados): array
+    {
+        $lista = $this->conversa->lerLista($request->session());
+
+        // Só o clique dentro da conversa: o botão de uma tela (Agenda) abre o card sem nada proposto pela IA.
+        return (bool) ($dados['chat'] ?? false) && ($lista['pedido']['tool'] ?? null) === $dados['tool'] && in_array((int) ($dados['id'] ?? 0), $lista['linhas'] ?? [], true)
+            ? $lista['pedido']['propostos']
+            : [];
+    }
+
     public function formulario(Request $request)
     {
         // 01/12 (tela Nova venda): "itens" (carrinho montado na tela) só vale para registrar_venda; o servidor refaz preço,
@@ -1061,7 +1077,8 @@ class AgenteController extends Controller
         $dados = $validador->validated();
 
         try {
-            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null, $dados['itens'] ?? null);
+            $resposta = $this->aiAgentService->abrirFormulario($dados['tool'], isset($dados['id']) ? (int) $dados['id'] : null, isset($dados['tutor_id']) ? (int) $dados['tutor_id'] : null, $dados['itens'] ?? null,
+                $this->pedidoDaEscolha($request, $dados));
         } catch (\Illuminate\Auth\AuthenticationException $e) {
             throw $e;
         } catch (\Throwable $e) {

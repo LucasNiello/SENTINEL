@@ -21,6 +21,7 @@ class AppServiceProvider extends ServiceProvider
     {
         // Uma por requisição: o escopo aberto pelo AiAgentService vale para o registro gravado pelo AuditoriaService.
         $this->app->scoped(DetalhesAuditoria::class);
+        $this->app->scoped(\App\Services\RecorteDaTela::class);
     }
 
     /**

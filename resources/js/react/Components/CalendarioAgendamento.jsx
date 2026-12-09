@@ -66,7 +66,8 @@ export default function CalendarioAgendamento({ ficha, valores, bloqueado, selec
     const diario = disponibilidade?.chave === chave ? disponibilidade.diario : {};
     const profissionais = mensal?.profissionais ?? [];
     const dias = mensal?.dias ?? {};
-    const horarios = diario?.horarios ?? [];
+    // 08/12 (Lucas): clínica e petshop iguais, só o que dá para escolher aparece.
+    const horarios = (diario?.horarios ?? []).filter((h) => h.vagas > 0);
     const comVagas = diario?.modelo === 'blocos' && diario.mostra_vagas;
     const nome = (id) => profissionais.find((p) => String(p.id) === String(id))?.nome || `#${id}`;
     const [ano, numeroMes] = mes.split('-').map(Number);
@@ -111,13 +112,13 @@ export default function CalendarioAgendamento({ ficha, valores, bloqueado, selec
         </fieldset>
         <fieldset className="ficha-passo">
             <legend>3. Horário</legend>
-            <p className="ficha-estado" role="status">{!servico ? 'Escolha o serviço para ver os horários.' : carregando ? 'Carregando disponibilidade…' : erro || `${extenso(dia)}: ${horarios.filter((h) => h.vagas > 0).length} horário(s) livre(s). Escolha o horário.`}</p>
+            <p className="ficha-estado" role="status">{!servico ? 'Escolha o serviço para ver os horários.' : carregando ? 'Carregando disponibilidade…' : erro || `${extenso(dia)}: ${horarios.length} horário(s) livre(s). Escolha o horário.`}</p>
             {aviso && <p className="campo-erro" role="alert">{aviso}</p>}
             {erro && <button type="button" onClick={() => { setErro(''); setTentativa((n) => n + 1); }}>Tentar novamente</button>}
             {/* Erro de horário/profissional: só aqui (o resumo do card é o alerta). Não repete a mensagem do estado acima. */}
             {erros.filter((e) => e && e !== erro).map((e, i) => <p key={i} className="campo-erro">{e}</p>)}
-            <div className="ficha-horarios">{horarios.map((h) => <button key={h.inicio} type="button" className="ficha-horario mono" data-sem-vaga={h.vagas < 1 ? '' : undefined} disabled={carregando || !dias[dia] || h.vagas < 1} aria-current={valores.inicio === h.inicio && (!profissional || valores.profissional_id === profissional) ? 'true' : undefined} onClick={() => escolherHorario(h)}>
-                {h.hora}{comVagas ? ` · ${h.vagas < 1 ? 'lotado' : `${h.vagas} vaga(s)`}` : diario.modelo === 'blocos' ? ` · ${h.vagas < 1 ? 'ocupado' : 'livre'}` : ''}
+            <div className="ficha-horarios">{horarios.map((h) => <button key={h.inicio} type="button" className="ficha-horario mono" disabled={carregando || !dias[dia]} aria-current={valores.inicio === h.inicio && (!profissional || valores.profissional_id === profissional) ? 'true' : undefined} onClick={() => escolherHorario(h)}>
+                {h.hora}{comVagas ? ` · ${h.vagas} vaga(s)` : ''}
             </button>)}</div>
             {escolhaTexto && <p className="ficha-escolha" role="status">{escolhaTexto}</p>}
         </fieldset>

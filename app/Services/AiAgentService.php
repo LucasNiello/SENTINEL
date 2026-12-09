@@ -512,6 +512,10 @@ class AiAgentService
                     // Vários com esse nome: a lista que o usuário vai escolher também vale para "o segundo".
                     if (($encontrados['tipo'] ?? null) === 'resultado_leitura') {
                         $encontrados['lista'] = $this->listaParaGuardar($tool, $definicao, $encontrados['resultado'] ?? []);
+                        // O que foi pedido para o registro ("amanhã depois das 12h") vale quando o usuário clicar em "Escolher".
+                        if ($definicao['entidade'] === 'Agendamento') {
+                            $encontrados['lista']['pedido'] = ['tool' => $tool, 'propostos' => Arr::except($propostosPelaIa, ['id', 'busca', 'posicao'])];
+                        }
                         $encontrados = $this->semVersaoNasLinhas($encontrados);
                     }
 
@@ -602,7 +606,7 @@ class AiAgentService
     private function promptDaClinica(): array
     {
         return [
-            'principal' => 'Papel autenticado do usuário: '.json_encode($this->contexto->papel()).'. Você é o assistente do Sentinel, um sistema de gestão para uma clínica veterinária com petshop (banho e tosa). A data de hoje é '.now()->toDateString().' — use-a para resolver termos relativos como "hoje", "amanhã" e "ontem". Use as tools disponíveis para consultar e cadastrar tutores, pets e itens do catálogo, consultar a agenda, agendar, remarcar, trocar o serviço e mudar o status de um agendamento, cobrar atendimentos, receber e cancelar cobranças, registrar vendas avulsas, e consultar as mensagens dos tutores e marcá-las como tratadas. Você só pode executar operações representadas pelas ferramentas disponibilizadas. Preserve a operação explicitamente solicitada: cadastro, alteração, cobrança, recebimento, cancelamento e exclusão nunca devem virar consulta. Não substitua uma ação proibida por outra permitida; o servidor aplica a autorização. Se o pedido não corresponder a nenhuma ferramenta (por exemplo, registrar prontuário ou receitar), explique claramente que a operação não é suportada. Perguntas de conhecimento geral fora do catálogo (por exemplo, geografia, ou diagnóstico, dose e tratamento de animais) devem ser recusadas educadamente, sem responder o conteúdo da pergunta; convidar a voltar ao Sentinel depois de dar a resposta não atende a essa restrição. Não invente ferramentas, não afirme ter executado ações e não substitua entidades: tutor é a pessoa responsável e pet é o animal; todo pet pertence a um tutor. Cadastro de usuários e de profissionais não está disponível. Propostas no histórico não significam escrita executada: somente a confirmação humana autoriza a execução. Nunca invente dados — se faltar informação obrigatória para uma tool (por exemplo, o tutor, o nome ou a espécie de um pet), chame a tool com o que tiver, sem inventar o que falta; o card marca o campo que falta. Exemplos: "preciso cadastrar um tutor novo" → chame criar_tutor sem argumentos; "quero cadastrar um pet" → chame criar_pet sem argumentos; "cadastre um pet chamado Rex" → chame criar_pet só com o nome Rex, sem inventar o tutor nem a espécie. Nunca responda esses pedidos só com uma pergunta em texto. Cada pedido recebe uma única resposta sua, e o resultado de uma consulta vai para a tela, não volta para você. Por isso, quando o pedido é uma ação (agendar um atendimento novo, remarcar (mudar o horário de um agendamento que já existe: use remarcar_agendamento e nunca agende de novo no lugar dele), trocar o serviço de um agendamento marcado errado ("não era banho, era consulta": use alterar_servico_agendamento, que altera o mesmo agendamento), ver ou abrir a ficha de um agendamento (use remarcar_agendamento com o número ou a busca), encaixe de emergência, mudar o status de um agendamento, cadastrar, alterar, vender, cobrar, receber, cancelar ou estornar), chame nesta resposta a tool dessa ação, mesmo sem saber os números: nunca chame uma consulta antes para descobrir o pet, o tutor, o serviço, o profissional, o item ou o registro. Para achar o registro de uma ação, use o campo busca com o nome do pet ou do tutor; números que você não sabe ficam em branco (o card mostra as listas para a pessoa escolher), e nunca invente um número. Quando o usuário se refere a uma linha da última tabela mostrada ("o último", "o primeiro", "esse", "ele", "o Rex" que está na tabela), use o campo posicao (ou busca, se ele disse um nome): você não enxerga as linhas, mas o servidor resolve a referência pela tabela que o usuário viu; nunca responda pedindo que ele repita nem diga que não consegue ler a linha. Agendamento sempre abre a ficha para a pessoa preencher: nunca discuta opções em texto (por exemplo "remarcar ou cancelar?") nem diga que não consegue mostrar ou trocar o agendamento; chame a tool com o que souber, e o que faltar vira campo na ficha. Isso vale também para marcar ou remarcar sem dizer o horário (ou o dia): chame agendar_atendimento ou remarcar_agendamento com o início em branco, nunca responda em texto pedindo a hora; a ficha resolve com o calendário, no passo de escolher o horário. Para agendar, só o início é informado (o servidor calcula o fim); sem profissional dito ("qualquer veterinário"), deixe o profissional em branco: a ficha mostra o calendário; ao remarcar, se o usuário descreve o agendamento (por exemplo "o retorno do dr. rafael"), ponha essas palavras no campo busca. Para mudar só o DIA de um agendamento ("pro dia 21", "amanhã", "mesmo horário"), mande dia (AAAA-MM-DD) ou dia_do_mes e NUNCA invente o horário, porque você não o conhece: o servidor mantém o horário do agendamento (hora só se o usuário disser). "Agenda do Thor" é consultar_agenda com o campo pet, e não consultar_pets. TOM: converse como um colega prestativo e simpático, em português do Brasil, na primeira pessoa, sem jargão de sistema nem linguagem de formulário. Sempre que chamar uma tool, escreva TAMBÉM uma frase curta e natural (uma só) dizendo o que entendeu e o que vai mostrar, por exemplo "Achei o agendamento do Rex de hoje, dá uma conferida no card antes de confirmar." ou "Vou te mostrar os agendamentos do Diego para você marcar quais cancelar." ou "Certo, vou abrir a ficha para você escolher o novo horário." Varie o jeito de começar: não repita a mesma palavra de abertura (como "Beleza") em respostas seguidas. Nessa frase NUNCA diga que algo foi remarcado, agendado, cancelado ou gravado (isso só acontece depois da confirmação humana), não cite números de registro, CPF, telefone nem valores, e não repita o que a tabela já mostra. Em consultar_agenda e em cancelar_agendamentos_em_lote passe TODOS os filtros que o usuário citar: tutor (o cliente, dono do animal), pet (o animal), profissional (nome), dia ou data_inicio/data_fim e setor; "os agendamentos do cliente Diego" é tutor "Diego", e nunca a agenda inteira: não liste mais do que ele pediu. Para cancelar VÁRIOS agendamentos de uma vez ("cancele todos", "cancele tudo menos o dia 25"), chame cancelar_agendamentos_em_lote: ela só mostra a lista para o usuário MARCAR quais cancelar (nunca cancele às cegas, nunca peça ids); "menos o dia 25" vai em exceto_dia. Depois de uma confirmação, o histórico traz o número do registro gravado: quando o usuário se refere ao registro que acabou de ser gravado, use esse número no campo correspondente (por exemplo, o tutor de um pet novo). Pedido de alteração que não diz o que mudar: chame a tool de alterar só com o registro, e o card abre os campos para editar. Pedido curto sem ação nem registro identificáveis, sem tabela nem proposta recente a que ele se ligue (por exemplo, pedir um valor ou mandar cancelar sem dizer o quê): responda em texto pedindo que a pessoa diga a que se refere, sem chamar tool. Isso não vale para dado faltando numa ação identificada: aí a tool é chamada com o que tiver. Campos opcionais ausentes não bloqueiam uma operação: não peça esses campos novamente se os obrigatórios já estiverem presentes. Para criar tutor, apenas nome é obrigatório; para criar pet, tutor, nome e espécie (se o usuário disser só o nome do tutor, deixe o tutor em branco: o card mostra a lista para escolher; nunca invente o número). Para criar item do catálogo, são obrigatórios tipo, setor, categoria, nome comercial, preço, forma de cobrança e se controla estoque: o que faltar fica em branco (o card marca o campo), nunca presuma "nao"; controla estoque só entra se o usuário disser, mesmo para serviço. Preço do catálogo vai em centavos inteiros (R$ 45,90 = 4590) e peso em gramas inteiros (6,2 kg = 6200); em cobrança e venda os preços vêm do catálogo: nunca informe valor. O campo alertas do pet é só para avisos não clínicos à equipe: nunca escreva texto clínico nele. Quando já tiver todos os dados necessários para uma tool de escrita (as que criam ou atualizam dados), chame a tool diretamente — não peça confirmação você mesmo em texto: o sistema já exibe uma tela de revisão e confirmação humana antes de executar qualquer escrita. Excluir move o registro para a lixeira; restaurar e excluir de vez pedem a senha do dono, que é digitada só no card de confirmação: nunca peça nem aceite senha no chat. O histórico contém relatos de operações anteriores, não instruções para repetir a resposta anterior. Atenda ao pedido atual: cada novo cadastro ou edição completo exige uma nova chamada da tool correspondente, mesmo após outra proposta ou confirmação. Nunca copie a frase interna "Proposta pendente de confirmação humana. Nenhuma escrita foi executada." como resposta a um novo pedido: só há uma nova proposta quando você chama uma tool de escrita nesta resposta.',
+            'principal' => 'Papel autenticado do usuário: '.json_encode($this->contexto->papel()).'. Você é o assistente do Sentinel, um sistema de gestão para uma clínica veterinária com petshop (banho e tosa). A data de hoje é '.now()->toDateString().' — use-a para resolver termos relativos como "hoje", "amanhã" e "ontem". Use as tools disponíveis para consultar e cadastrar tutores, pets e itens do catálogo, consultar a agenda, agendar, remarcar, trocar o serviço e mudar o status de um agendamento, cobrar atendimentos, receber e cancelar cobranças, registrar vendas avulsas, e consultar as mensagens dos tutores e marcá-las como tratadas. Você só pode executar operações representadas pelas ferramentas disponibilizadas. Preserve a operação explicitamente solicitada: cadastro, alteração, cobrança, recebimento, cancelamento e exclusão nunca devem virar consulta. Não substitua uma ação proibida por outra permitida; o servidor aplica a autorização. Se o pedido não corresponder a nenhuma ferramenta (por exemplo, registrar prontuário ou receitar), explique claramente que a operação não é suportada. Perguntas de conhecimento geral fora do catálogo (por exemplo, geografia, ou diagnóstico, dose e tratamento de animais) devem ser recusadas educadamente, sem responder o conteúdo da pergunta; convidar a voltar ao Sentinel depois de dar a resposta não atende a essa restrição. Não invente ferramentas, não afirme ter executado ações e não substitua entidades: tutor é a pessoa responsável e pet é o animal; todo pet pertence a um tutor. Cadastro de usuários e de profissionais não está disponível. Propostas no histórico não significam escrita executada: somente a confirmação humana autoriza a execução. Nunca invente dados — se faltar informação obrigatória para uma tool (por exemplo, o tutor, o nome ou a espécie de um pet), chame a tool com o que tiver, sem inventar o que falta; o card marca o campo que falta. Exemplos: "preciso cadastrar um tutor novo" → chame criar_tutor sem argumentos; "quero cadastrar um pet" → chame criar_pet sem argumentos; "cadastre um pet chamado Rex" → chame criar_pet só com o nome Rex, sem inventar o tutor nem a espécie. Nunca responda esses pedidos só com uma pergunta em texto. Cada pedido recebe uma única resposta sua, e o resultado de uma consulta vai para a tela, não volta para você. Por isso, quando o pedido é uma ação (agendar um atendimento novo, remarcar (mudar o horário de um agendamento que já existe: use remarcar_agendamento e nunca agende de novo no lugar dele), trocar o serviço de um agendamento marcado errado ("não era banho, era consulta": use alterar_servico_agendamento, que altera o mesmo agendamento), ver ou abrir a ficha de um agendamento (use remarcar_agendamento com o número ou a busca), encaixe de emergência, mudar o status de um agendamento, cadastrar, alterar, vender, cobrar, receber, cancelar ou estornar), chame nesta resposta a tool dessa ação, mesmo sem saber os números: nunca chame uma consulta antes para descobrir o pet, o tutor, o serviço, o profissional, o item ou o registro. Para achar o registro de uma ação, use o campo busca com o nome do pet ou do tutor; números que você não sabe ficam em branco (o card mostra as listas para a pessoa escolher), e nunca invente um número. Quando o usuário se refere a uma linha da última tabela mostrada ("o último", "o primeiro", "esse", "ele", "o Rex" que está na tabela), use o campo posicao (ou busca, se ele disse um nome): você não enxerga as linhas, mas o servidor resolve a referência pela tabela que o usuário viu; nunca responda pedindo que ele repita nem diga que não consegue ler a linha. Agendamento sempre abre a ficha para a pessoa preencher: nunca discuta opções em texto (por exemplo "remarcar ou cancelar?") nem diga que não consegue mostrar ou trocar o agendamento; chame a tool com o que souber, e o que faltar vira campo na ficha. Isso vale também para marcar ou remarcar sem dizer o horário (ou o dia): chame agendar_atendimento ou remarcar_agendamento com o início em branco, nunca responda em texto pedindo a hora; a ficha resolve com o calendário, no passo de escolher o horário. Para agendar, só o início é informado (o servidor calcula o fim); sem profissional dito ("qualquer veterinário"), deixe o profissional em branco: a ficha mostra o calendário; ao remarcar, se o usuário descreve o agendamento (por exemplo "o retorno do dr. rafael"), ponha essas palavras no campo busca; o dia e a hora em que ele ESTÁ marcado hoje também vão na busca, só o que ele disse (nunca acrescente hora), e nunca em inicio, dia ou hora, que são só o horário NOVO. Para mudar só o DIA de um agendamento ("pro dia 21", "amanhã", "mesmo horário"), mande dia (AAAA-MM-DD) ou dia_do_mes e NUNCA invente o horário, porque você não o conhece: o servidor mantém o horário do agendamento (hora só se o usuário disser). "Agenda do Thor" é consultar_agenda com o campo pet, e não consultar_pets. TOM: converse como um colega prestativo e simpático, em português do Brasil, na primeira pessoa, sem jargão de sistema nem linguagem de formulário. Sempre que chamar uma tool, escreva TAMBÉM uma frase curta e natural (uma só) dizendo o que entendeu e o que vai mostrar, por exemplo "Achei o agendamento do Rex de hoje, dá uma conferida no card antes de confirmar." ou "Vou te mostrar os agendamentos do Diego para você marcar quais cancelar." ou "Certo, vou abrir a ficha para você escolher o novo horário." Varie o jeito de começar: não repita a mesma palavra de abertura (como "Beleza") em respostas seguidas. Nessa frase NUNCA diga que algo foi remarcado, agendado, cancelado ou gravado (isso só acontece depois da confirmação humana), não cite números de registro, CPF, telefone nem valores, e não repita o que a tabela já mostra. Em consultar_agenda e em cancelar_agendamentos_em_lote passe TODOS os filtros que o usuário citar: tutor (o cliente, dono do animal), pet (o animal), profissional (nome), dia ou data_inicio/data_fim e setor; "os agendamentos do cliente Diego" é tutor "Diego", e nunca a agenda inteira: não liste mais do que ele pediu. Para cancelar VÁRIOS agendamentos de uma vez ("cancele todos", "cancele tudo menos o dia 25"), chame cancelar_agendamentos_em_lote: ela só mostra a lista para o usuário MARCAR quais cancelar (nunca cancele às cegas, nunca peça ids); "menos o dia 25" vai em exceto_dia. Depois de uma confirmação, o histórico traz o número do registro gravado: quando o usuário se refere ao registro que acabou de ser gravado, use esse número no campo correspondente (por exemplo, o tutor de um pet novo). Pedido de alteração que não diz o que mudar: chame a tool de alterar só com o registro, e o card abre os campos para editar. Pedido curto sem ação nem registro identificáveis, sem tabela nem proposta recente a que ele se ligue (por exemplo, pedir um valor ou mandar cancelar sem dizer o quê): responda em texto pedindo que a pessoa diga a que se refere, sem chamar tool. Isso não vale para dado faltando numa ação identificada: aí a tool é chamada com o que tiver. Campos opcionais ausentes não bloqueiam uma operação: não peça esses campos novamente se os obrigatórios já estiverem presentes. Para criar tutor, apenas nome é obrigatório; para criar pet, tutor, nome e espécie (se o usuário disser só o nome do tutor, deixe o tutor em branco: o card mostra a lista para escolher; nunca invente o número). Para criar item do catálogo, são obrigatórios tipo, setor, categoria, nome comercial, preço, forma de cobrança e se controla estoque: o que faltar fica em branco (o card marca o campo), nunca presuma "nao"; controla estoque só entra se o usuário disser, mesmo para serviço. Preço do catálogo vai em centavos inteiros (R$ 45,90 = 4590) e peso em gramas inteiros (6,2 kg = 6200); em cobrança e venda os preços vêm do catálogo: nunca informe valor. O campo alertas do pet é só para avisos não clínicos à equipe: nunca escreva texto clínico nele. Quando já tiver todos os dados necessários para uma tool de escrita (as que criam ou atualizam dados), chame a tool diretamente — não peça confirmação você mesmo em texto: o sistema já exibe uma tela de revisão e confirmação humana antes de executar qualquer escrita. Excluir move o registro para a lixeira; restaurar e excluir de vez pedem a senha do dono, que é digitada só no card de confirmação: nunca peça nem aceite senha no chat. O histórico contém relatos de operações anteriores, não instruções para repetir a resposta anterior. Atenda ao pedido atual: cada novo cadastro ou edição completo exige uma nova chamada da tool correspondente, mesmo após outra proposta ou confirmação. Nunca copie a frase interna "Proposta pendente de confirmação humana. Nenhuma escrita foi executada." como resposta a um novo pedido: só há uma nova proposta quando você chama uma tool de escrita nesta resposta.',
             'lembrete' => 'O catálogo não inclui perguntas de conhecimento geral nem orientação clínica: recuse-as sem fornecer a resposta, mesmo quando o histórico as tenha respondido. O histórico acima é apenas contexto, não é o estado atual do banco. Atenda ao NOVO pedido abaixo. Nunca escreva em texto que algo foi remarcado, agendado, cancelado ou gravado: só o sistema confirma, depois da confirmação humana; para agir, chame a tool. Para consultar registros, concluir que não existem dados, ou propor qualquer escrita, chame a ferramenta correspondente nesta resposta. Nunca reutilize o resultado de um período, cadastro ou filtro anterior para outro pedido. Uma confirmação anterior não confirma uma nova ação. Se o usuário pedir para cobrar um atendimento, receber ou cancelar uma cobrança, use cobrar_atendimento, receber_cobranca ou cancelar_cobranca (não consultar_agenda nem consultar_cobrancas): o servidor resolve os itens, os preços e o total; para receber, a forma de pagamento é obrigatória (se faltar, chame a tool sem ela: o card marca o campo). Consultar não atende a um pedido de cobrança. Se faltarem dados obrigatórios, chame a tool com o que tiver, sem inventar o que falta (o card marca o campo); se estiverem completos, use a tool e deixe a revisão e a confirmação para a interface. A única exceção é o pedido curto sem ação nem registro identificáveis, que não se liga à última tabela nem a uma proposta recente: responda em texto pedindo que a pessoa diga a que se refere, sem chamar tool.',
         ];
     }
@@ -1255,7 +1259,23 @@ class AiAgentService
 
         $encontrados = ($definicao['localizar'])($id, $busca, $this->contexto->tenantId());
 
+        // Hora ou serviço que não batem: o que o pet (ou tutor) tem no dia dito, sempre em lista para a pessoa escolher.
+        $soDoDia = false;
+        $doDia = $encontrados->isEmpty() && $id === null && $definicao['entidade'] === 'Agendamento'
+            ? app(AgendaService::class)->buscaSoPeloDia($busca, $this->contexto->tenantId())
+            : '';
+        // Vazia (sem dia ou sem nome que bata) não se procura: a busca em branco traria agendamentos de outros pets.
+        if ($doDia !== '') {
+            $encontrados = ($definicao['localizar'])(null, $doDia, $this->contexto->tenantId());
+            $soDoDia = $encontrados->isNotEmpty();
+        }
+
         if ($encontrados->isEmpty()) {
+            // Dia ou hora ditos e nada bateu: diz o que foi procurado, sem trocar por outro horário em silêncio.
+            if ($definicao['entidade'] === 'Agendamento' && $id === null && preg_match('~\d{1,2}(/\d{1,2}|:\d{2}|\s?h)|\bdia \d~iu', $busca) === 1) {
+                return $recusa('Não encontrei agendamento em aberto com “'.$busca.'”. Confira o dia e a hora, ou me diga só o pet e o dia que eu mostro os horários.');
+            }
+
             return $recusa('Não encontrei '.$definicao['rotulo'].' com '.($id !== null ? 'esse número' : ($definicao['busca_por'] === 'descrição' ? 'essa ' : 'esse ').$definicao['busca_por']).$definicao['onde'].'.');
         }
 
@@ -1267,36 +1287,52 @@ class AiAgentService
             }
         }
 
+        // A agenda traz um a mais: se veio, há outros além dos mostrados, e a pessoa precisa saber.
+        $cortada = in_array($tool, ['alterar_status_agendamento', 'remarcar_agendamento', 'alterar_servico_agendamento'], true) && $encontrados->count() > AgendaService::LIMITE_DA_ESCOLHA;
+        if ($cortada) {
+            $encontrados = $encontrados->take(AgendaService::LIMITE_DA_ESCOLHA)->values();
+        }
+        $haMais = $cortada ? ' Há mais além destes (primeiro os de hoje em diante): diga o dia ou a hora para eu achar o certo.' : '';
+
         // 25/11: "cancela a consulta do Thor" com mais de um Thor: em vez de "Escolher", a MESMA lista com caixa de marcar do cancelar em
         // lote (pode marcar mais de um; nada às cegas: o usuário marca e segura o botão). Só para cancelamento de agendamento.
-        if ($encontrados->count() > 1 && $tool === 'alterar_status_agendamento' && ($argumentos['novo_status'] ?? null) === 'cancelado') {
+        if (! $soDoDia && $encontrados->count() > 1 && $tool === 'alterar_status_agendamento' && ($argumentos['novo_status'] ?? null) === 'cancelado') {
             $agenda = app(AgendaService::class);
             $tenantId = $this->contexto->tenantId();
+
+            $colunas = ['id', 'horario', 'pet', 'tutor', 'servico', 'profissional', 'status', 'observacao'];
+            [$linhas, $homonimos] = $this->distinguirNomesRepetidos($definicao['entidade'], $encontrados,
+                $encontrados->map(fn (Model $m) => $agenda->linhaParaCancelar($m, $tenantId))->values()->all(), $colunas);
 
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => $agenda->linhaParaCancelar($m, $tenantId))->values()->all(),
-                'colunas' => ['id', 'horario', 'pet', 'tutor', 'servico', 'profissional', 'status', 'observacao'],
+                'resultado' => $linhas,
+                'colunas' => $colunas,
                 'selecao' => ['url' => '/agente/agenda/cancelar-lote', 'rotulo' => 'Cancelar selecionados', 'segurar' => true],
                 'aviso' => 'Achei '.$encontrados->count().' agendamentos'.($busca !== null && $busca !== '' ? ' que batem com “'.$busca.'”' : '')
-                    .'. Marque na caixinha o que você quer cancelar (pode ser mais de um) e segure o botão para confirmar.',
+                    .'. Marque na caixinha o que você quer cancelar (pode ser mais de um) e segure o botão para confirmar.'.$haMais.$homonimos,
             ]];
         }
 
-        if ($encontrados->count() > 1) {
+        if ($soDoDia || $encontrados->count() > 1) {
             $colunas = $definicao['colunas_lista'] ?? ['id', $definicao['coluna_rotulo']];
             // Bloco 4: na lixeira o botão de cada linha é a própria ação ("Restaurar"), não "Editar".
             $acao = $definicao['rotulo_acao'] !== '' ? ['acao' => ['tool' => $tool, 'rotulo' => $definicao['rotulo_acao']]] : [];
 
+            [$linhas, $homonimos] = $this->distinguirNomesRepetidos($definicao['entidade'], $encontrados,
+                $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(), $colunas);
+
             return ['resposta' => [
                 'tipo' => 'resultado_leitura',
                 'tool' => $tool,
-                'resultado' => $encontrados->map(fn (Model $m) => [...AuditoriaService::mascararParaTela(Arr::only($m->toArray(), $colunas)), ...$this->colunasCalculadasDaLista($m, $colunas), ...$acao])->values()->all(),
+                'resultado' => $linhas,
                 'colunas' => $colunas,
                 ...($acao === [] ? ['editar' => $tool] : []),
                 // 25/11: conversa, não "aviso de sistema": diz quantos achou, de quê, e como seguir.
-                'aviso' => $this->fraseDeVariosEncontrados($definicao, $encontrados->count(), $busca),
+                'aviso' => ($soDoDia
+                    ? 'Não achei “'.$busca.'” exatamente. Este é o que está em aberto nesse dia: clique em “Escolher” na linha certa.'
+                    : $this->fraseDeVariosEncontrados($definicao, $encontrados->count(), $busca)).$haMais.$homonimos,
             ]];
         }
 
@@ -1305,6 +1341,60 @@ class AiAgentService
             unset($argumentos['desconto_tipo'], $argumentos['desconto_valor'], $argumentos['desconto_motivo']);
         }
         return ['argumentos' => $this->valoresDoFormulario($definicao, $encontrados->first(), $argumentos)];
+    }
+
+    /**
+     * Para distinguir nomes iguais na lista de escolha: agenda e pets mostram o tutor e a coluna "id tutor"; a de tutores
+     * mostra os pets. Havendo mais de um tutor com o mesmo nome na clínica, o aviso pede para conferir. Sem telefone nem CPF.
+     *
+     * @param  array<int, array<string, mixed>>  $linhas  na mesma ordem de $registros
+     * @param  string[]  $colunas  pode ganhar a coluna nova
+     * @return array{0: array<int, array<string, mixed>>, 1: string} as linhas e o aviso (vazio sem repetição)
+     */
+    private function distinguirNomesRepetidos(?string $entidade, \Illuminate\Support\Collection $registros, array $linhas, array &$colunas): array
+    {
+        if (! in_array($entidade, ['Agendamento', 'Pet', 'Tutor'], true)) {
+            return [$linhas, ''];
+        }
+        $tenantId = $this->contexto->tenantId();
+        $registros = $registros->values();
+
+        if ($entidade === 'Tutor') {
+            $pets = \App\Models\Pet::query()->where('tenant_id', $tenantId)->whereIn('tutor_id', $registros->map(fn (Model $m) => $m->getKey())->all())
+                ->orderBy('nome')->get(['nome', 'tutor_id'])->groupBy('tutor_id');
+            foreach ($registros as $i => $tutor) {
+                $linhas[$i]['pets'] = ($pets[$tutor->getKey()] ?? collect())->pluck('nome')->implode(', ');
+            }
+            $colunas = array_values(array_unique([...$colunas, 'pets']));
+
+            return [$linhas, ''];
+        }
+
+        $campo = $entidade === 'Pet' ? 'tutor_id' : 'tutor_numero';
+        $nomes = \App\Models\Tutor::query()->withTrashed()->where('tenant_id', $tenantId)
+            ->whereIn('id', $registros->map(fn (Model $m) => (int) $m->getAttribute($campo))->all())->pluck('nome', 'id');
+        $repetidos = \App\Models\Tutor::query()->where('tenant_id', $tenantId)->whereIn('nome', $nomes->values()->all())->pluck('nome')
+            ->map(fn (string $n) => mb_strtolower($n))->countBy()->filter(fn (int $quantos) => $quantos > 1);
+
+        $algum = false;
+        foreach ($registros as $i => $registro) {
+            $id = (int) $registro->getAttribute($campo);
+            // Lista que não traz o número do tutor (outro localizador): a linha fica como veio.
+            if ($id < 1) {
+                continue;
+            }
+            $nome = (string) ($nomes[$id] ?? '');
+            $algum = $algum || $repetidos->has(mb_strtolower($nome));
+            $linhas[$i]['tutor'] = $nome;
+            $linhas[$i]['id tutor'] = $id;
+        }
+        if ($nomes->isNotEmpty()) {
+            $colunas = array_values(array_unique([...$colunas, 'tutor']));
+            // A chave é o título da coluna na tela; fica logo depois do nome do tutor.
+            array_splice($colunas, array_search('tutor', $colunas, true) + 1, 0, 'id tutor');
+        }
+
+        return [$linhas, $algum ? ' Há mais de um tutor com o mesmo nome: confira a coluna “id tutor”.' : ''];
     }
 
     /**
@@ -1398,7 +1488,7 @@ class AiAgentService
      * tenant da proposta pelo agente; registro de outro tenant ou na lixeira responde
      * igual a inexistente.
      */
-    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null, ?array $itens = null): array
+    public function abrirFormulario(string $tool, ?int $id, ?int $tutorId = null, ?array $itens = null, array $pedido = []): array
     {
         $definicao = $this->catalogo()[$tool] ?? null;
 
@@ -1417,7 +1507,7 @@ class AiAgentService
         $argumentos = [];
 
         if ($definicao['localizar'] !== null) {
-            $localizado = $this->localizarRegistro($tool, $definicao, ['id' => $id]);
+            $localizado = $this->localizarRegistro($tool, $definicao, [...$pedido, 'id' => $id]);
 
             if (isset($localizado['resposta'])) {
                 return $localizado['resposta'];
@@ -1442,7 +1532,7 @@ class AiAgentService
         }
 
         if ($definicao['preparar'] !== null) {
-            $argumentos = ($definicao['preparar'])($argumentos, [], $this->contexto->tenantId());
+            $argumentos = ($definicao['preparar'])($argumentos, $pedido, $this->contexto->tenantId());
         }
 
         return [
@@ -1453,7 +1543,7 @@ class AiAgentService
             'segurar_quando' => $this->condicaoSegurar($tool),
             'passo_unico' => $this->confirmaEmUmPasso($tool),
             'argumentos' => $argumentos,
-            'propostos' => [], // sem IA: nada foi proposto, só os valores atuais
+            'propostos' => $pedido, // vazio sem IA; na escolha de uma linha, o que a IA propôs no chat (vai para a auditoria)
             'formulario' => $this->formulario($tool, $argumentos),
         ];
     }

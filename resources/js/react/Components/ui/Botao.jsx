@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
+import FarolDoBotao from './FarolDoBotao';
 
 // Mesmo tempo do Blade (partials/bancada: DURACAO_HOLD_MS).
 export const DURACAO_SEGURAR_MS = 2000;
@@ -9,7 +10,14 @@ export const DURACAO_SEGURAR_MS = 2000;
  * enche e o rótulo mostra o percentual. Soltar antes zera e chama `aoSoltarCedo` (nada é enviado). Espelha o Blade.
  */
 export default forwardRef(function Botao({ variante = 'secundario', segurar = false, aoSoltarCedo, onClick, disabled,
-    className = '', children, type = 'button', ...resto }, ref) {
+    className = '', children, type = 'button', carregando = false, ...resto }, ref) {
+    const botao = useRef(null);
+    // O farol precisa da posição do botão; quem passou ref continua recebendo o elemento.
+    const ligar = (elemento) => {
+        botao.current = elemento;
+        if (typeof ref === 'function') ref(elemento);
+        else if (ref) ref.current = elemento;
+    };
     const [progresso, setProgresso] = useState(0);
     const segurando = useRef(false);
     const inicio = useRef(0);
@@ -67,11 +75,11 @@ export default forwardRef(function Botao({ variante = 'secundario', segurar = fa
         onKeyDown: (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); },
     };
 
-    return <button ref={ref} type={type} disabled={disabled} className={`botao botao--${variante} ${className}`.trim()}
+    return <><button ref={ligar} type={type} disabled={disabled} className={`botao botao--${variante} ${className}`.trim()}
         style={segurar ? { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' } : undefined} {...resto} {...eventos}>
         {segurar && <span className="botao__barra" style={{ width: `${progresso}%` }} aria-hidden="true" />}
         {/* O rótulo original continua ocupando espaço (só fica invisível) enquanto segura: se o botão encolhesse, o mouse sairia de cima dele e o gesto seria cancelado. */}
         <span className="botao__rotulo" style={progresso > 0 ? { visibility: 'hidden' } : undefined}>{children}</span>
         {progresso > 0 && <span className="botao__rotulo botao__progresso" aria-hidden="true"><small>confirmando</small>{Math.floor(progresso)}%</span>}
-    </button>;
+    </button><FarolDoBotao alvo={botao} ativo={carregando} /></>;
 });

@@ -47,9 +47,11 @@ class ReciboController extends Controller
     }
 
     /** @return string[] setores que o papel logado enxerga (a regra B); vazio = nenhum. */
-    private function setores(): array
+    private function setores(string $tipo): array
     {
         return match ($this->contexto->papel()) {
+            // 08/12: o veterinário recebe cobrança da clínica, então entrega o recibo dela (venda continua fora).
+            'veterinario' => $tipo === 'cobranca' ? ['clinica'] : [],
             'recepcao' => ['clinica'],
             'atendente', 'vendedor' => ['petshop'],
             'dono' => ['clinica', 'petshop'],
@@ -63,7 +65,7 @@ class ReciboController extends Controller
         $classe = $tipo === 'cobranca' ? Cobranca::class : Venda::class;
         $registro = $classe::query()->where('tenant_id', $this->contexto->tenantId())->whereKey($id)->whereNotNull('pago_em')->first();
 
-        return $registro !== null && in_array((string) $registro->setor, $this->setores(), true) ? $registro : null;
+        return $registro !== null && in_array((string) $registro->setor, $this->setores($tipo), true) ? $registro : null;
     }
 
     private function mostrar(string $tipo, int $id)

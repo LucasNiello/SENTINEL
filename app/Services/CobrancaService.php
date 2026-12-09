@@ -325,10 +325,14 @@ class CobrancaService
      * os itens do prontuário ASSINADO, se houver prontuário (com prontuário em rascunho, recusa: o veterinário assina
      * antes), e fecha. A cobrança fica "a receber"; receber é outra tool. Itens avulsos entram e saem pela tela.
      */
-    public function cobrarAtendimento(int $agendamentoId, int $tenantId): Cobranca
+    public function cobrarAtendimento(int $agendamentoId, int $tenantId, ?array $setores = null): Cobranca
     {
-        return DB::transaction(function () use ($agendamentoId, $tenantId) {
+        return DB::transaction(function () use ($agendamentoId, $tenantId, $setores) {
             $agendamento = Agendamento::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($agendamentoId);
+            // 08/12: o veterinário só cobra atendimento da clínica (null = sem restrição, como antes).
+            if ($setores !== null && ! in_array((string) $agendamento->setor, $setores, true)) {
+                throw new RegraDeNegocioException('Este atendimento é de outro setor.');
+            }
             $prontuario = Prontuario::where('tenant_id', $tenantId)->where('agendamento_id', $agendamentoId)->first();
 
             // Clínica (07/12): só se cobra com o prontuário assinado. Cancelado e faltou seguem com a frase do status.
@@ -362,12 +366,12 @@ class CobrancaService
      *
      * @return array{linhas: array<int, array{descricao: string, quantidade: int, subtotal_centavos: int}>, total_centavos: int, avisos: string[]}
      */
-    public function previaDaCobranca(int $agendamentoId, int $tenantId): array
+    public function previaDaCobranca(int $agendamentoId, int $tenantId, ?array $setores = null): array
     {
         DB::beginTransaction();
 
         try {
-            $cobranca = $this->cobrarAtendimento($agendamentoId, $tenantId);
+            $cobranca = $this->cobrarAtendimento($agendamentoId, $tenantId, $setores);
 
             return [
                 'linhas' => $cobranca->itens()->where('excluido_financeiramente', false)->orderBy('id')->get()
@@ -385,7 +389,7 @@ class CobrancaService
      * Cobranças do tenant, mais novas primeiro, com o pet e o serviço do atendimento (para a tabela e para achar
      * "a cobrança do Thor"). Até 100.
      */
-    public function buscarPorFiltro(?string $status, ?string $setor, int $tenantId, ?int $id = null): Collection
+    public function buscarPorFiltro(?string $status, ?string $setor, int $tenantId, ?int $id = null, ?array $recorte = null): Collection
     {
         return Cobranca::query()
             ->join('agendamentos', 'agendamentos.id', '=', 'cobrancas.agendamento_id')
@@ -395,9 +399,14 @@ class CobrancaService
             ->when($status, fn ($query) => $query->where('cobrancas.status', $status))
             ->when($setor, fn ($query) => $query->where('cobrancas.setor', $setor))
             ->when($id, fn ($query) => $query->where('cobrancas.id', $id))
+            // 08/12: busca e período da tela (RecorteDaTela). Período = data do atendimento. Sem recorte (chat), o teto de 100.
+            ->join('tutores', 'tutores.id', '=', 'pets.tutor_id')
+            ->when($recorte['busca'] ?? null, fn ($query, $busca) => $this->buscarNaTela($query, $busca, 'cobrancas.id', ['pets.nome', 'tutores.nome']))
+            ->when($recorte['de'] ?? null, fn ($query, $de) => $query->whereDate('agendamentos.inicio', '>=', $de))
+            ->when($recorte['ate'] ?? null, fn ($query, $ate) => $query->whereDate('agendamentos.inicio', '<=', $ate))
             ->orderByDesc('cobrancas.id')
-            ->limit(100)
-            ->select(['cobrancas.*', 'pets.nome as pet', 'catalogo_itens.nome_comercial as servico', 'agendamentos.inicio as atendimento_em'])
+            ->when($recorte === null, fn ($query) => $query->limit(100))
+            ->select(['cobrancas.*', 'tutores.nome as tutor', 'pets.nome as pet', 'catalogo_itens.nome_comercial as servico', 'agendamentos.inicio as atendimento_em'])
             // 29/11: soma dos descontos individuais das linhas (o bruto e o % da lista incluem o geral e estes).
             ->selectSub(fn ($q) => $q->from('cobranca_itens')->whereColumn('cobranca_itens.cobranca_id', 'cobrancas.id')->where('cobranca_itens.tenant_id', $tenantId)
                 ->where('cobranca_itens.excluido_financeiramente', false)->selectRaw('coalesce(sum(desconto_centavos), 0)'), 'desconto_linhas_centavos')
@@ -429,18 +438,50 @@ class CobrancaService
     }
 
     /** Atendimentos REALIZADOS e ainda sem cobrança viva, por id ou pelo nome do pet, só no tenant. Até 6. */
-    public function atendimentosParaCobrar(?int $id, ?string $busca, int $tenantId): Collection
+    public function atendimentosParaCobrar(?int $id, ?string $busca, int $tenantId, ?array $setores = null): Collection
     {
         return Agendamento::query()
             ->join('pets', 'pets.id', '=', 'agendamentos.pet_id')
             ->where('agendamentos.tenant_id', $tenantId)
             ->where('agendamentos.status', 'realizado')
+            ->when($setores !== null, fn ($query) => $query->whereIn('agendamentos.setor', $setores))
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('cobrancas')
                 ->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')->where('cobrancas.status', '!=', 'cancelada'))
             ->when($id, fn ($query) => $query->where('agendamentos.id', $id), fn ($query) => $this->nomeContem($query, (string) $busca, 'pets.nome'))
             ->orderByDesc('agendamentos.inicio')
             ->limit(6)
             ->get(['agendamentos.*', 'pets.nome as pet']);
+    }
+
+    /**
+     * 08/12: aviso da tela de Cobranças: o que já pode ser cobrado e ficou sem cobrança. Na clínica, só com o prontuário
+     * assinado e com algo a cobrar (cortesia total fica de fora).
+     *
+     * @param  string[]  $setores
+     * @return array{total: int, linhas: array<int, array{id: int, pet: string, servico: string, horario: string}>}
+     */
+    public function semCobranca(int $tenantId, array $setores): array
+    {
+        $consulta = Agendamento::query()
+            ->join('pets', 'pets.id', '=', 'agendamentos.pet_id')
+            ->join('catalogo_itens', 'catalogo_itens.id', '=', 'agendamentos.catalogo_item_id')
+            ->where('agendamentos.tenant_id', $tenantId)
+            ->where('agendamentos.status', 'realizado')
+            ->whereIn('agendamentos.setor', $setores)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('cobrancas')
+                ->whereColumn('cobrancas.agendamento_id', 'agendamentos.id')->where('cobrancas.status', '!=', 'cancelada'))
+            ->where(fn ($q) => $q->where('agendamentos.setor', '!=', 'clinica')->orWhereExists(fn ($p) => $p->selectRaw('1')->from('prontuarios')
+                ->whereColumn('prontuarios.agendamento_id', 'agendamentos.id')->where('prontuarios.tenant_id', $tenantId)->whereNotNull('prontuarios.assinado_em')
+                ->where(fn ($c) => $c->where('prontuarios.cobrar_servico', true)->orWhereExists(fn ($i) => $i->selectRaw('1')->from('prontuario_itens')
+                    ->whereColumn('prontuario_itens.prontuario_id', 'prontuarios.id')->where('prontuario_itens.cobrar', true)))));
+
+        return [
+            'total' => (clone $consulta)->count(),
+            'linhas' => $consulta->orderByDesc('agendamentos.inicio')->limit(10)
+                ->get(['agendamentos.id', 'agendamentos.inicio', 'pets.nome as pet', 'catalogo_itens.nome_comercial as servico'])
+                ->map(fn (Agendamento $a) => ['id' => (int) $a->id, 'pet' => (string) $a->getAttribute('pet'), 'servico' => (string) $a->getAttribute('servico'),
+                    'horario' => $a->inicio->format('d/m/Y H:i')])->all(),
+        ];
     }
 
     /**
