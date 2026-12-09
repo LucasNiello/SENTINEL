@@ -1,0 +1,12 @@
+flowchart TD
+    n0["Navegador React / Inertia"]
+    n1["Rotas e middleware Laravel"]
+    n2["Controllers"]
+    n3["Modelo e MySQL"]
+    n4["Services e autorização"]
+    n5["Respostas Inertia / JSON / Blade"]
+    n0 --> n1
+    n1 --> n2
+    n2 --> n4
+    n4 --> n3
+    n2 --> n5

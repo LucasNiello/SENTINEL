@@ -1,5 +1,16 @@
 # SENTINEL
 
+Projeto acadêmico para a operação de uma clínica veterinária com petshop. O Laravel aplica as regras e entrega a área de trabalho React por Inertia. O chat interpreta pedidos com Anthropic e apresenta as operações de escrita para confirmação. Agenda, Cadastros e Financeiro também podem ser operados pelas telas.
+
+- [Documentação técnica 1.4 (Word)](documentacao/Documentacao-Sentinel1.4.docx)
+- [Documentação técnica 1.4 (PDF)](documentacao/Documentacao-Sentinel1.4.pdf)
+- [Instalação e manutenção](documentacao/MANUAL_DE_MANUTENCAO.md)
+- [Roteiro de apresentação](documentacao/ROTEIRO_DEMONSTRACAO.md)
+- [Diagramas editáveis](documentacao/diagramas/README.md)
+- [Integração funcional homologada (PR #44)](https://github.com/LucasNiello/SENTINEL/pull/44)
+
+A demonstração homologada roda em uma instância MySQL separada. Use o roteiro para iniciar e acessar esse ambiente. As contas e segredos da demonstração são consultados no computador autorizado.
+
 ## Ambiente e testes
 
 Use PHP 8.4.27 ou superior em CLI, Composer, Artisan e servidor HTTP. O lock de
@@ -16,7 +27,7 @@ O TestCase interrompe a execução antes de RefreshDatabase se detectar outro ba
 
 O seed cria um único tenant: o da clínica veterinária + petshop (tenant 3, que precisa estar
 em `SENTINEL_TENANTS_CLINICA`). Defina `DEMO_SENHA` no `.env` (no mínimo 12 caracteres, fora da lista
-de senhas conhecidas) e rode `php artisan migrate:fresh --seed` no ambiente `APP_ENV=local`. Todas as
+de senhas conhecidas) e rode `php artisan migrate` e, se o schema estiver vazio e for destinado à demonstração, execute `php artisan db:seed` em `APP_ENV=local`. Todas as
 contas abaixo usam essa senha, guardada só como hash. Sem `DEMO_SENHA`, o seed só avisa e não grava nada.
 Não execute `migrate:fresh` em um banco que contenha dados que deseja preservar.
 
@@ -29,9 +40,7 @@ Não execute `migrate:fresh` em um banco que contenha dados que deseja preservar
 | `vendas1@`, `vendas2@clinica.sentinel.br` | vendedor (loja) |
 | `administracao@clinica.sentinel.br` | admin (gera e revoga os PINs de autorização) |
 
-O seed também cria 5 pets com seus tutores, 3 clientes só da loja, o catálogo, a agenda da semana e o
-histórico do último mês. O isolamento entre tenants continua garantido pelo código e provado nos testes,
-que criam os próprios tenants.
+O seed também cria tutores, pets, clientes da loja, catálogo e movimento clínico. Os cenários adicionais da demonstração local ficam fora do Git.
 
 Sem o seed, `php artisan sentinel:preparar-acesso` garante o primeiro acesso: se o tenant da clínica
 não tiver administrador, cria `administracao@clinica.sentinel.br` com uma senha aleatória de 24

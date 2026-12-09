@@ -1,0 +1,15 @@
+# Diagramas técnicos
+
+Modelos correspondentes à versão funcional [ce226d5](https://github.com/LucasNiello/SENTINEL/tree/ce226d5cc675633ef3927bf17fc46b6376d42c8e). Edite os arquivos Mermaid `.mmd` e revise os PNGs usados na documentação Word e PDF. O dicionário e a matriz de casos de uso completam os diagramas nas seções 16 e 17 da edição 1.4.
+
+| Figura | Fonte editável | O que cobre |
+| --- | --- | --- |
+| Arquitetura | [Mermaid](arquitetura.mmd) · [PNG](arquitetura.png) | MVC, Laravel, React, Inertia, Blade e MySQL |
+| Agente | [Mermaid](agente.mmd) · [PNG](agente.png) | Catálogo, consulta e integração com Anthropic |
+| Propostas | [Mermaid](confirmacao.mmd) · [PNG](confirmacao.png) | Escrita, estados, um e dois passos, reconfirmação financeira, cancelamento e Nova conversa |
+| Clínica | [Mermaid](clinica.mmd) · [PNG](clinica.png) | Agenda, prontuário, assinatura, adendo e vacinas |
+| Financeiro | [Mermaid](financeiro.mmd) · [PNG](financeiro.png) | Cobrança, recebimento, venda, descontos, estornos e estoque |
+| Segurança | [Mermaid](seguranca.mmd) · [PNG](seguranca.png) | Reautenticação, isolamento, auditoria, retenção e lixeira |
+| Dados | [Mermaid](dados.mmd) · [PNG](dados.png) | Relações operacionais centrais. Para cardinalidades e colunas completas, consulte as migrations. |
+
+A proposta de chat acompanha o ciclo da conversa. Sem atividade por duas horas, as propostas da conversa são encerradas na próxima passagem pelo agente. O card novo usa Salvar. Revisar e Confirmar permanecem como contrato de compatibilidade para dois passos. O servidor revalida permissão, tenant e versão financeira antes da gravação.
