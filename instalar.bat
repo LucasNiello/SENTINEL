@@ -248,7 +248,8 @@ function Ensure-Php {
     }
     $script:php=($available | Sort-Object { $_.Version } -Descending | Select-Object -First 1).Path
     $phpDir=Split-Path $php; $env:Path="$phpDir;$env:Path"
-    $ini=(Run $php @('-r','echo php_ini_loaded_file();')).Text.Trim()
+    # Aviso de DLL bloqueada sai junto na saida: o caminho do php.ini e so a ultima linha.
+    $ini=((Run $php @('-r','echo PHP_EOL,php_ini_loaded_file();')).Text.Trim() -split '\r?\n')[-1].Trim()
     if (!$ini) { $ini=Join-Path $phpDir 'php.ini'; Copy-Item -LiteralPath (Join-Path $phpDir 'php.ini-development') -Destination $ini }
     $required=@('fileinfo','zip','openssl','mbstring','curl','pdo','pdo_mysql','mysqli','pdo_sqlite','sqlite3','gd')   # pdo_sqlite/sqlite3: testes em SQLite em memoria; gd: foto do Meu perfil
     $lock=Get-Content composer.lock -Raw | ConvertFrom-Json
@@ -285,7 +286,7 @@ function Ensure-Php {
     }
     if ($content -ne $original) { Write-Utf8 $ini $content }
     $modules=(Run $php @('-m')).Text -split '\r?\n'
-    foreach ($ext in ($required | Select-Object -Unique)) { if ($modules -inotcontains $ext) { throw "PHP nao carregou $ext. Confira $ini e suas DLLs." } }
+    foreach ($ext in ($required | Select-Object -Unique)) { if ($modules -inotcontains $ext) { throw "PHP nao carregou $ext (ext\php_$ext.dll). Se o Visualizador de Eventos mostra CodeIntegrity 3033/3077, o Windows bloqueia DLL sem assinatura: em PC pessoal, desative o Smart App Control (Seguranca do Windows > Controle de aplicativos e navegador); em PC da escola/empresa, peca a TI para liberar a pasta $phpDir. Senao, confira $ini." } }
     $null=Run $php @('--ini'); Ok ((Run $php @('-v')).Text.Split("`n")[0])
     # So confere e avisa: estes valores do php.ini nao sao alterados pelo instalador.
     $valores=((Run $php @('-r',"echo PHP_VERSION,'|',ini_get('session.upload_progress.enabled'),'|',ini_get('curl.cainfo'),'|',ini_get('openssl.cafile');")).Text.Trim().Split("`n")[-1]) -split '\|'
