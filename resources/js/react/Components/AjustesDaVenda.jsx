@@ -25,19 +25,24 @@ export function equivalencia(tipo, texto, baseCentavos) {
     return { percentual: (Math.round(n * 100) * 100 / baseCentavos).toFixed(2).replace('.', ','), reais: String(texto) };
 }
 
-// `aoMudar(tipo, valor)` troca o tipo e o valor juntos (digitar no campo de % ou no de R$ escolhe o tipo). `base` é o valor bruto em centavos
-// sobre o qual o desconto incide; sem base não há como calcular o campo ao lado.
-export function ValorComTipo({ rotulo, tipo, valor, aoMudar, dica, base = 0 }) {
-    const id = useId();
+// Os dois campos, % e R$. `aoMudar(tipo, valor)` troca o tipo e o valor juntos (digitar no campo de % ou no de R$ escolhe o tipo). `base` é o valor
+// bruto em centavos sobre o qual o desconto incide; sem base não há como calcular o campo ao lado. `extra` leva atributos de erro e desativação.
+export function CamposDesconto({ rotulo, tipo, valor, aoMudar, base = 0, id, descritoPor, desativado = false, invalido = false, curto = false }) {
     const eq = equivalencia(tipo, valor, base);
     const campo = (qual, simbolo, nome) => <label className={`valor-tipo__campo${tipo === qual ? '' : ' valor-tipo__campo--calculado'}`}>
-        <input id={qual === 'percentual' ? id : undefined} inputMode="decimal" maxLength={12} pattern={NUMERO} aria-label={`${rotulo} em ${nome}`} aria-describedby={`${id}-dica`}
+        <input id={qual === 'percentual' ? id : undefined} inputMode="decimal" maxLength={12} pattern={NUMERO} aria-label={`${rotulo} em ${nome}`} aria-describedby={descritoPor}
+            disabled={desativado} className={invalido ? 'campo-invalido' : undefined} aria-invalid={invalido ? true : undefined} data-erro={invalido && qual === tipo ? '1' : undefined}
             value={tipo === qual ? valor : (eq[qual] ?? '')} placeholder="0,00" onFocus={(e) => e.target.select()} onChange={(e) => aoMudar(qual, e.target.value)} />
         <span aria-hidden="true">{simbolo}</span>
     </label>;
+    return <span className={`valor-tipo__duplo${curto ? ' valor-tipo__duplo--curto' : ''}`}>{campo('percentual', '%', 'porcentagem')}{campo('reais', 'R$', 'reais')}</span>;
+}
+
+export function ValorComTipo({ rotulo, tipo, valor, aoMudar, dica, base = 0 }) {
+    const id = useId();
     return <div className="valor-tipo">
         <label htmlFor={id}>{rotulo}</label>
-        <span className="valor-tipo__duplo">{campo('percentual', '%', 'porcentagem')}{campo('reais', 'R$', 'reais')}</span>
+        <CamposDesconto rotulo={rotulo} tipo={tipo} valor={valor} aoMudar={aoMudar} base={base} id={id} descritoPor={`${id}-dica`} />
         <small id={`${id}-dica`}>{dica}</small>
     </div>;
 }

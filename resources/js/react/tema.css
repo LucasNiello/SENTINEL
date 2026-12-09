@@ -1034,3 +1034,6 @@ html[data-tema] .valor-tipo__campo--calculado input {color: var(--cor-texto-suav
 /* 09/12: rótulo em cima e campo embaixo nos editores de preço e desconto (antes ficavam lado a lado e apertados). */
 html[data-tema] .valor-tipo > label {display: grid; gap: 4px}
 html[data-tema] .valor-tipo > label input, html[data-tema] .valor-tipo > label select {width: 100%; box-sizing: border-box}
+html[data-tema] .valor-tipo__duplo--curto {grid-template-columns: 64px 84px; gap: 6px}
+html[data-tema] .valor-tipo__duplo--curto .valor-tipo__campo {font-size: .85rem; gap: 3px}
+html[data-tema] .valor-tipo__duplo--curto input {padding-inline: 6px}
