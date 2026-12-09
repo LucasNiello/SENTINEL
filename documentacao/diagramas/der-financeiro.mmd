@@ -1,0 +1,22 @@
+flowchart LR
+    n0["agendamentos"]
+    n1["cobranças"]
+    n0 -->|"1 : N · agendamento_id"| n1
+    n2["cobranças / vendas"]
+    n3["itens respectivos"]
+    n2 -->|"1 : N · cobranca_id / venda_id"| n3
+    n4["catálogo"]
+    n5["itens financeiros"]
+    n4 -->|"1 : N · catalogo_item_id"| n5
+    n6["itens do prontuário"]
+    n7["itens da cobrança"]
+    n6 -->|"0..1 : N · prontuario_item_id"| n7
+    n8["users / tutores"]
+    n9["vendas"]
+    n8 -->|"1 / 0..1 : N · vendedor_id / tutor_id"| n9
+    n10["pets / agendamentos"]
+    n10 -->|"0..1 : N · pet_id / agendamento_id"| n9
+    n11["estornos"]
+    n2 -->|"0..1 : N · cobranca_id / venda_id¹"| n11
+    n12["itens do estorno"]
+    n11 -->|"1 : N · estorno_id"| n12

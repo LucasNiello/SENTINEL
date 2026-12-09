@@ -1,0 +1,18 @@
+flowchart LR
+    n0["tutores"]
+    n1["pets"]
+    n0 -->|"1 : N · tutor_id"| n1
+    n2["agendamentos"]
+    n1 -->|"1 : N · pet_id"| n2
+    n3["users"]
+    n3 -->|"1 : N · profissional_id"| n2
+    n4["catálogo"]
+    n4 -->|"1 : N · catalogo_item_id"| n2
+    n5["pets + users"]
+    n6["prontuários"]
+    n5 -->|"1 : N · pet_id / veterinario_id"| n6
+    n2 -->|"0..1 : 0..1 · agendamento_id · único"| n6
+    n7["adendos / itens"]
+    n6 -->|"1 : N · prontuario_id"| n7
+    n8["users / catálogo"]
+    n8 -->|"1 : N · autor_id / catalogo_item_id"| n7

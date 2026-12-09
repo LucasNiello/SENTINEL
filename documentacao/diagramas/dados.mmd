@@ -1,0 +1,28 @@
+flowchart LR
+    n0["tutores"]
+    n1["pets"]
+    n2["agendamentos"]
+    n3["cobrancas"]
+    n4["vendas"]
+    n5["prontuarios"]
+    n6["catalogo_itens"]
+    n7["estornos"]
+    n8["venda_itens"]
+    n9["prontuario_adendos"]
+    n10["prontuario_itens"]
+    n11["estorno_itens"]
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n0 --> n4
+    n1 --> n5
+    n2 --> n5
+    n6 --> n2
+    n5 --> n10
+    n3 --> n7
+    n4 --> n7
+    n4 --> n8
+    n5 --> n9
+    n6 --> n10
+    n7 --> n11
+    n6 --> n8

@@ -1,0 +1,16 @@
+flowchart LR
+    n0["users"]
+    n1["propostas_abertas"]
+    n0 -->|"1 : N · user_id · vínculo lógico"| n1
+    n2["audit_logs"]
+    n0 -->|"0..1 : N · user_id / autorizado_por"| n2
+    n3["estornos"]
+    n0 -->|"1 : N · solicitado_por / autorizado_por"| n3
+    n4["descontos e ajustes"]
+    n0 -->|"0..1 : N · desconto_autorizado_por / preco_autorizado_por"| n4
+    n5["categorias_lancamento"]
+    n6["lancamentos"]
+    n5 -->|"0..1 : N · categoria_lancamento_id"| n6
+    n7["tutores"]
+    n8["mensagens"]
+    n7 -->|"0..1 : N · tutor_id"| n8
