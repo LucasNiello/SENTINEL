@@ -38,6 +38,13 @@ A correção de uma migration histórica não é reaplicada onde seu nome já fo
 
 No computador de homologação, execute `C:\Users\mathe\SENTINEL-demo\Iniciar.ps1`. A aplicação atende em `http://127.0.0.1:8167`, com MySQL privado em `127.0.0.1:33627/sentinel_demo`. Execute `Parar.ps1` para encerrá-la e consulte `Credenciais.ps1` na conta Windows autorizada. Essa cópia usa armazenamento e credenciais locais. O Laragon original permanece em `127.0.0.1:3306`.
 
+## Conferência depois da manutenção
+
+- Confirme o destino no Laravel e execute `php artisan migrate:status`. Compare as contagens e os saldos com a cópia validada. Preserve a instância antiga se o resultado divergir.
+- Confira a página de login, uma consulta de agenda, uma prévia de venda sem gravação e um recibo existente. Revise os registros de auditoria antes de liberar acesso.
+- No ambiente de demonstração, consulte `mysql.log` e `web.err.log` na pasta dos scripts. Confirme que as portas 33627 e 8167 pertencem aos processos da demonstração antes de reiniciar. O MySQL do Laragon usa a porta 3306.
+- Use o [DER modular](diagramas/README.md) e o dicionário da documentação 1.4 para identificar as entidades afetadas antes de alterar regras ou migrações.
+
 ## Mapa de manutenção
 
 | Área | Fonte |
