@@ -86,6 +86,10 @@ class HandleInertiaRequests extends Middleware
             array_push($itens, ...array_slice($daClinica, 1));
         }
         $pode = fn (callable $regra) => rescue($regra, false, false);
+        // 08/12: o Painel do dono existia só pelo endereço. O Administrador já tem o dele no item "Painel" acima.
+        if (\App\Support\Front::react() && $pode(fn () => $ctx->dominio() === 'clinica' && $ctx->ehDono())) {
+            array_unshift($itens, ['painel', 'Painel', 'M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z']);
+        }
         if ($pode(fn () => app(AiAgentService::class)->podeExecutar('consultar_lixeira'))) $itens[] = ['lixeira', 'Lixeira', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5'];
         if (\App\Support\Front::react() && $pode(fn () => $ctx->dominio() === 'clinica' && ($ctx->ehDono() || $ctx->ehAdminDaClinica()))) $itens[] = ['despesas', 'Despesas', 'M12 3v18M7 8h7a3 3 0 0 1 0 6H8M5 20h14'];
         if ($pode(fn () => $ctx->ehAdministrativo())) $itens[] = ['auditoria', 'Auditoria', 'M6 3h9l3 3v15H6V3m4 5h4m-4 4h4m-4 4h4'];

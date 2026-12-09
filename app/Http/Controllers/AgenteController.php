@@ -1030,7 +1030,7 @@ class AgenteController extends Controller
         // 01/12 (tela Nova venda): "itens" (carrinho montado na tela) só vale para registrar_venda; o servidor refaz preço,
         // setor e estoque no Revisar, então aqui só se confere o formato.
         $validador = Validator::make($request->all(), ['tool' => 'required|string|max:64', 'id' => 'nullable|integer|min:1', 'tutor_id' => 'nullable|integer|min:1',
-            'chat' => 'nullable|boolean', 'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
+            'chat' => 'nullable|boolean', 'versao_vista' => 'nullable|string|max:64', 'itens' => 'nullable|array|max:20', 'itens.*' => 'array:catalogo_item_id,quantidade',
             'itens.*.catalogo_item_id' => 'required|integer|min:1', 'itens.*.quantidade' => 'required|integer|min:1|max:100000']);
 
         if ($validador->fails()) {
@@ -1047,6 +1047,13 @@ class AgenteController extends Controller
             throw $e;
         } catch (\Throwable $e) {
             $resposta = $this->aiAgentService->erroTecnicoTool($e);
+        }
+
+        // 09/12: ação direta da tela (sem card para conferir). Se o registro mudou depois que a tela carregou, não segue.
+        // Só serve para recusar: a versão gravada na proposta continua sendo a do servidor.
+        if (($resposta['tipo'] ?? null) === 'confirmacao_pendente' && isset($dados['versao_vista'], $resposta['argumentos']['versao'])
+            && (string) $resposta['argumentos']['versao'] !== $dados['versao_vista']) {
+            return response()->json(['tipo' => 'erro', 'codigo' => 'AI_STATE_CHANGED', 'mensagem' => 'Esse registro mudou depois que a tela carregou. Atualize a página e confira. Nada foi gravado.'], 409);
         }
 
         if (($resposta['tipo'] ?? null) === 'confirmacao_pendente') {

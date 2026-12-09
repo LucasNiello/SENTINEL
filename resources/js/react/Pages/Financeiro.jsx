@@ -10,6 +10,7 @@ import Filtros from '../Components/ui/Filtros';
 import Paginacao from '../Components/ui/Paginacao';
 import PainelDetalhe from '../Components/ui/PainelDetalhe';
 import { Controle } from '../Components/AcoesCadastro';
+import { gravarCadastro } from '../Components/cadastroApi';
 
 // Cobranças e Vendas: a mesma tela com colunas e ações diferentes (o servidor manda as duas coisas).
 const SELOS = { aberta: ['Aberta', ''], 'a receber': ['A receber', 'cad-atencao'], paga: ['Paga', 'cad-sucesso'], cancelada: ['Cancelada', 'aud-erro'] };
@@ -36,6 +37,15 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
     const ultimoId = useRef(null);
     const aoMensagem = (texto) => { setAviso(texto); setDestaque(/Menor preço aplicado/.test(texto) ? ultimoId.current : null); router.reload(); };
     const abrirComId = (tool, params) => { ultimoId.current = params?.id ?? null; return abrir(tool, params); };
+    // 08/12: cancelar é direto (segurar já confirma), pelo mesmo caminho do card: o servidor confere papel, setor e situação.
+    const [recusa, setRecusa] = useState('');
+    async function cancelar(id) {
+        setOcupado(true);
+        setRecusa('');
+        const feito = await gravarCadastro('cancelar_cobranca', id);
+        setOcupado(false);
+        if (feito.ok) aoMensagem(feito.mensagem); else setRecusa(feito.mensagem);
+    }
     const acoesDe = (s, l) => (l?.sem_acao ? [] : Object.values(acoes?.[s] ?? {}));
     const temRecibo = (l) => l.status === 'paga' && !l.sem_acao && ['/cobrancas', '/vendas'].includes(rota); // 29/11: comprovante sem valor fiscal
     const temAcao = linhas.some((l) => acoesDe(l.status, l).length > 0 || temRecibo(l));
@@ -74,6 +84,7 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
         {filtrando && <CaixaCarregando texto="Consultando…" />}
         {!filtrando && erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
         {erroCartao && <Aviso tipo="erro" role="alert">{erroCartao}</Aviso>}
+        {recusa && <Aviso tipo="erro" role="alert">{recusa}</Aviso>}
         {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}
@@ -127,8 +138,11 @@ export default function Financeiro({ titulo, rota, intro, erro, linhas, colunas,
                             dados={Object.keys(colunas).filter(k => !['id', 'status', 'pet', 'tutor'].includes(k)).map(k => [colunas[k], valor(aberto, k)])}>
                             {(temRecibo(aberto) || acoesDe(aberto.status, aberto).length > 0) && <>
                                 {temRecibo(aberto) && <a className="botao botao-principal" href={recibo(aberto)} target="_blank" rel="noopener">Ver recibo</a>}
-                                {acoesDe(aberto.status, aberto).map(a => <Botao key={a.tool} variante={a.tool === 'receber_cobranca' ? 'primario' : undefined}
-                                    aria-label={`${a.rotulo} o registro ${aberto.id}`} disabled={ocupado} onClick={() => abrirComId(a.tool, { id: aberto.id })}>{a.rotulo}</Botao>)}
+                                {acoesDe(aberto.status, aberto).map(a => a.tool === 'cancelar_cobranca'
+                                    ? <Botao key={`${a.tool}-${aberto.id}`} variante="perigo" segurar disabled={ocupado} aria-label={`Segure para cancelar o registro ${aberto.id}`}
+                                        aoSoltarCedo={() => setAviso('Nada foi gravado. Segure até o fim para cancelar.')} onClick={() => cancelar(aberto.id)}>Segure para cancelar</Botao>
+                                    : <Botao key={a.tool} variante={a.tool === 'receber_cobranca' ? 'primario' : undefined}
+                                        aria-label={`${a.rotulo} o registro ${aberto.id}`} disabled={ocupado} onClick={() => abrirComId(a.tool, { id: aberto.id })}>{a.rotulo}</Botao>)}
                             </>}
                         </PainelDetalhe>}
                     </div>}

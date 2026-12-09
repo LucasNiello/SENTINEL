@@ -1006,3 +1006,18 @@ html[data-tema] .botao.botao--recusa {animation: botao-treme .42s linear; opacit
 @media (prefers-reduced-motion: reduce) {
     html[data-tema] .botao.botao--recusa {animation: none; border-color: var(--cor-erro); opacity: 1}
 }
+/* 08/12: o motivo do botão bloqueado aparece embaixo dele onde um balão para cima seria cortado (menu e tabela). */
+html[data-tema] .cad-menu .botao-com-motivo, html[data-tema] .cad-tabela .botao-com-motivo {flex-direction: column; align-items: stretch}
+html[data-tema] .cad-menu .toast-ancorado, html[data-tema] .cad-tabela .toast-ancorado {position: static; max-width: 260px; margin-top: 4px; white-space: normal; text-align: left}
+html[data-tema] .cad-menu button.botao .botao__rotulo:not(.botao__progresso) {display: inline-flex; flex-direction: row; align-items: center; gap: 8px; white-space: nowrap}
+html[data-tema] .cad-menu button.botao .botao__rotulo svg {flex: none; display: inline-block}
+/* 09/12: na Agenda, no computador, as ações ficam em pilha e sem quebrar o texto; com o "Segure para cancelar" lado a lado a célula saía da tela. */
+@media (min-width: 900px) {
+    html[data-tema] .agenda-mobile :is(th, td) {padding-inline: 8px}
+    html[data-tema] .agenda-mobile .agenda-acoes {flex-wrap: wrap; width: 178px}
+    html[data-tema] .agenda-mobile .agenda-acoes > :is(button.botao, .botao-com-motivo) {flex: 1 1 100%}
+    html[data-tema] .agenda-mobile .agenda-acoes > a.botao {flex: 1 1 0; text-align: center}
+    html[data-tema] .agenda-mobile .agenda-acoes .botao {white-space: nowrap; padding-inline: 10px; font-size: 14px}
+}
+/* 09/12: "Colaboradores" quebrava no meio dentro do cartão do Painel da Administração. */
+html[data-tema] .pg-bloco dd .botao {font-size: 15px; white-space: nowrap; overflow-wrap: normal}

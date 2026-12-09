@@ -184,8 +184,8 @@ class EquipeService
 
             // RF06/RF07: audit_logs.user_id e autorizado_por são nullOnDelete e não guardam o nome; apagar quem aparece na
             // auditoria apagaria a prova de quem fez. Linha na auditoria vale como vínculo, como as chaves restrictOnDelete.
-            if (self::temHistorico($alvo)) {
-                throw new RegraDeNegocioException("{$alvo->name} tem histórico (agenda, prontuário, vendas, autorizações ou auditoria) e não pode ser apagado de vez: o cadastro fica na lixeira.");
+            if ($motivo = self::motivoParaNaoApagar($alvo)) {
+                throw new RegraDeNegocioException($motivo);
             }
 
             try {
@@ -195,6 +195,14 @@ class EquipeService
                 throw new RegraDeNegocioException("{$alvo->name} tem histórico (agenda, prontuário, vendas ou autorizações) e não pode ser apagado de vez: o cadastro fica na lixeira.");
             }
         });
+    }
+
+    /** O motivo para não apagar de vez, ou null. A tela usa o mesmo para apagar o botão (08/12). */
+    public static function motivoParaNaoApagar(User $usuario): ?string
+    {
+        return self::temHistorico($usuario)
+            ? "{$usuario->name} tem histórico (agenda, prontuário, vendas, autorizações ou auditoria) e não pode ser apagado de vez: o cadastro fica na lixeira."
+            : null;
     }
 
     /** Aparece em alguma linha da auditoria (como quem fez ou como quem autorizou)? Então não é apagado de vez. */

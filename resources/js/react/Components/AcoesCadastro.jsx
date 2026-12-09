@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Botao from './ui/Botao';
 
 const caminhos = {
     receber_cobranca: 'M20 7 10 17l-5-5',
@@ -53,6 +54,21 @@ export function Controle({ nome, tipo, href, ...props }) {
         )}</>;
 }
 
+// 08/12: excluir direto, de dentro do menu: segurar já confirma. Com `impedimento` (do servidor), o botão fica apagado e diz por quê.
+function ExcluirNoMenu({ acao, aberto, ocupado, fechar }) {
+    const [motivo, setMotivo] = useState(undefined); // undefined = consultando
+    useEffect(() => {
+        if (!aberto) { setMotivo(undefined); return undefined; }
+        let vivo = true;
+        // Se a consulta falhar, o botão fica livre: o servidor confere de novo e recusa com o motivo.
+        Promise.resolve(acao.impedimento?.() ?? null).then((m) => vivo && setMotivo(m ?? null)).catch(() => vivo && setMotivo(null));
+        return () => { vivo = false; };
+    }, [aberto]);
+    return <Botao role="menuitem" variante="perigo" className="cad-perigo" segurar bloqueado={motivo || null}
+        disabled={ocupado || motivo === undefined} onClick={() => { fechar(); acao.executar(); }}>
+        <IconeCadastro tipo="excluir" />{acao.rotulo}</Botao>;
+}
+
 export default function AcoesCadastro({ nome, link, tool, rotulo, iconePrincipal = 'editar', extras, ocupado, abrir }) {
     const menu = useRef(null);
     const origem = useRef(null);
@@ -65,9 +81,12 @@ export default function AcoesCadastro({ nome, link, tool, rotulo, iconePrincipal
     useEffect(() => {
         if (!aberto) return;
         const ajustar = () => posicionar(menu.current, origem.current);
+        // O motivo de um botão bloqueado aumenta o menu depois de aberto: reposiciona para não sair da tela.
+        const tamanho = new ResizeObserver(ajustar);
+        tamanho.observe(menu.current);
         window.addEventListener('scroll', ajustar, true);
         window.addEventListener('resize', ajustar);
-        return () => { window.removeEventListener('scroll', ajustar, true); window.removeEventListener('resize', ajustar); };
+        return () => { tamanho.disconnect(); window.removeEventListener('scroll', ajustar, true); window.removeEventListener('resize', ajustar); };
     }, [aberto]);
     function alternar(e) {
         origem.current = e.currentTarget;
@@ -79,7 +98,7 @@ export default function AcoesCadastro({ nome, link, tool, rotulo, iconePrincipal
     function teclado(e) {
         if (e.key === 'Escape') { e.preventDefault(); fechar(); return; }
         if (e.key === 'Tab') { fechar(); return; }
-        const itens = Array.from(menu.current.children);
+        const itens = Array.from(menu.current.querySelectorAll('[role=menuitem]'));
         const i = itens.indexOf(document.activeElement);
         const indice = { ArrowDown: (i + 1) % itens.length, ArrowUp: (i + itens.length - 1) % itens.length, Home: 0, End: itens.length - 1 }[e.key];
         if (indice !== undefined) { e.preventDefault(); itens[indice].focus(); }
@@ -95,8 +114,9 @@ export default function AcoesCadastro({ nome, link, tool, rotulo, iconePrincipal
                     setAberto(visivel);
                     if (!visivel && document.activeElement === document.body) origem.current?.focus({ preventScroll: true });
                 }} onKeyDown={teclado}>
-                {extras.map(a => <button key={a.tool} type="button" role="menuitem" disabled={ocupado} className={a.perigo ? 'cad-perigo' : ''}
-                    onClick={() => { fechar(); abrir(a.tool); }}><IconeCadastro tipo={a.perigo ? 'excluir' : a.icone ?? a.tool} />{a.rotulo}</button>)}
+                {extras.map(a => a.segurar ? <ExcluirNoMenu key={a.tool} acao={a} aberto={aberto} ocupado={ocupado} fechar={fechar} />
+                    : <button key={a.tool} type="button" role="menuitem" disabled={ocupado} className={a.perigo ? 'cad-perigo' : ''}
+                        onClick={() => { fechar(); abrir(a.tool); }}><IconeCadastro tipo={a.perigo ? 'excluir' : a.icone ?? a.tool} />{a.rotulo}</button>)}
             </div></>}
     </div>;
 }

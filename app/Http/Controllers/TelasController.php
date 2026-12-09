@@ -83,7 +83,7 @@ class TelasController extends Controller
         $dados = [
             'cadastroInicial' => $inicial,
             'titulo' => 'Cadastros',
-            'intro' => 'Liste, busque, cadastre e edite sem usar o agente. Toda gravação passa pela mesma revisão e confirmação.',
+            'intro' => 'Liste, busque, cadastre e edite sem usar o agente. Toda gravação passa pelas mesmas conferências do agente.',
             'entidades' => $entidades,
         ];
         if (! Front::react()) {

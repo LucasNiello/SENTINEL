@@ -150,12 +150,18 @@
 - **Fichas em cartão e padrão visual (decisões do Lucas, 07/12; detalhe em
   `.claude/decisoes/2026-12-07.md` e na skill `sentinel-visual` §6b)**: o padrão
   `cad-*` do Matheus é o padrão das telas de cadastro. Colaboradores (um SALVAR
-  só; Arquivar/Excluir na mesma linha; Excluir pede "Segure para excluir ou
-  Cancelar") e Clientes/pets (fichas afiliadas: um SALVAR grava tutor e depois
+  só; Arquivar/Excluir na mesma linha) e Clientes/pets (fichas afiliadas: um SALVAR grava tutor e depois
   cada pet alterado; a proposta do agente só nasce ao salvar, por
   `gravarCadastro`) seguem o mesmo cartão. O merge de `malaman-react` (Matheus)
   trouxe o recebimento versionado e o plano de estorno sob trava; sem versão o
   recebimento é recusado, mesmo em chamada direta do service.
+- **Excluir e cancelar são diretos (decisão do Lucas, 08/12)**: segurar 2 s já é
+  a confirmação, sem abrir outro passo (clientes, pets, despesas, colaboradores,
+  cancelar cobrança, cancelar agendamento e cancelar em lote no chat). Com
+  impedimento, o botão fica apagado e mostra o motivo, que vem do servidor. O
+  card continua onde há o que preencher: estorno e item do catálogo (PIN),
+  arquivar pet (motivo), Lixeira (senha, menos despesas), cancelar cirurgia ou
+  internação (CRMV) e pedidos escritos no chat.
 - **[LEGADO da contabilidade, fora de escopo, sai na limpeza] RF03 — `conciliar_lancamentos_em_lote`** (marcar vários lançamentos pendentes como conciliados de uma vez, tudo ou nada; papel mínimo operador): período
   obrigatório e categoria opcional; status fixo pendente → conciliado.
   - O servidor resolve o filtro uma vez, no tenant; 0 itens responde em texto,

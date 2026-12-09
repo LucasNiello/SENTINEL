@@ -59,6 +59,9 @@ Route::middleware(['auth', GarantirContaAtiva::class, \App\Http\Middleware\Exigi
         Route::get('/cadastros', [TelasController::class, 'cadastros'])->middleware(HandleInertiaRequests::class);
         // 27/11: página Clientes (React; no front Blade redireciona para /cadastros). Só leitura: escrever abre o card de sempre.
         Route::get('/clientes', [\App\Http\Controllers\ClientesController::class, 'index'])->middleware([HandleInertiaRequests::class, 'throttle:60,1,telas-clinica']);
+        // 09/12: só o motivo que impede excluir, para o menu de Cadastros (abrir o menu não é abrir a ficha).
+        Route::get('/cadastros/impedimento/{tipo}/{id}', [\App\Http\Controllers\ClientesController::class, 'impedimento'])
+            ->whereIn('tipo', ['pet', 'tutor'])->where('id', '[0-9]{1,18}')->middleware('throttle:120,1,clientes-dados');
         Route::get('/clientes/dados', [\App\Http\Controllers\ClientesController::class, 'dados'])->middleware('throttle:120,1,clientes-dados');
         Route::get('/lixeira', [TelasController::class, 'lixeira'])->middleware(HandleInertiaRequests::class);
         Route::get('/auditoria', [TelasController::class, 'auditoria'])->middleware([HandleInertiaRequests::class, 'throttle:auditoria']);

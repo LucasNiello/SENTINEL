@@ -7,13 +7,15 @@ import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao from '../Components/usarCartao';
+import { gravarCadastro } from '../Components/cadastroApi';
 
 const SETORES = { clinica: 'Clínica', petshop: 'Banho e tosa' };
 const SELOS = {
     agendado: ['Agendado', ''], confirmado: ['Confirmado', 'agenda-confirmado'],
     realizado: ['Realizado', 'cad-sucesso'], cancelado: ['Cancelado', 'aud-erro'], faltou: ['Faltou', 'cad-atencao'],
 };
-const CAMPOS = [['id', 'ID'], ['hora', 'Horário'], ['pet', 'Pet'], ['tutor', 'Tutor'], ['servico', 'Serviço'], ['profissional', 'Profissional'], ['setor', 'Setor'], ['status', 'Situação']];
+// Situação logo depois do horário: no computador ela ficava escondida atrás da rolagem da tabela.
+const CAMPOS = [['id', 'ID'], ['hora', 'Horário'], ['status', 'Situação'], ['pet', 'Pet'], ['tutor', 'Tutor'], ['servico', 'Serviço'], ['profissional', 'Profissional'], ['setor', 'Setor']];
 const ALTERAR = { tool: 'alterar_status_agendamento', rotulo: 'Alterar situação', icone: 'editar' };
 
 function valor(linha, campo) {
@@ -25,23 +27,27 @@ function valor(linha, campo) {
     return (campo === 'setor' ? SETORES[v] ?? v : v) || '—';
 }
 
-function AcoesHorario({ linha, podeMudarStatus, ocupado, abrir }) {
+function AcoesHorario({ linha, podeMudarStatus, ocupado, abrir, cancelamento, cancelar, soltouCedo }) {
     const { atender, id, pet, hora } = linha;
     const mudar = podeMudarStatus && ['agendado', 'confirmado'].includes(linha.status);
     const nome = `${pet || 'pet'}, ${hora}`;
     const revisar = () => abrir(ALTERAR.tool, { id });
+    // Cirurgia e internação pedem CRMV e senha: o cancelamento delas continua no card de "Alterar situação".
+    const direto = mudar && cancelamento && !cancelamento.crmv && <Botao variante="perigo" segurar disabled={ocupado} bloqueado={cancelamento.impedimento}
+        aria-label={`Segure para cancelar ${nome}`} aoSoltarCedo={soltouCedo} onClick={() => cancelar(id)}>Segure para cancelar</Botao>;
     if (!atender) return mudar
-        ? <Botao aria-label={`Alterar situação de ${nome}`} disabled={ocupado} onClick={revisar}>Alterar situação</Botao>
+        ? <div className="agenda-acoes"><Botao aria-label={`Alterar situação de ${nome}`} disabled={ocupado} onClick={revisar}>Alterar situação</Botao>{direto}</div>
         : '—';
     const ficha = atender.prontuario_id;
     return <div className="agenda-acoes">
         <a className="botao" aria-label={`${ficha ? 'Abrir prontuário de' : 'Atender'} ${nome}`}
             href={ficha ? `/prontuarios/${ficha}` : `/prontuarios/novo?pet=${atender.pet_id}&agendamento=${id}`}>{ficha ? 'Prontuário' : 'Atender'}</a>
         {mudar && <AcoesCadastro nome={nome} extras={[ALTERAR]} ocupado={ocupado} abrir={revisar} />}
+        {direto}
     </div>;
 }
 
-export default function Agenda({ podeEmergencia = false, erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false, escopo = 'geral', podeMinha = false, profissionais = [], profissional = null, busca = '' }) {
+export default function Agenda({ podeEmergencia = false, erro, dias, visao, dia, setor, soUmSetor, anterior, proximo, hoje, total, noTeto, podeMudarStatus, podeAgendar, temAtender = false, escopo = 'geral', podeMinha = false, profissionais = [], profissional = null, busca = '', cancelamentos = {} }) {
     const { cartao, setCartao, abrindo, ocupado, setOcupado, erro: erroCartao, trava, abrir } = usarCartao();
     const [aviso, setAviso] = useState('');
     const [consultando, setConsultando] = useState(false);
@@ -99,7 +105,17 @@ export default function Agenda({ podeEmergencia = false, erro, dias, visao, dia,
     // Na busca por nome, setor e profissional continuam estreitando: a tela diz quais.
     const recorte = porId ? '' : [SETORES[setor], nomeProfissional].filter(Boolean).join(' · ');
     const temAcoes = podeMudarStatus || temAtender;
-    const acoes = linha => <AcoesHorario {...{ linha, podeMudarStatus, ocupado, abrir }} />;
+    const [recusa, setRecusa] = useState('');
+    async function cancelar(id) {
+        setOcupado(true);
+        setRecusa('');
+        setAviso('');
+        const feito = await gravarCadastro('alterar_status_agendamento', id, { novo_status: 'cancelado' }, cancelamentos[id]?.versao);
+        setOcupado(false);
+        if (feito.ok) aoMensagem(feito.mensagem); else setRecusa(feito.mensagem);
+    }
+    const acoes = linha => <AcoesHorario {...{ linha, podeMudarStatus, ocupado, abrir, cancelar }} cancelamento={cancelamentos[linha.id]}
+        soltouCedo={() => setAviso('Nada foi gravado. Segure até o fim para cancelar.')} />;
     const periodo = semana && dias.length > 1 ? `${dias[0].rotulo} – ${dias.at(-1).rotulo}` : dias[0]?.rotulo;
 
     return <Workspace titulo="Agenda">
@@ -150,6 +166,7 @@ export default function Agenda({ podeEmergencia = false, erro, dias, visao, dia,
         {consultando && <CaixaCarregando texto="Consultando a agenda…" />}
         {!consultando && erro && <Aviso tipo="erro" role="alert">{erro}</Aviso>}
         {erroCartao && <Aviso tipo="erro" role="alert">{erroCartao}</Aviso>}
+        {recusa && <Aviso tipo="erro" role="alert">{recusa}</Aviso>}
         {aviso && <Aviso tipo="info" role="status">{aviso}</Aviso>}
         {abrindo && <CaixaCarregando texto="Abrindo o formulário…" />}
         {cartao && <Confirmacao key={cartao.proposta} proposta={cartao} adicionar={aoMensagem} trava={trava} ocupado={ocupado} definirOcupado={setOcupado}

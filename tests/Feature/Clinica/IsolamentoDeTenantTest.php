@@ -61,7 +61,7 @@ class IsolamentoDeTenantTest extends TestCase
             'AgendaService::motivoParaNaoAlterarStatus', 'AgendaService::buscarPorFiltro', 'AgendaService::buscarAvancado', 'AgendaService::sanearFiltros', 'AgendaService::sentidoEfetivo', 'AgendaService::localizarEmAberto',
             'AgendaService::remarcar', 'AgendaService::motivoParaNaoRemarcar', 'AgendaService::localizarParaRemarcar', 'AgendaService::buscaSoPeloDia',
             'AgendaService::trocarServico', 'AgendaService::motivoParaNaoTrocarServico', 'AgendaService::disponibilidadeDoDia',
-            'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus',
+            'AgendaService::disponibilidadeDoMes', 'AgendaService::exigeCrmv', 'AgendaService::exigeCrmvNoStatus', 'AgendaService::paraCancelar',
             'AgendaService::candidatosParaCancelarEmLote', 'AgendaService::planoParaRemarcarEmLote', 'AgendaService::profissionaisDosSetores',
             'ProntuarioService::abrir', 'ProntuarioService::atualizar', 'ProntuarioService::adicionarItem', 'ProntuarioService::removerItem',
             'ProntuarioService::assinar', 'ProntuarioService::adendar', 'ProntuarioService::vincular', 'ProntuarioService::metadados',
@@ -334,6 +334,11 @@ class IsolamentoDeTenantTest extends TestCase
                 $cirurgia = $this->item(['categoria' => 'cirurgia', 'nome_comercial' => 'Castração']);
                 $this->assertTrue($agenda->exigeCrmv(null, $cirurgia->id, self::T));
                 $this->assertFalse($agenda->exigeCrmv(null, $cirurgia->id, self::B), 'o serviço de outro tenant não existe para ele');
+            },
+            'AgendaService::paraCancelar' => function () use ($agenda) {
+                $agendamento = $this->agendado();
+                $this->assertStringStartsWith('Não encontrei', (string) $agenda->paraCancelar([$agendamento->id], self::B)[$agendamento->id]['impedimento']);
+                $this->assertNull($agenda->paraCancelar([$agendamento->id], self::T)[$agendamento->id]['impedimento'], 'no tenant dono, o cancelamento vale');
             },
             'AgendaService::exigeCrmvNoStatus' => function () use ($agenda) {
                 $cirurgia = $this->agendamentoDireto($this->pet(), $this->usuarioClinica('veterinario'), $this->item(['categoria' => 'cirurgia', 'nome_comercial' => 'Castração']), ['status' => 'agendado']);

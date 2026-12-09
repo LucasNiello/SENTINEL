@@ -174,7 +174,14 @@ export default function TabelaConsulta({ consulta, ocupado, abrirFormulario, pre
             {selecao && concluido && final && <Aviso tipo="sucesso" role="status">{final}</Aviso>}
             {selecao && invalida && <Aviso tipo="atencao">Essa lista não vale mais. Peça de novo no chat e marque os agendamentos.</Aviso>}
             {selecao && !concluido && !invalida && n > 0 && <div ref={barra} tabIndex={-1} className="selecao-barra" role="region" aria-label="Ação com os marcados">
-                {perguntando
+                {!acao.semRisco
+                    // 08/12: o que é destrutivo é direto (segurar já confirma); o remarcar, que não é, segue perguntando.
+                    ? <>
+                        <span className="selecao-barra__conta" role="status">{n} {n === 1 ? 'selecionado' : 'selecionados'}</span>
+                        <Botao variante="perigo" segurar disabled={ocupado || enviando} onClick={enviar}
+                            aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })}>{`Segure para ${acao.verbo} ${quantos(n)}`}</Botao>
+                    </>
+                    : perguntando
                     ? <AvisoConfirmacao pergunta={`Tem certeza que quer ${acao.verbo} ${quantos(n)}?`} rotulo={`${acao.botao} ${quantos(n)}`}
                         ocupado={ocupado || enviando} aoConfirmar={enviar} aoVoltar={() => mostrarPergunta(false)}
                         aoSoltarCedo={() => setToast({ tipo: 'atencao', texto: SOLTOU_CEDO })} />

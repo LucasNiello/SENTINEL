@@ -2,7 +2,8 @@
 // A senha é lida do .env e nunca é impressa nem gravada.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-const P = 'C:/Users/43438531879/Desktop/REPOS/SENTINEL';
+import { fileURLToPath } from 'node:url';
+const P = fileURLToPath(new URL('..', import.meta.url)).replace(/[\/]$/, ''); // a pasta do projeto, em qualquer máquina
 const OUT = `${P}/REVISÃO-final-FRONT/prints`;
 mkdirSync(OUT, { recursive: true });
 const env = readFileSync(`${P}/.env`, 'utf8');

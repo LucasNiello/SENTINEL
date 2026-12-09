@@ -97,6 +97,20 @@ class ClientesController extends Controller
         ])->values()->all()]);
     }
 
+    /** O motivo que impede excluir um pet ou cliente (ou null). Só para quem pode excluir; não devolve dado do cadastro. */
+    public function impedimento(string $tipo, int $id): JsonResponse
+    {
+        $contexto = app(\App\Services\ContextoUsuario::class);
+        abort_unless($contexto->dominio() === 'clinica', 404);
+        abort_unless(app(\App\Services\AiAgentService::class)->podeExecutar("excluir_{$tipo}"), 403);
+        $modelo = $tipo === 'pet' ? \App\Models\Pet::class : \App\Models\Tutor::class;
+        $registro = $modelo::query()->where('tenant_id', $contexto->tenantId())->find($id);
+        abort_if($registro === null, 404, 'Cadastro não encontrado.');
+        $service = $tipo === 'pet' ? \App\Services\PetService::class : \App\Services\TutorService::class;
+
+        return response()->json(['impedimento' => app($service)->motivoParaNaoExcluir($registro)]);
+    }
+
     private function detalhe(int $id, int $tenantId): JsonResponse
     {
         // Outro tenant, lixeira ou inexistente: 404, sem dizer qual dos três.

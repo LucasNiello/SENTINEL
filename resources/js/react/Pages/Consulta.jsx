@@ -9,6 +9,7 @@ import Aviso from '../Components/ui/Aviso';
 import Botao from '../Components/ui/Botao';
 import CaixaCarregando from '../Components/ui/CaixaCarregando';
 import usarCartao, { csrf, pedir } from '../Components/usarCartao';
+import { gravarCadastro } from '../Components/cadastroApi';
 
 // Cadastros e Lixeira (mesma tela). Filtros, RBAC e tenant são conferidos de novo no /agente/consultar; toda gravação passa pelo card.
 export default function Consulta({ titulo, intro, entidades, cadastroInicial = null, podeArquivarPet = false, podeReativarPet = false, podeDarEntradaEstoque = false, podeAjustarEstoque = false, podeArquivarItem = false, podeReativarItem = false, comDespesas = false }) {
@@ -65,6 +66,15 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
 
     const acoesProprias = (linha) => linha.despesa ? <AcoesDespesa linha={linha} ocupado={ocupado} aoFeito={buscar} aoErro={setErro} /> : null;
     const linkDaLinha = (linha) => chave === 'pets' ? { href: `/pets/${linha.id}`, rotulo: 'Ver ficha' } : chave === 'tutores' ? { href: `/tutores/${linha.id}`, rotulo: 'Ver ficha' } : null;
+    // O motivo vem das rotas de tela, nunca da consulta do agente (que a IA lê).
+    const impedimentoDe = (linha) => pedir(`/cadastros/impedimento/${chave === 'pets' ? 'pet' : 'tutor'}/${linha.id}`).then((d) => d.impedimento ?? null);
+    async function excluirDireto(linha) {
+        setOcupado(true);
+        setErro('');
+        const feito = await gravarCadastro(entidade.excluir, linha.id);
+        setOcupado(false);
+        if (feito.ok) buscar(feito.mensagem); else setErro(feito.mensagem);
+    }
     const acoesExtras = (linha) => {
         const extras = [];
         if (chave === 'catalogo' && podeDarEntradaEstoque && linha.tipo === 'produto' && linha.controla_estoque === true) {
@@ -80,7 +90,11 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
             if (linha.inativado_em) { if (podeReativarPet) extras.push({ tool: 'reativar_pet', rotulo: 'Reativar pet' }); }
             else if (podeArquivarPet) extras.push({ tool: 'arquivar_pet', rotulo: 'Arquivar pet' });
         }
-        if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
+        // 08/12: cliente e pet saem direto, segurando; o item do catálogo pede PIN e continua no card.
+        if (entidade.excluir && ['tutores', 'pets'].includes(chave)) {
+            extras.push({ tool: entidade.excluir, rotulo: 'Segure para excluir', perigo: true, segurar: true,
+                impedimento: () => impedimentoDe(linha), executar: () => excluirDireto(linha) });
+        } else if (entidade.excluir) extras.push({ tool: entidade.excluir, rotulo: 'Mover para lixeira', perigo: true });
         return extras;
     };
 
@@ -94,8 +108,8 @@ export default function Consulta({ titulo, intro, entidades, cadastroInicial = n
         <header className="page-header cad-cabecalho">
             <p className="eyebrow">{titulo === 'Lixeira' ? 'Gestão de registros' : 'Organização'}</p>
             <h1>{titulo}</h1>
-            <p className="intro">{ehCadastro ? 'Consulte e organize seus registros. Toda alteração passa por revisão e confirmação.' :
-                `Consulte os registros removidos. Restaurar ou excluir definitivamente exige revisão e reautenticação${comDespesas ? '; nas despesas, não' : ''}.`}</p>
+            <p className="intro">{ehCadastro ? 'Consulte e organize seus registros.' :
+                `Consulte os registros removidos. Restaurar ou excluir definitivamente pede a senha de administrador${comDespesas ? '; nas despesas, não' : ''}.`}</p>
             {ehCadastro && entidade.criar && <Botao variante="primario" className="cad-novo" disabled={ocupado} onClick={() => abrir(entidade.criar)}>
                 <IconeCadastro tipo="novo" />{tipo[0]}</Botao>}
         </header>
